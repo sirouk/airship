@@ -97,8 +97,11 @@ test("says the folder is not copied, and admits that what the agent reads is in 
 
   await panel.getByRole("button", { name: "Choose a folder…" }).click();
   await expectRenderedText(panel, `“${FOLDER}” is open at /workspace/local/${FOLDER}`, 20_000);
-  await expectRenderedText(panel, "A file read from here becomes part of that conversation.");
+  await expectRenderedText(panel, "Files the agent reads enter this conversation.");
+  await panel.getByRole("button", { name: "Folder details" }).click();
+  await expectRenderedText(panel, "A file the agent reads becomes part of that conversation");
   await expectNothingHiddenFromView(panel);
+  await panel.getByRole("button", { name: "Done" }).click();
 
   // The agent reads the file once. Nobody types the token.
   await page.goto("/#chat");

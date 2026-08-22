@@ -60,16 +60,16 @@ describe("the folder tier's wording", () => {
     expect(LOCAL_FOLDER_TIER.note).toContain("bundle");
     expect(LOCAL_FOLDER_TIER.facts.keep).toContain("in that conversation");
     expect(localFolderAttachedSummary("airship", "/workspace/local/airship"))
-      .toContain("A file read from here becomes part of that conversation.");
+      .toContain("Files the agent reads enter this conversation.");
   });
 
   it("says that an agent write into a folder is still an approved write", () => {
     const summary = localFolderAttachedSummary("airship", "/workspace/local/airship");
     expect(summary).toContain("“airship” is open at /workspace/local/airship for this profile only.");
-    expect(summary).toContain("Every agent write still goes through approvals");
+    expect(summary).toContain("Folder writes always need approval");
     // Wording matches behaviour: the mode fence and the Terminal fence are real.
-    expect(summary).toContain("reviewed in every approval mode");
-    expect(summary).toContain("The Terminal does not carry it at all.");
+    expect(summary).toContain("including Full Access");
+    expect(summary).toContain("The Terminal cannot access it.");
   });
 
   it("says what forgetting does and, exactly, what it does not do", () => {
@@ -90,15 +90,13 @@ describe("the folder tier's wording", () => {
 });
 
 /*
- * The panel's own source, because the defect this describes is structural.
+ * The panel's own source, because this contract is structural.
  *
- * There is no DOM in this suite, so the rendered tree cannot be walked here —
- * `e2e/local-folder.spec.ts` walks it with `innerText` and with
- * `expectNothingHiddenFromView`. What can be pinned here is the shape that made
- * the defect possible: a `<details>` that nothing opens, and a live region that
- * nothing renders.
+ * There is no DOM in this suite, so `e2e/local-folder.spec.ts` walks the live
+ * tree. Here we pin the shared disclosure, the always-visible authority
+ * summary, and the live region that announces attachment changes.
  */
-describe("the folder tier's panel is not a disclosure", () => {
+describe("the folder tier's disclosure contract", () => {
   const source = readFileSync(new URL("./local-folder-panel.tsx", import.meta.url), "utf8");
   /*
    * Comments are prose about the defect and name the very markup the assertions
@@ -108,7 +106,7 @@ describe("the folder tier's panel is not a disclosure", () => {
   const code = source.replace(/\{\/\*[\s\S]*?\*\/\}|\/\*[\s\S]*?\*\/|\/\/[^\n]*/gu, "");
   const render = code.slice(code.indexOf("export function LocalFolderPanel"));
 
-  it("renders no <details>, so nothing it says can be closed on load", () => {
+  it("uses the shared disclosure rather than a closed native details element", () => {
     /*
      * Measured before this landed, on the built tree at 390×664: the panel's
      * `innerText` was "Folder on this device / None open / Open a folder…" — 46
@@ -118,6 +116,7 @@ describe("the folder tier's panel is not a disclosure", () => {
      * not the first, in every state, including after a real directory was
      * attached.
      */
+    expect(render).toContain("<Popover");
     expect(render).not.toContain("<details");
     expect(render).not.toContain("<summary");
   });
@@ -133,31 +132,26 @@ describe("the folder tier's panel is not a disclosure", () => {
 
   it("prints the terms before a folder can be attached, not after", () => {
     /*
-     * `Open a folder…` sets the state that renders the terms; the picker is
-     * opened by the second button, which is a user gesture of its own. A single
-     * press that reaches `openLocalFolder` would put the promise after the
-     * directory handle, which is where the disclosure had it.
+     * The first press opens the shared disclosure. The picker remains on the
+     * second button inside it, so the storage promise, listing bound and six
+     * comparison rows are in front of the directory handle.
      */
-    expect(render).toContain("const terms = deciding || state.kind !== \"absent\";");
-    expect(render).toContain("onClick={() => setDeciding(true)}");
-    expect(render).toContain(">Open a folder…</button>");
+    expect(render).toContain('heading="BEFORE YOU OPEN A FOLDER"');
+    expect(render).toContain('trigger={<span>Open a folder…</span>}');
+    expect(render).toContain("<LocalFolderDetails note={LOCAL_FOLDER_BOUNDS_NOTE} />");
     expect(render).toContain("data-local-folder-open onClick={pick}>Choose a folder…</button>");
-    const terms = render.slice(render.indexOf("{terms ? <>"));
-    expect(terms).toContain("{LOCAL_FOLDER_TIER.note}");
-    expect(terms).toContain("LOCAL_FOLDER_FACT_ROWS.map");
-    expect(terms).toContain("LOCAL_FOLDER_BOUNDS_NOTE");
-    expect(terms).toContain("LOCAL_FOLDER_FORGET_NOTE");
-    // Attached and blocked are `state.kind !== "absent"`, so an attached folder
-    // carries every one of them for as long as it is attached.
-    expect(render).not.toContain("deciding && ");
+    expect(render.indexOf("<LocalFolderDetails note={LOCAL_FOLDER_BOUNDS_NOTE} />"))
+      .toBeLessThan(render.indexOf("data-local-folder-open onClick={pick}"));
   });
 
-  it("bounds the terms on a phone by height, never by hiding words", () => {
+  it("keeps the governing summary visible and moves comparison detail out of the workbench", () => {
     const css = readFileSync(new URL("./editor-view.css", import.meta.url), "utf8");
-    const band = css.slice(css.indexOf(".local-folder__terms {"));
-    expect(band).toContain("max-height: 20vh");
-    expect(band).toContain("overflow-y: auto");
-    // `display: none` and `visibility: hidden` are how text stops being text.
-    expect(band.slice(0, band.indexOf("}"))).not.toContain("display: none");
+    expect(render).toContain('<p class="local-folder__status" role="status" aria-live="polite">{status}</p>');
+    expect(render).toContain('heading="FOLDER DETAILS"');
+    expect(render).toContain("<LocalFolderDetails note={LOCAL_FOLDER_FORGET_NOTE} />");
+    expect(render).not.toContain("local-folder__terms");
+    expect(css).toContain("A folder is an attachment strip, not a second page above the editor");
+    expect(css).toContain(".local-folder__status");
+    expect(css).not.toContain(".local-folder__terms");
   });
 });

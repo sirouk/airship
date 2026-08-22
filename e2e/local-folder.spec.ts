@@ -121,12 +121,29 @@ test("opens a folder on this device, reads it, has the agent edit it with approv
   const open = panel.getByRole("button", { name: "Choose a folder…" });
   await open.click();
   await expectRenderedText(panel, `“${FOLDER}” is open at /workspace/local/${FOLDER} for this profile only.`, 20_000);
-  await expectRenderedText(panel, "Every agent write still goes through approvals");
-  await expectRenderedText(panel, "reviewed in every approval mode");
-  // The two fences the old panel stated only in `textContent`.
-  await expectRenderedText(panel, "The Terminal does not carry it at all.");
-  await expectRenderedText(panel, "A file read from here becomes part of that conversation.");
+  // The facts that govern ordinary work stay visible in the compact strip.
+  await expectRenderedText(panel, "Folder writes always need approval");
+  await expectRenderedText(panel, "including Full Access");
+  await expectRenderedText(panel, "The Terminal cannot access it.");
+  await expectRenderedText(panel, "Files the agent reads enter this conversation.");
+
+  // The full storage comparison is explicit, keyboard reachable, and no
+  // longer subtracts hundreds of pixels from the editor at rest.
+  await panel.getByRole("button", { name: "Folder details" }).click();
+  await expectRenderedText(panel, "stores no copy of the folder");
+  await expectRenderedText(panel, "Nothing on your device is deleted or moved");
+  await expectRenderedText(panel, "Revoking permission · moving the folder");
   await expectNothingHiddenFromView(panel);
+  await panel.getByRole("button", { name: "Done" }).click();
+
+  // A short laptop keeps the workbench, rather than spending two thirds of it
+  // on an attachment's explanatory prose.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const compactFolder = await panel.evaluate((element) => element.getBoundingClientRect().height);
+  const compactWorkbench = await page.locator(".workbench-shell").evaluate((shell) => shell.getBoundingClientRect().height);
+  expect(Math.round(compactFolder), "attached-folder strip height at 1280×720").toBeLessThanOrEqual(120);
+  expect(Math.round(compactWorkbench), "workbench height at 1280×720").toBeGreaterThanOrEqual(440);
+  await page.setViewportSize({ width: 1440, height: 1000 });
   /*
    * Attaching a folder is an event, and a screen reader has to hear it.
    *
@@ -138,7 +155,7 @@ test("opens a folder on this device, reads it, has the agent edit it with approv
   const announced = panel.locator("[role=status]");
   await expect(announced).toHaveCount(1);
   await expect(announced).toContainText(`is open at /workspace/local/${FOLDER}`);
-  expect(await renderedText(announced)).toContain("The Terminal does not carry it at all.");
+  expect(await renderedText(announced)).toContain("The Terminal cannot access it.");
 
   // The folder's own file, in the Explorer, read through the workspace port.
   await revealFolderFile(page);
@@ -236,19 +253,21 @@ test("a phone shows the attached folder's terms and keeps a usable workbench", a
   await panel.getByRole("button", { name: "Choose a folder…" }).click();
   await expectRenderedText(panel, `is open at /workspace/local/${FOLDER}`, 20_000);
 
-  // Every promise the attachment makes, in rendered text, on a 390px screen.
-  await expectRenderedText(panel, "reviewed in every approval mode");
-  await expectRenderedText(panel, "The Terminal does not carry it at all.");
+  // The governing facts remain visible on a 390px screen.
+  await expectRenderedText(panel, "Folder writes always need approval");
+  await expectRenderedText(panel, "The Terminal cannot access it.");
+  await expectRenderedText(panel, "Files the agent reads enter this conversation.");
+
+  // Comparison and revocation detail opens as the shared phone sheet.
+  await panel.getByRole("button", { name: "Folder details" }).click();
   await expectRenderedText(panel, "Nothing on your device is deleted or moved");
   await expectRenderedText(panel, "Revoking permission · moving the folder");
   await expectNothingHiddenFromView(panel);
+  await panel.getByRole("button", { name: "Done" }).click();
   await expect(panel.locator("details")).toHaveCount(0);
 
-  // And the surface this route exists for is still a surface.
-  // Measured 255px with the folder attached, against 374px with none. The floor
-  // is that reading less its font-metric slack; what it refuses is the 0px this
-  // panel produced before the band bounded it.
+  // And the surface this route exists for is still the dominant surface.
   const workbench = await page.locator(".workbench-shell").evaluate((shell) => shell.getBoundingClientRect().height);
-  expect(Math.round(workbench), "workbench height with a folder attached").toBeGreaterThanOrEqual(240);
+  expect(Math.round(workbench), "workbench height with a folder attached").toBeGreaterThanOrEqual(320);
   await expect(page.getByRole("treeitem", { name: /^local\b/u })).toBeVisible({ timeout: 20_000 });
 });
