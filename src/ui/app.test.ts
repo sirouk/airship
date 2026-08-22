@@ -266,6 +266,22 @@ describe("the shell's own status vocabulary", () => {
     expect(spoken, "no rendered sentence calls it a kernel").toEqual([]);
   });
 
+  /*
+   * A turn streaming in this tab has no terminal event yet, so its record
+   * honestly reads INCOMPLETE. Rendering that live painted an amber
+   * "INCOMPLETE TURN" beside "IN PROVIDER CONTEXT" on every healthy turn, at
+   * the default density, for as long as the answer took — a warning about
+   * nothing. The disposition is a claim about a settled record.
+   */
+  it("keeps the durable disposition quiet while the turn is still streaming", () => {
+    expect(app).toContain(
+      "|| (!turnRunning && disposition.turnStatus !== \"completed\")",
+    );
+    // Settled rows are untouched: a replayed turn with no terminal event still
+    // says so, and an excluded turn still says so at every density.
+    expect(app).toContain('|| disposition.providerContext === "excluded") ? (');
+  });
+
   it("still holds the ambient line out of the polite channel while a turn speaks", () => {
     // The plainer sentence is set at the same instant a turn settles, so the
     // stand-down that keeps two polite regions from mutating in one frame has

@@ -2226,15 +2226,17 @@ export function App() {
   const pendingReasoning = useRef<{ messageId: string; text: string }>();
   const pendingReasoningFrame = useRef<number>();
   /**
-   * The running turn's row, addressed as the journal addresses it.
+   * Every running turn's answer row, addressed as the journal addresses it.
    *
-   * Held outside `messages` because `messages` belongs to whichever
-   * conversation is on screen and is replaced wholesale when another one
-   * opens. This is what lets the reattach effect find the re-projected row
-   * and mark it live again after a switch away and back; it is set when the
-   * journal issues the turn its id and cleared when the turn settles.
+   * `messages` belongs only to the conversation on screen and is replaced when
+   * another one opens. This map survives that replacement and is keyed by the
+   * conversation that owns each turn, so parallel turns cannot overwrite one
+   * shared "live row" slot. It keeps the active answer's stream slots live
+   * after navigation and tells both rows in that turn that INCOMPLETE is a live
+   * state, not a replay warning.
    */
-  const liveTurnRow = useRef<{ sessionId: string; messageId: string; status: string }>();
+  const liveTurnRows = useRef(new Map<string, string>());
+  const liveTurnRowOnScreen = busy && sessionId ? liveTurnRows.current.get(sessionId) : undefined;
   const pendingToolOutput = useRef<{ messageId: string; updates: Map<string, PendingToolOutputUpdate> }>();
   const pendingToolOutputFrame = useRef<number>();
   const profileOperation = useRef(0);
@@ -6092,14 +6094,10 @@ export function App() {
       originatingAttachments: outgoingAttachments,
     };
     const userMessageId = userMessage.id;
-    /*
-     * Client-minted only until the journal issues this turn an id, at which
-     * point `adoptJournalTurnAddress` below re-addresses the row and its
-     * streams to `message:<turnId>:assistant` — the id
-     * `presentSessionMessages` rebuilds this row under. Everything that reaches
-     * for the row afterwards reads this binding, so it is `let`, not `const`.
-     */
+    /* Client-minted only until the journal issues this turn an id. Everything
+       that reaches for the answer afterwards reads this binding. */
     let assistantId = randomUuid();
+    liveTurnRows.current.set(turnSessionId, assistantId);
     let turnRequestBoundary: Readonly<{ sequence: number; digest: string }> | undefined;
 
     /**
@@ -6132,7 +6130,9 @@ export function App() {
       if (pendingReasoning.current?.messageId === optimisticId) pendingReasoning.current = { messageId: journalId, text: pendingReasoning.current.text };
       if (pendingToolOutput.current?.messageId === optimisticId) pendingToolOutput.current = { messageId: journalId, updates: pendingToolOutput.current.updates };
       assistantId = journalId;
-      liveTurnRow.current = { sessionId: turnSessionId, messageId: journalId, status: "Queued" };
+      if (liveTurnRows.current.get(turnSessionId) === optimisticId) {
+        liveTurnRows.current.set(turnSessionId, journalId);
+      }
       setMessages((current) => current.map((message) => message.id === optimisticId
         ? { ...message, id: journalId }
         : message));
@@ -6220,13 +6220,6 @@ export function App() {
             }
           }
           if (signal.type === "status") {
-            /* Recorded even while another conversation is on screen: it is
-               what the reattach effect restores onto the re-projected row, so
-               a thread you step back into is live again immediately rather
-               than at whatever moment the next status happens to fire. */
-            if (liveTurnRow.current?.sessionId === turnSessionId) {
-              liveTurnRow.current = { ...liveTurnRow.current, status: humanStatus(signal.status) };
-            }
             if (activeSessionIdentity.current === turnSessionId) {
               setRuntimeStatus(signal.status);
               setMessages((current) =>
@@ -6281,20 +6274,12 @@ export function App() {
         // Naming is local and follows the completed turn, so it cannot create
         // an admission race or a second provider request.
       });
-      /*
-       * Retire the live row here, where the turn stopped being live — not in
-       * the `finally`, which runs after the settle commit below.
-       *
-       * The reattach effect restores a running turn's status onto a row that
-       * came back from the journal without one. At settle the order was:
-       * commit `status: undefined`, effect runs on that very commit with
-       * `busy` still true and this ref still set, sees a row with no status,
-       * and helpfully puts the status back. Nothing cleared it a second time,
-       * so every finished answer kept its three streaming dots and its last
-       * status line — "Finalizing run details" — spinning under it for the rest of
-       * the session.
-       */
-      if (liveTurnRow.current?.messageId === assistantId) liveTurnRow.current = undefined;
+      /* Retire the page-local running marker before the terminal commit.
+         `finally` runs later; leaving the marker until then would keep the
+         stream slots mounted and could hide a genuine settled warning. */
+      if (liveTurnRows.current.get(turnSessionId) === assistantId) {
+        liveTurnRows.current.delete(turnSessionId);
+      }
       clearPendingDelta(assistantId);
       // Flush before the terminal stamp: it settles `liveToolOutput` away, and
       // a surviving buffered frame would otherwise re-add it after settlement.
@@ -6344,10 +6329,11 @@ export function App() {
           : RUNTIME_READY_STATUS);
       }
     } catch (error) {
-      // Same retirement as the settle path, and for the same reason: the
-      // failure commit below clears the row's status, and the reattach effect
-      // would otherwise restore it onto a turn that has already ended badly.
-      if (liveTurnRow.current?.messageId === assistantId) liveTurnRow.current = undefined;
+      // Same retirement as the settle path: the failure below is a settled
+      // warning, not a live row whose stream slots should stay mounted.
+      if (liveTurnRows.current.get(turnSessionId) === assistantId) {
+        liveTurnRows.current.delete(turnSessionId);
+      }
       const pending = `${transcriptStreams.read(assistantId)}${pendingDelta.current?.messageId === assistantId ? pendingDelta.current.text : ""}`;
       clearPendingDelta(assistantId);
       flushPendingToolOutput();
@@ -6413,11 +6399,11 @@ export function App() {
          `turn.reasoning`. Both paths above have already committed their
          messages, so this cannot blank a row that has nothing to replace it. */
       clearPendingReasoning(assistantId);
-      /* Settled turns are the journal's to render. Cleared after the commits
-         above so the reattach effect cannot re-mark a finished row live, and
-         only if this turn is still the one it names — a newer turn in another
-         thread owns the slot by then. */
-      if (liveTurnRow.current?.messageId === assistantId) liveTurnRow.current = undefined;
+      /* Settled turns are the journal's to render. Delete only if this turn
+         still owns its conversation's page-local entry. */
+      if (liveTurnRows.current.get(turnSessionId) === assistantId) {
+        liveTurnRows.current.delete(turnSessionId);
+      }
       const releasesComposer = activeTurns.current.get(turnSessionId) === controller;
       if (releasesComposer) {
         activeTurns.current.delete(turnSessionId);
@@ -8810,41 +8796,9 @@ export function App() {
     );
   }, [busy]);
 
-  /**
-   * Step back into a thread whose turn is still running, and find it running.
-   *
-   * Re-opening a conversation replaces `messages` wholesale with the journal's
-   * projection. For a turn still in flight that projection is correct and
-   * complete — `presentSessionMessages` emits the row whether or not the turn
-   * has terminated — but it is projection, not live state: the row arrives
-   * with no `status`, so `StreamingMessageSlot` reads it as settled and mounts
-   * nothing, and the answer streaming into that row's slot stays invisible
-   * until the turn ends.
-   *
-   * This is the one place that can put the two back together, because it runs
-   * after whichever load replaced the array. It restores exactly one field —
-   * the status the turn last reported — which is the field that means "this
-   * row is still being written". Everything else the reader needs is already
-   * addressed correctly: `adoptJournalTurnAddress` moved the slots onto the
-   * journal's id, so the text and reasoning that arrived while they were gone
-   * are already sitting under the id this row now carries.
-   *
-   * Idempotent by construction: it returns the same array once the status is
-   * on the row, so it cannot loop against its own write, and it declines to
-   * act at all unless a turn is genuinely in flight (`busy`) for the
-   * conversation on screen.
-   */
-  useEffect(() => {
-    const live = liveTurnRow.current;
-    if (!busy || !live || live.sessionId !== sessionId) return;
-    setMessages((current) => {
-      const row = current.find((message) => message.id === live.messageId);
-      if (!row || row.status !== undefined) return current;
-      return current.map((message) => message.id === live.messageId
-        ? { ...message, status: live.status }
-        : message);
-    });
-  }, [messages, sessionId, busy]);
+  /* `liveTurnRowOnScreen` is the page-local half of a re-opened running
+     conversation. MessageCard uses it to keep the stream slots active without
+     turning the durable INCOMPLETE projection into a warning. */
 
   async function activateForkedSession(result: SessionForkResult): Promise<void> {
     if (sessionNavigationChanging.current) {
@@ -9405,7 +9359,7 @@ export function App() {
                 {windowedTranscript.topSpacerHeight > 0
                   ? <div class="transcript-spacer" style={{ height: windowedTranscript.topSpacerHeight }} aria-hidden="true" />
                   : null}
-                {windowedTranscript.entries.map((entry) => (
+                {windowedTranscript.entries.map((entry, index) => (
                   <div
                     class="transcript-row"
                     key={entry.key}
@@ -9413,6 +9367,8 @@ export function App() {
                   >
                     {entry.item.marker ? <TranscriptMarker marker={entry.item.marker} /> : <MessageCard
                       message={entry.item}
+                      turnRunning={entry.item.id === liveTurnRowOnScreen
+                        || windowedTranscript.entries[index + 1]?.item.id === liveTurnRowOnScreen}
                       capabilityTier={activeSessionRecord?.manifest.capabilityTier}
                       onCopy={async () => {
                         if (!navigator.clipboard) throw new Error("Clipboard access is unavailable in this browser context.");
@@ -11547,6 +11503,7 @@ function localProbeCause(error: unknown): string {
 
 function MessageCard({
   message,
+  turnRunning,
   capabilityTier,
   onCopy,
   onRetry,
@@ -11558,6 +11515,8 @@ function MessageCard({
   reasoningStore,
 }: {
   message: UiMessage;
+  /** This row belongs to the turn currently running in its conversation. */
+  turnRunning: boolean;
   capabilityTier?: SessionManifest["capabilityTier"];
   onCopy: () => Promise<void>;
   onRetry: () => void;
@@ -11571,6 +11530,11 @@ function MessageCard({
 }) {
   const [copied, setCopied] = useState(false);
   const [copyFailure, setCopyFailure] = useState<string>();
+  /* One name for "this row is still streaming in this tab", used by the two
+     live slots, the parts view, and the disposition that stays quiet until the
+     turn settles. */
+  const live = message.status !== undefined || (turnRunning && message.role === "assistant");
+  const disposition = message.history;
   /*
    * The Profile's density decides which of this card's *explanatory* extras
    * mount at all. The model chip, the capability pill, the disposition line
@@ -11650,7 +11614,7 @@ function MessageCard({
         {message.parts?.length ? (
           <DeferredMessageParts
             parts={message.parts}
-            live={message.status !== undefined}
+            live={live}
             {...(message.liveToolOutput ? { liveOutput: message.liveToolOutput } : {})}
             onRetry={onResend}
           />
@@ -11659,10 +11623,10 @@ function MessageCard({
           store={reasoningStore}
           answerStore={streamStore}
           messageId={message.id}
-          active={message.status !== undefined}
+          active={live}
           settled={Boolean(message.parts?.length)}
         />
-        <StreamingMessageSlot store={streamStore} messageId={message.id} active={message.status !== undefined} />
+        <StreamingMessageSlot store={streamStore} messageId={message.id} active={live} />
         {/* The pinned "Live tool output" block is retired. It rendered under
             the whole message while the step that produced it sat above with
             the other operations, so a reader had to match a shell's stdout to
@@ -11674,13 +11638,21 @@ function MessageCard({
             quiet with the density; one that says the turn ended badly or that
             the provider could not carry it forward is a warning, and warnings
             only ever render when they require attention. */}
-        {message.history && (densityAllows("commentary", density)
-          || message.history.turnStatus !== "completed"
-          || message.history.providerContext === "excluded") ? (
+        {/* A turn still streaming in this tab has no terminal event yet, so the
+            record honestly reads INCOMPLETE — but that is not a warning, it is
+            a turn in progress, and showing it painted an amber disposition on
+            every healthy turn while it ran. Attention is due when a settled
+            turn ended badly, or when the provider could not carry the turn
+            forward. A live row keeps the disposition quiet unless the density
+            asks for commentary; the moment it settles, the same rule as ever
+            applies. */}
+        {disposition && (densityAllows("commentary", density)
+          || (!turnRunning && disposition.turnStatus !== "completed")
+          || disposition.providerContext === "excluded") ? (
           <div class="message-history" role="group" aria-label="Durable turn disposition">
-            <span class={message.history.turnStatus}>{message.history.turnStatus} turn</span>
-            <span class={message.history.providerContext}>
-              {message.history.providerContext === "included" ? "In provider context" : "Excluded from provider context"}
+            <span class={disposition.turnStatus}>{disposition.turnStatus} turn</span>
+            <span class={disposition.providerContext}>
+              {disposition.providerContext === "included" ? "In provider context" : "Excluded from provider context"}
             </span>
           </div>
         ) : null}

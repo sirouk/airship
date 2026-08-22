@@ -184,6 +184,14 @@ test("returning to a conversation whose turn is still running opens that convers
   await expect(page.locator(".transcript")).toContainText(SLOW_PROMPT);
   // Its turn is still on screen as a running turn, in this conversation.
   await expect(page.getByRole("button", { name: "Stop turn" })).toBeVisible();
+  const runningPrompt = page.locator('[data-transcript-card][data-message-role="user"]').last();
+  const runningAnswer = page.locator('[data-transcript-card][data-message-role="assistant"]').last();
+  // A live turn has no terminal event yet. That expected interim state must not
+  // impersonate a durable replay warning on either row in the turn.
+  await expect(runningPrompt.getByRole("group", { name: "Durable turn disposition" })).toHaveCount(0);
+  await expect(runningAnswer.getByRole("group", { name: "Durable turn disposition" })).toHaveCount(0);
+  await expect(runningPrompt).not.toContainText("Incomplete turn");
+  await expect(runningAnswer).not.toContainText("Incomplete turn");
   // And nothing calls a live conversation a saved one.
   await expect(page.locator("p.composer-notice")).toHaveCount(0);
 
