@@ -212,17 +212,21 @@ export const RELEASE_BUDGETS = Object.freeze({
   // prints 60px above it more than paid for the counter and the one call the
   // shell makes.
   //
+  // Re-measured after live-turn cleanup. A per-conversation row address now
+  // replaces the global slot and the effect that copied status back into a
+  // projected transcript. Every variant loses 194 raw bytes.
+  //
   // Class 1 — startup: the one module a browser must have before anything renders.
-  // Reviewed reading (Pages Google-Drive-configured): 385,672 B raw / 119,778 B gzip.
-  // Reviewed reading (Google-Drive-configured): 385,667 B raw / 119,773 B gzip.
-  // Reviewed reading (Pages): 385,462 B raw / 119,659 B gzip.
-  // Reviewed reading (canonical config-free): 385,453 B raw / 119,658 B gzip.
-  // Reviewed reading (Docker defaults): 385,446 B raw / 119,656 B gzip.
-  // Previous reading: 385,972 B raw / 119,820 B gzip.
-  // Ceiling: 377 KiB raw would have left 376 B, far inside minifier jitter, so
-  // raw keeps the 378 KiB step and leaves 1,400 B; 117 KiB gzip would have
-  // left 30 B, far inside compressor jitter, so gzip keeps the 118 KiB step
-  // and leaves 1,054 B. Neither ceiling moves.
+  // Reviewed reading (Pages Google-Drive-configured): 385,478 B raw / 119,733 B gzip.
+  // Reviewed reading (Google-Drive-configured): 385,473 B raw / 119,729 B gzip.
+  // Reviewed reading (Pages): 385,268 B raw / 119,619 B gzip.
+  // Reviewed reading (canonical config-free): 385,259 B raw / 119,623 B gzip.
+  // Reviewed reading (Docker defaults): 385,252 B raw / 119,616 B gzip.
+  // Previous reading: 385,672 B raw / 119,778 B gzip.
+  // Ceiling: 377 KiB raw would have left 570 B, inside minifier jitter, so
+  // raw keeps the 378 KiB step and leaves 1,206 B; 117 KiB gzip would have
+  // left 75 B, inside compressor jitter, so gzip keeps the 118 KiB step
+  // and leaves 1,099 B. Neither ceiling moves.
   entryJavaScript: Object.freeze({ raw: 378 * 1024, gzip: 118 * 1024 }),
   // Provider-neutral simplification removed the obsolete proof, attestation,
   // confidential-provider, and vendor-specific bootstrap graph from the
@@ -365,15 +369,18 @@ export const RELEASE_BUDGETS = Object.freeze({
   // over by two sentences that stopped saying what the surface beside them
   // already said.
   //
+  // Re-measured after live-turn cleanup. The entry reduction above is the only
+  // raw movement in this startup aggregate; all five variants lose 194 B.
+  //
   // Class 1 — startup: everything awaited before the first render, pre-render chunks included.
-  // Reviewed reading (Pages Google-Drive-configured): 502,086 B raw / 163,284 B gzip.
-  // Reviewed reading (Google-Drive-configured): 502,081 B raw / 163,268 B gzip.
-  // Reviewed reading (Pages): 501,876 B raw / 163,162 B gzip.
-  // Reviewed reading (canonical config-free): 501,867 B raw / 163,147 B gzip.
-  // Reviewed reading (Docker defaults): 501,860 B raw / 163,156 B gzip.
-  // Previous reading: 502,386 B raw / 163,328 B gzip.
-  // Ceiling: 491 KiB raw is the smallest whole-KiB step that clears the reading and leaves 389 B;
-  // 160 KiB gzip is the smallest whole-KiB step that clears the reading and leaves 523 B — above
+  // Reviewed reading (Pages Google-Drive-configured): 501,892 B raw / 163,237 B gzip.
+  // Reviewed reading (Google-Drive-configured): 501,887 B raw / 163,227 B gzip.
+  // Reviewed reading (Pages): 501,682 B raw / 163,115 B gzip.
+  // Reviewed reading (canonical config-free): 501,673 B raw / 163,111 B gzip.
+  // Reviewed reading (Docker defaults): 501,666 B raw / 163,122 B gzip.
+  // Previous reading: 502,086 B raw / 163,284 B gzip.
+  // Ceiling: 491 KiB raw is the smallest whole-KiB step that clears the reading and leaves 892 B;
+  // 160 KiB gzip is the smallest whole-KiB step that clears the reading and leaves 603 B — above
   // the 512 B a compressor change moves on its own, so neither ceiling takes a further step.
   allJavaScriptAndWorkers: Object.freeze({ raw: 491 * 1024, gzip: 160 * 1024 }),
   // The deferred capability graph no longer carries the deleted Chutes proof,
@@ -478,12 +485,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   // Growth: +1,697 B raw on the largest reviewed variant. It is the re-pin
   // writer and the audit's rule for the record it writes, plus the closed list
   // of findings that may reach `error` and the message beside it.
-  // Reviewed reading (Pages Google-Drive-configured): 235,159 B raw / 68,996 B gzip.
-  // Reviewed reading (Google-Drive-configured): 235,159 B raw / 68,994 B gzip.
-  // Reviewed reading (Pages): 235,087 B raw / 68,946 B gzip.
-  // Reviewed reading (canonical config-free): 235,087 B raw / 68,944 B gzip.
-  // Reviewed reading (Docker defaults): 235,087 B raw / 68,946 B gzip.
-  // Previous reading: 235,159 B raw / 68,997 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 235,159 B raw / 68,995 B gzip.
+  // Reviewed reading (Google-Drive-configured): 235,159 B raw / 68,996 B gzip.
+  // Reviewed reading (Pages): 235,087 B raw / 68,945 B gzip.
+  // Reviewed reading (canonical config-free): 235,087 B raw / 68,945 B gzip.
+  // Reviewed reading (Docker defaults): 235,087 B raw / 68,947 B gzip.
+  // Previous reading: 235,159 B raw / 68,996 B gzip.
   // Ceiling: 292 KiB raw is the reading plus twice its 32,768 B headroom rounded up to a whole
   // KiB, leaving 63,847 B; 87 KiB gzip is the reading plus twice its 10,248 B headroom rounded
   // up to a whole KiB, leaving 20,094 B.
@@ -662,19 +669,18 @@ export const RELEASE_BUDGETS = Object.freeze({
   // baseline.
   //
   // Class 2 — on demand: an aggregate of everything shipped that is not a vendor runtime.
-  // Growth: +2,670 B raw on the largest reviewed variant, which is the re-pin
-  // record end to end — writer, reader, audit rule, turn admission — plus the
-  // findings list and the sentence the Sessions route composes.
-  // Reviewed reading (Pages Google-Drive-configured): 2,032,174 B raw / 636,832 B gzip.
-  // Reviewed reading (Google-Drive-configured): 2,032,169 B raw / 636,788 B gzip.
-  // Reviewed reading (Pages): 2,031,679 B raw / 636,531 B gzip.
-  // Reviewed reading (canonical config-free): 2,031,633 B raw / 636,465 B gzip.
-  // Reviewed reading (Docker defaults): 2,031,606 B raw / 636,499 B gzip.
-  // Previous reading: 2,025,091 B raw / 634,588 B gzip.
-  // Ceiling: 2038 KiB raw did not move; the reading plus twice its 32,768 B headroom rounds to 2039
-  // KiB, so the ceiling now sits one step under the intended value and well inside the 2007-2071
-  // KiB band, leaving 61,757 B. 683 KiB gzip is the reading plus twice its 32,768 B headroom
-  // rounded up to a whole KiB, leaving 64,828 B.
+  // Change: -127 B raw on every reviewed variant. The 194 B live-row reduction
+  // absorbs 22 B in the Workspace loader and 45 B in the folder panel; no
+  // vendor runtime moved.
+  // Reviewed reading (Pages Google-Drive-configured): 2,032,047 B raw / 636,788 B gzip.
+  // Reviewed reading (Google-Drive-configured): 2,032,042 B raw / 636,749 B gzip.
+  // Reviewed reading (Pages): 2,031,552 B raw / 636,479 B gzip.
+  // Reviewed reading (canonical config-free): 2,031,506 B raw / 636,435 B gzip.
+  // Reviewed reading (Docker defaults): 2,031,479 B raw / 636,500 B gzip.
+  // Previous reading: 2,032,174 B raw / 636,832 B gzip.
+  // Ceiling: 2038 KiB raw did not move. It leaves 54,865 B above the largest reviewed artifact;
+  // the 2,049 KiB policy target remains inside the 2007–2071 KiB alarm band. 683 KiB gzip leaves
+  // 62,604 B; the 686 KiB policy target remains inside its class band.
   firstPartyJavaScriptAndWorkers: Object.freeze({ raw: 2038 * 1024, gzip: 683 * 1024 }),
   // isomorphic-git and xterm are mutually activated vendor engines with their
   // own per-pack caps. The pair now weighed 672.33 KiB raw / 186.61 KiB gzip:
@@ -746,10 +752,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   //
   // Class 2 — on demand: an aggregate of the two vendor engines, fetched only with their
   // routes.
-  // Reviewed reading (canonical config-free, Docker defaults, Google-Drive-configured): 701,198 B raw / 195,073 B gzip.
-  // Reviewed reading (Pages): 701,198 B raw / 195,071 B gzip.
-  // Reviewed reading (Pages Google-Drive-configured): 701,198 B raw / 195,070 B gzip.
-  // Previous reading: 701,198 B raw / 195,069 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 701,198 B raw / 195,065 B gzip.
+  // Reviewed reading (Google-Drive-configured): 701,198 B raw / 195,062 B gzip.
+  // Reviewed reading (Pages): 701,198 B raw / 195,066 B gzip.
+  // Reviewed reading (canonical config-free): 701,198 B raw / 195,065 B gzip.
+  // Reviewed reading (Docker defaults): 701,198 B raw / 195,067 B gzip.
+  // Previous reading: 701,198 B raw / 195,073 B gzip.
   // Ceiling: 749 KiB raw is the reading plus twice its 32,768 B headroom rounded up to a whole
   // KiB, leaving 65,778 B; 248 KiB gzip is the reading plus twice its 29,261 B headroom rounded
   // up to a whole KiB, leaving 58,879 B.
@@ -883,18 +891,17 @@ export const RELEASE_BUDGETS = Object.freeze({
   // moved, so this aggregate grew by exactly what the first-party one did.
   //
   // Class 2 — on demand: the aggregate of everything installed, whether or not anyone opens it.
-  // Growth: +2,670 B raw on the largest reviewed variant, the same first-party
-  // bytes counted once more in the installed total.
-  // Reviewed reading (Pages Google-Drive-configured): 2,733,372 B raw / 831,896 B gzip.
-  // Reviewed reading (Google-Drive-configured): 2,733,367 B raw / 831,852 B gzip.
-  // Reviewed reading (Pages): 2,732,877 B raw / 831,595 B gzip.
-  // Reviewed reading (canonical config-free): 2,732,831 B raw / 831,530 B gzip.
-  // Reviewed reading (Docker defaults): 2,732,804 B raw / 831,566 B gzip.
-  // Previous reading: 2,726,289 B raw / 829,654 B gzip.
-  // Ceiling: 2723 KiB raw did not move; the reading plus twice its 32,768 B headroom rounds to 2724
-  // KiB, so the ceiling sits one step under the intended value and inside the 2692-2756 KiB band,
-  // leaving 61,999 B. 873 KiB gzip did not move either, one step under the 874 KiB the same
-  // arithmetic gives and inside the 842-906 KiB band, leaving 64,320 B.
+  // Change: -127 B raw on every reviewed variant, the same first-party
+  // reduction counted once in the installed total.
+  // Reviewed reading (Pages Google-Drive-configured): 2,733,245 B raw / 831,853 B gzip.
+  // Reviewed reading (Google-Drive-configured): 2,733,240 B raw / 831,811 B gzip.
+  // Reviewed reading (Pages): 2,732,750 B raw / 831,545 B gzip.
+  // Reviewed reading (canonical config-free): 2,732,704 B raw / 831,500 B gzip.
+  // Reviewed reading (Docker defaults): 2,732,677 B raw / 831,567 B gzip.
+  // Previous reading: 2,733,372 B raw / 831,896 B gzip.
+  // Ceiling: 2723 KiB raw did not move. It leaves 55,107 B above the largest reviewed artifact;
+  // the 2,734 KiB policy target remains inside the 2692–2756 KiB alarm band. 873 KiB gzip leaves
+  // 62,099 B; the 877 KiB policy target remains inside the 842–906 KiB band.
   totalJavaScriptAndWorkers: Object.freeze({ raw: 2723 * 1024, gzip: 873 * 1024 }),
   // The independently loaded offline shell worker is not application-bundle
   // startup cost. It weighed 6,216 B raw / 2,337 B gzip after credential and
@@ -906,7 +913,11 @@ export const RELEASE_BUDGETS = Object.freeze({
   // only 585 B.
   //
   // Class 1 — startup: installed on the first visit and consulted on every navigation after it.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Google-Drive-configured, Pages Google-Drive-configured): 12,248 B raw / 3,734 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 12,248 B raw / 3,734 B gzip.
+  // Reviewed reading (Google-Drive-configured): 12,248 B raw / 3,734 B gzip.
+  // Reviewed reading (Pages): 12,248 B raw / 3,734 B gzip.
+  // Reviewed reading (canonical config-free): 12,248 B raw / 3,734 B gzip.
+  // Reviewed reading (Docker defaults): 12,248 B raw / 3,734 B gzip.
   // Previous reading: 12,248 B raw / 3,734 B gzip.
   // Ceiling: 12 KiB raw is the smallest whole-KiB step that clears the reading and leaves 40 B;
   // 4 KiB gzip would have left 362 B, under the 512 B a compressor change moves on its own, so
@@ -918,7 +929,11 @@ export const RELEASE_BUDGETS = Object.freeze({
   //
   // Class 2 — on demand: runs only on the Companion install hub, which is a page nobody has to
   // open.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Google-Drive-configured, Pages Google-Drive-configured): 3,672 B raw / 1,372 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 3,672 B raw / 1,372 B gzip.
+  // Reviewed reading (Google-Drive-configured): 3,672 B raw / 1,372 B gzip.
+  // Reviewed reading (Pages): 3,672 B raw / 1,372 B gzip.
+  // Reviewed reading (canonical config-free): 3,672 B raw / 1,372 B gzip.
+  // Reviewed reading (Docker defaults): 3,672 B raw / 1,372 B gzip.
   // Previous reading: 3,672 B raw / 1,372 B gzip.
   // Ceiling: 8 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,520 B; 6 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
@@ -926,10 +941,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   companionInstallScript: Object.freeze({ raw: 8 * 1024, gzip: 6 * 1024 }),
   //
   // Class 2 — on demand: the broker is fetched when runtime inspection or execution begins.
-  // Reviewed reading (canonical config-free, Docker defaults): 1,242 B raw / 617 B gzip.
-  // Reviewed reading (Pages, Google-Drive-configured): 1,242 B raw / 619 B gzip.
-  // Reviewed reading (Pages Google-Drive-configured): 1,242 B raw / 620 B gzip.
-  // Previous reading: 1,242 B raw / 618 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 1,242 B raw / 617 B gzip.
+  // Reviewed reading (Google-Drive-configured): 1,242 B raw / 618 B gzip.
+  // Reviewed reading (Pages): 1,242 B raw / 617 B gzip.
+  // Reviewed reading (canonical config-free): 1,242 B raw / 617 B gzip.
+  // Reviewed reading (Docker defaults): 1,242 B raw / 617 B gzip.
+  // Previous reading: 1,242 B raw / 620 B gzip.
   // Ceiling: 6 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,902 B; 5 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
   // to a whole KiB, leaving 4,500 B.
@@ -941,9 +958,11 @@ export const RELEASE_BUDGETS = Object.freeze({
   // stays in its own pack below; only the registration travels here.
   //
   // Class 2 — on demand: fetched behind the broker, when a runtime is actually selected.
-  // Reviewed reading (canonical config-free, Google-Drive-configured): 182 B raw / 139 B gzip.
-  // Reviewed reading (Docker defaults, Pages): 182 B raw / 141 B gzip.
   // Reviewed reading (Pages Google-Drive-configured): 182 B raw / 140 B gzip.
+  // Reviewed reading (Google-Drive-configured): 182 B raw / 138 B gzip.
+  // Reviewed reading (Pages): 182 B raw / 140 B gzip.
+  // Reviewed reading (canonical config-free): 182 B raw / 141 B gzip.
+  // Reviewed reading (Docker defaults): 182 B raw / 140 B gzip.
   // Previous reading: 182 B raw / 141 B gzip.
   // Ceiling: 5 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,938 B; 5 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
@@ -954,7 +973,11 @@ export const RELEASE_BUDGETS = Object.freeze({
   // Weighed 8.12 KiB raw / 3.17 KiB gzip, still fetched only with the runtime.
   //
   // Class 2 — on demand: fetched with the runtime it explains.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Google-Drive-configured, Pages Google-Drive-configured): 7,469 B raw / 2,942 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 7,469 B raw / 2,942 B gzip.
+  // Reviewed reading (Google-Drive-configured): 7,469 B raw / 2,942 B gzip.
+  // Reviewed reading (Pages): 7,469 B raw / 2,942 B gzip.
+  // Reviewed reading (canonical config-free): 7,469 B raw / 2,942 B gzip.
+  // Reviewed reading (Docker defaults): 7,469 B raw / 2,942 B gzip.
   // Previous reading: 7,469 B raw / 2,942 B gzip.
   // Ceiling: 12 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,819 B; 7 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
@@ -1002,11 +1025,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   // startup.
   //
   // Class 2 — on demand: fetched with the tool surface, never at first paint.
-  // Reviewed reading (canonical config-free): 47,269 B raw / 13,975 B gzip.
-  // Reviewed reading (Docker defaults): 47,269 B raw / 13,973 B gzip.
-  // Reviewed reading (Pages, Pages Google-Drive-configured): 47,285 B raw / 13,977 B gzip.
-  // Reviewed reading (Google-Drive-configured): 47,269 B raw / 13,972 B gzip.
-  // Previous reading: 47,285 B raw / 13,976 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 47,750 B raw / 14,295 B gzip.
+  // Reviewed reading (Google-Drive-configured): 47,750 B raw / 14,294 B gzip.
+  // Reviewed reading (Pages): 47,750 B raw / 14,294 B gzip.
+  // Reviewed reading (canonical config-free): 47,734 B raw / 14,290 B gzip.
+  // Reviewed reading (Docker defaults): 47,734 B raw / 14,292 B gzip.
+  // Previous reading: 47,285 B raw / 13,977 B gzip.
   // Ceiling: 61 KiB raw is the reading plus twice its 7,093 B headroom rounded up to a whole
   // KiB, leaving 15,179 B; 18 KiB gzip is the reading plus twice its 2,097 B headroom rounded
   // up to a whole KiB, leaving 4,455 B.
@@ -1015,7 +1039,11 @@ export const RELEASE_BUDGETS = Object.freeze({
   // It is fetched only when the precompiled WASI adapter executes a command.
   //
   // Class 2 — on demand: fetched only when a WASI program is run.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Google-Drive-configured, Pages Google-Drive-configured): 25,373 B raw / 6,541 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 25,373 B raw / 6,541 B gzip.
+  // Reviewed reading (Google-Drive-configured): 25,373 B raw / 6,541 B gzip.
+  // Reviewed reading (Pages): 25,373 B raw / 6,541 B gzip.
+  // Reviewed reading (canonical config-free): 25,373 B raw / 6,541 B gzip.
+  // Reviewed reading (Docker defaults): 25,373 B raw / 6,541 B gzip.
   // Previous reading: 25,373 B raw / 6,541 B gzip.
   // Ceiling: 33 KiB raw is the reading plus twice its 3,806 B headroom rounded up to a whole
   // KiB, leaving 8,419 B; 11 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
@@ -1033,10 +1061,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   // 41/15 KiB without charging that capability to eager tools.
   //
   // Class 2 — on demand: fetched only when the Node/WebContainer runtime is chosen.
-  // Reviewed reading (canonical config-free): 40,224 B raw / 14,339 B gzip.
-  // Reviewed reading (Docker defaults, Pages, Pages Google-Drive-configured): 40,224 B raw / 14,338 B gzip.
-  // Reviewed reading (Google-Drive-configured): 40,224 B raw / 14,341 B gzip.
-  // Previous reading: 40,224 B raw / 14,337 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 40,510 B raw / 14,458 B gzip.
+  // Reviewed reading (Google-Drive-configured): 40,510 B raw / 14,458 B gzip.
+  // Reviewed reading (Pages): 40,510 B raw / 14,458 B gzip.
+  // Reviewed reading (canonical config-free): 40,510 B raw / 14,456 B gzip.
+  // Reviewed reading (Docker defaults): 40,510 B raw / 14,459 B gzip.
+  // Previous reading: 40,224 B raw / 14,341 B gzip.
   // Ceiling: 52 KiB raw is the reading plus twice its 6,034 B headroom rounded up to a whole
   // KiB, leaving 13,024 B; 19 KiB gzip is the reading plus twice its 2,151 B headroom rounded
   // up to a whole KiB, leaving 5,115 B.
@@ -1048,8 +1078,11 @@ export const RELEASE_BUDGETS = Object.freeze({
   // it is fetched only when a shell command actually runs, never at startup.
   //
   // Class 2 — on demand: fetched the first time somebody runs a shell command.
-  // Reviewed reading (canonical config-free, Google-Drive-configured): 97,041 B raw / 28,631 B gzip.
-  // Reviewed reading (Docker defaults, Pages, Pages Google-Drive-configured): 97,041 B raw / 28,632 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 97,309 B raw / 28,769 B gzip.
+  // Reviewed reading (Google-Drive-configured): 97,309 B raw / 28,769 B gzip.
+  // Reviewed reading (Pages): 97,309 B raw / 28,770 B gzip.
+  // Reviewed reading (canonical config-free): 97,309 B raw / 28,771 B gzip.
+  // Reviewed reading (Docker defaults): 97,309 B raw / 28,770 B gzip.
   // Previous reading: 97,041 B raw / 28,632 B gzip.
   // Ceiling: 124 KiB raw is the reading plus twice its 14,556 B headroom rounded up to a whole
   // KiB, leaving 29,935 B; 37 KiB gzip is the reading plus twice its 4,295 B headroom rounded
@@ -1060,8 +1093,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   // 3.95 KiB gzip; capped at the next whole step above that sum.
   //
   // Class 2 — on demand: fetched with the Git engine it is awaited beside.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Google-Drive-configured, Pages Google-Drive-configured): 16,732 B raw / 4,038 B gzip.
-  // Previous reading: 16,732 B raw / 4,037 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 16,732 B raw / 4,034 B gzip.
+  // Reviewed reading (Google-Drive-configured): 16,732 B raw / 4,034 B gzip.
+  // Reviewed reading (Pages): 16,732 B raw / 4,034 B gzip.
+  // Reviewed reading (canonical config-free): 16,732 B raw / 4,034 B gzip.
+  // Reviewed reading (Docker defaults): 16,732 B raw / 4,034 B gzip.
+  // Previous reading: 16,732 B raw / 4,038 B gzip.
   // Ceiling: 22 KiB raw is the reading plus twice its 2,510 B headroom rounded up to a whole
   // KiB, leaving 5,796 B; 8 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
   // to a whole KiB, leaving 4,154 B.
@@ -1076,11 +1113,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   //
   // Class 2 — on demand: shared route chrome, fetched with whichever deferred route opens
   // first.
-  // Reviewed reading (canonical config-free, Docker defaults): 17,461 B raw / 7,291 B gzip.
-  // Reviewed reading (Pages): 17,461 B raw / 7,289 B gzip.
-  // Reviewed reading (Google-Drive-configured): 17,461 B raw / 7,292 B gzip.
-  // Reviewed reading (Pages Google-Drive-configured): 17,461 B raw / 7,290 B gzip.
-  // Previous reading: 17,461 B raw / 7,293 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 17,461 B raw / 7,288 B gzip.
+  // Reviewed reading (Google-Drive-configured): 17,461 B raw / 7,285 B gzip.
+  // Reviewed reading (Pages): 17,461 B raw / 7,288 B gzip.
+  // Reviewed reading (canonical config-free): 17,461 B raw / 7,282 B gzip.
+  // Reviewed reading (Docker defaults): 17,461 B raw / 7,290 B gzip.
+  // Previous reading: 17,461 B raw / 7,292 B gzip.
   // Ceiling: 23 KiB raw is the reading plus twice its 2,619 B headroom rounded up to a whole
   // KiB, leaving 6,091 B; 12 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
   // to a whole KiB, leaving 4,996 B.
@@ -1098,7 +1136,11 @@ export const RELEASE_BUDGETS = Object.freeze({
   //
   // Class 2 — on demand: fetched inside the failure handler, so only a turn that went wrong
   // pays.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Google-Drive-configured, Pages Google-Drive-configured): 4,326 B raw / 2,008 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 4,326 B raw / 2,008 B gzip.
+  // Reviewed reading (Google-Drive-configured): 4,326 B raw / 2,008 B gzip.
+  // Reviewed reading (Pages): 4,326 B raw / 2,008 B gzip.
+  // Reviewed reading (canonical config-free): 4,326 B raw / 2,008 B gzip.
+  // Reviewed reading (Docker defaults): 4,326 B raw / 2,008 B gzip.
   // Previous reading: 4,326 B raw / 2,008 B gzip.
   // Ceiling: 9 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,890 B; 6 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
@@ -1107,7 +1149,11 @@ export const RELEASE_BUDGETS = Object.freeze({
   // Slash-command parser, registry, planner and completer.
   //
   // Class 2 — on demand: fetched when a slash command is typed.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Google-Drive-configured, Pages Google-Drive-configured): 14,417 B raw / 5,099 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 14,417 B raw / 5,099 B gzip.
+  // Reviewed reading (Google-Drive-configured): 14,417 B raw / 5,099 B gzip.
+  // Reviewed reading (Pages): 14,417 B raw / 5,099 B gzip.
+  // Reviewed reading (canonical config-free): 14,417 B raw / 5,099 B gzip.
+  // Reviewed reading (Docker defaults): 14,417 B raw / 5,099 B gzip.
   // Previous reading: 14,417 B raw / 5,099 B gzip.
   // Ceiling: 19 KiB raw is the reading plus twice its 2,163 B headroom rounded up to a whole
   // KiB, leaving 5,039 B; 9 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
@@ -1159,11 +1205,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   // 57/18 KiB leave 1,349 / 1,711 B.
   //
   // Class 2 — on demand: fetched on the first sent turn.
-  // Reviewed reading (canonical config-free): 58,217 B raw / 17,210 B gzip.
-  // Reviewed reading (Docker defaults, Pages): 58,217 B raw / 17,209 B gzip.
-  // Reviewed reading (Google-Drive-configured): 58,217 B raw / 17,211 B gzip.
-  // Reviewed reading (Pages Google-Drive-configured): 58,217 B raw / 17,207 B gzip.
-  // Previous reading: 58,279 B raw / 17,230 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 58,589 B raw / 17,333 B gzip.
+  // Reviewed reading (Google-Drive-configured): 58,589 B raw / 17,334 B gzip.
+  // Reviewed reading (Pages): 58,589 B raw / 17,334 B gzip.
+  // Reviewed reading (canonical config-free): 58,589 B raw / 17,330 B gzip.
+  // Reviewed reading (Docker defaults): 58,589 B raw / 17,335 B gzip.
+  // Previous reading: 58,217 B raw / 17,211 B gzip.
   // Ceiling: 74 KiB raw is the reading plus twice its 8,733 B headroom rounded up to a whole
   // KiB, leaving 17,559 B; 22 KiB gzip is the reading plus twice its 2,582 B headroom rounded
   // up to a whole KiB, leaving 5,317 B.
@@ -1177,11 +1224,12 @@ export const RELEASE_BUDGETS = Object.freeze({
    */
   //
   // Class 2 — on demand: fetched beside the session view.
-  // Reviewed reading (canonical config-free): 1,961 B raw / 855 B gzip.
-  // Reviewed reading (Docker defaults, Google-Drive-configured): 1,961 B raw / 856 B gzip.
-  // Reviewed reading (Pages): 1,961 B raw / 853 B gzip.
   // Reviewed reading (Pages Google-Drive-configured): 1,961 B raw / 854 B gzip.
-  // Previous reading: 1,961 B raw / 854 B gzip.
+  // Reviewed reading (Google-Drive-configured): 1,961 B raw / 854 B gzip.
+  // Reviewed reading (Pages): 1,961 B raw / 853 B gzip.
+  // Reviewed reading (canonical config-free): 1,961 B raw / 851 B gzip.
+  // Reviewed reading (Docker defaults): 1,961 B raw / 855 B gzip.
+  // Previous reading: 1,961 B raw / 856 B gzip.
   // Ceiling: 6 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,183 B; 5 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
   // to a whole KiB, leaving 4,264 B.
@@ -1191,11 +1239,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   // 2,343 B raw / 1,153 B gzip.
   //
   // Class 2 — on demand: fetched when an image or file part is rendered.
-  // Reviewed reading (canonical config-free): 927 B raw / 583 B gzip.
-  // Reviewed reading (Docker defaults): 927 B raw / 582 B gzip.
-  // Reviewed reading (Pages, Pages Google-Drive-configured): 927 B raw / 581 B gzip.
-  // Reviewed reading (Google-Drive-configured): 927 B raw / 584 B gzip.
-  // Previous reading: 927 B raw / 582 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 927 B raw / 583 B gzip.
+  // Reviewed reading (Google-Drive-configured): 927 B raw / 581 B gzip.
+  // Reviewed reading (Pages): 927 B raw / 581 B gzip.
+  // Reviewed reading (canonical config-free): 927 B raw / 579 B gzip.
+  // Reviewed reading (Docker defaults): 927 B raw / 583 B gzip.
+  // Previous reading: 927 B raw / 584 B gzip.
   // Ceiling: 5 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,193 B; 5 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
   // to a whole KiB, leaving 4,536 B.
@@ -1204,7 +1253,11 @@ export const RELEASE_BUDGETS = Object.freeze({
   // model with an advertised limit. Weighed 3,719 B raw / 1,321 B gzip.
   //
   // Class 2 — on demand: fetched with the runtime that consults it.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Google-Drive-configured, Pages Google-Drive-configured): 3,718 B raw / 1,319 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 3,718 B raw / 1,319 B gzip.
+  // Reviewed reading (Google-Drive-configured): 3,718 B raw / 1,319 B gzip.
+  // Reviewed reading (Pages): 3,718 B raw / 1,319 B gzip.
+  // Reviewed reading (canonical config-free): 3,718 B raw / 1,319 B gzip.
+  // Reviewed reading (Docker defaults): 3,718 B raw / 1,319 B gzip.
   // Previous reading: 3,718 B raw / 1,319 B gzip.
   // Ceiling: 8 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,474 B; 6 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
@@ -1220,12 +1273,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   // Nothing moves to first paint.
   //
   // Class 2 — on demand: fetched with the tool bundle, after the first screen.
-  // Reviewed reading (Pages Google-Drive-configured): 130,195 B raw / 41,324 B gzip.
-  // Reviewed reading (Google-Drive-configured): 130,195 B raw / 41,325 B gzip.
-  // Reviewed reading (Pages): 130,195 B raw / 41,326 B gzip.
-  // Reviewed reading (canonical config-free): 130,178 B raw / 41,323 B gzip.
-  // Reviewed reading (Docker defaults): 130,178 B raw / 41,324 B gzip.
-  // Previous reading: 126,993 B raw / 40,430 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 130,195 B raw / 41,327 B gzip.
+  // Reviewed reading (Google-Drive-configured): 130,195 B raw / 41,326 B gzip.
+  // Reviewed reading (Pages): 130,195 B raw / 41,327 B gzip.
+  // Reviewed reading (canonical config-free): 130,178 B raw / 41,325 B gzip.
+  // Reviewed reading (Docker defaults): 130,178 B raw / 41,323 B gzip.
+  // Previous reading: 130,195 B raw / 41,326 B gzip.
   // Ceiling: 162 KiB raw is the reading plus twice its 19,049 B headroom rounded up to a whole
   // KiB, leaving 38,895 B; 52 KiB gzip is the reading plus twice its 6,064 B headroom rounded
   // up to a whole KiB, leaving 12,818 B.
@@ -1249,15 +1302,18 @@ export const RELEASE_BUDGETS = Object.freeze({
   // sets the gzip maximum. Both ceilings were then the smallest whole-KiB
   // step that clears those readings, leaving 541 B raw and 984 B gzip.
   //
+  // Re-measured after the attached-folder strip gave the workbench its height
+  // back. The Workspace loader's disclosure boundary adds 22 raw bytes.
+  //
   // Class 2 — on demand: fetched when the Workspace route opens.
-  // Reviewed reading (canonical config-free, Pages Google-Drive-configured): 87,523 B raw / 27,693 B gzip.
-  // Reviewed reading (Docker defaults): 87,523 B raw / 27,694 B gzip.
-  // Reviewed reading (Pages): 87,523 B raw / 27,689 B gzip.
-  // Reviewed reading (Google-Drive-configured): 87,523 B raw / 27,691 B gzip.
-  // Previous reading: 87,523 B raw / 27,691 B gzip.
-  // Ceiling: 112 KiB raw is the reading plus twice its 13,128 B headroom rounded up to a whole
-  // KiB, leaving 27,165 B; 36 KiB gzip is the reading plus twice its 4,154 B headroom rounded
-  // up to a whole KiB, leaving 9,170 B.
+  // Reviewed reading (Pages Google-Drive-configured): 87,545 B raw / 27,694 B gzip.
+  // Reviewed reading (Google-Drive-configured): 87,545 B raw / 27,695 B gzip.
+  // Reviewed reading (Pages): 87,545 B raw / 27,689 B gzip.
+  // Reviewed reading (canonical config-free): 87,545 B raw / 27,693 B gzip.
+  // Reviewed reading (Docker defaults): 87,545 B raw / 27,693 B gzip.
+  // Previous reading: 87,523 B raw / 27,694 B gzip.
+  // Ceiling: 112 KiB raw keeps 27,143 B above the largest reviewed artifact; 36 KiB gzip keeps
+  // 9,169 B. Both remain inside the class's growth-alarm band.
   optionalWorkspaceWorkbench: Object.freeze({ raw: 112 * 1024, gzip: 36 * 1024 }),
   // Held only the Git workspace binding, at 519 B raw / 345 B gzip. It now also
   // holds the one bounded content scan: `search_text` and the Explorer's Contents
@@ -1271,7 +1327,11 @@ export const RELEASE_BUDGETS = Object.freeze({
   // Workspace route or the agent's tool bundle binds, so first paint is untouched.
   //
   // Class 2 — on demand: fetched with the Workspace it binds.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Google-Drive-configured, Pages Google-Drive-configured): 555 B raw / 361 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 555 B raw / 361 B gzip.
+  // Reviewed reading (Google-Drive-configured): 555 B raw / 361 B gzip.
+  // Reviewed reading (Pages): 555 B raw / 361 B gzip.
+  // Reviewed reading (canonical config-free): 555 B raw / 361 B gzip.
+  // Reviewed reading (Docker defaults): 555 B raw / 361 B gzip.
   // Previous reading: 555 B raw / 361 B gzip.
   // Ceiling: 5 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,565 B; 5 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
@@ -1279,7 +1339,11 @@ export const RELEASE_BUDGETS = Object.freeze({
   optionalWorkspaceBinding: Object.freeze({ raw: 5 * 1024, gzip: 5 * 1024 }),
   //
   // Class 2 — on demand: fetched with the Workspace content it decodes.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Google-Drive-configured, Pages Google-Drive-configured): 871 B raw / 493 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 871 B raw / 493 B gzip.
+  // Reviewed reading (Google-Drive-configured): 871 B raw / 493 B gzip.
+  // Reviewed reading (Pages): 871 B raw / 493 B gzip.
+  // Reviewed reading (canonical config-free): 871 B raw / 493 B gzip.
+  // Reviewed reading (Docker defaults): 871 B raw / 493 B gzip.
   // Previous reading: 871 B raw / 493 B gzip.
   // Ceiling: 5 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,249 B; 5 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
@@ -1345,22 +1409,30 @@ export const RELEASE_BUDGETS = Object.freeze({
   // 5,881 B gzip. 15 KiB raw would have left 155 B and 6 KiB gzip would
   // have left 263 B; the 16/6 KiB steps left 1,179 / 263 B.
   //
+  // Re-measured after attachment terms moved into the shared disclosure while
+  // approval, Terminal, and conversation boundaries stayed in the route. The
+  // compact panel adds 45 raw bytes and returns hundreds of pixels to editing.
+  //
   // Class 2 — on demand: fetched when somebody attaches a folder on this device.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Google-Drive-configured, Pages Google-Drive-configured): 15,205 B raw / 5,881 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 15,250 B raw / 5,886 B gzip.
+  // Reviewed reading (Google-Drive-configured): 15,250 B raw / 5,885 B gzip.
+  // Reviewed reading (Pages): 15,250 B raw / 5,885 B gzip.
+  // Reviewed reading (canonical config-free): 15,250 B raw / 5,884 B gzip.
+  // Reviewed reading (Docker defaults): 15,250 B raw / 5,887 B gzip.
   // Previous reading: 15,205 B raw / 5,881 B gzip.
-  // Ceiling: 20 KiB raw is the reading plus twice its 2,281 B headroom rounded up to a whole
-  // KiB, leaving 5,275 B; 10 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
-  // to a whole KiB, leaving 4,359 B.
+  // Ceiling: 20 KiB raw keeps 5,230 B above the largest reviewed artifact; 10 KiB gzip keeps
+  // 4,353 B. Both remain inside the class's growth-alarm band.
   optionalLocalFolder: Object.freeze({ raw: 20 * 1024, gzip: 10 * 1024 }),
   // The current Source Control presentation weighed 39,337 B raw / 12,521 B
   // gzip. 39 KiB raw would have left 599 B; 40/13 KiB leave 1,623 / 791 B.
   //
   // Class 2 — on demand: fetched when the Source Control route opens.
-  // Reviewed reading (canonical config-free): 39,340 B raw / 12,530 B gzip.
-  // Reviewed reading (Docker defaults): 39,340 B raw / 12,531 B gzip.
-  // Reviewed reading (Pages, Pages Google-Drive-configured): 39,340 B raw / 12,529 B gzip.
-  // Reviewed reading (Google-Drive-configured): 39,340 B raw / 12,532 B gzip.
-  // Previous reading: 39,340 B raw / 12,533 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 39,340 B raw / 12,528 B gzip.
+  // Reviewed reading (Google-Drive-configured): 39,340 B raw / 12,526 B gzip.
+  // Reviewed reading (Pages): 39,340 B raw / 12,528 B gzip.
+  // Reviewed reading (canonical config-free): 39,340 B raw / 12,528 B gzip.
+  // Reviewed reading (Docker defaults): 39,340 B raw / 12,529 B gzip.
+  // Previous reading: 39,340 B raw / 12,532 B gzip.
   // Ceiling: 50 KiB raw is the reading plus twice its 5,901 B headroom rounded up to a whole
   // KiB, leaving 11,860 B; 17 KiB gzip is the reading plus twice its 2,048 B headroom rounded
   // up to a whole KiB, leaving 4,876 B.
@@ -1393,8 +1465,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   // 107 B over 79 KiB gzip; the tight 262/80 KiB steps leave 826 / 917 B.
   //
   // Class 2 — on demand: fetched when a Git operation is first requested.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Google-Drive-configured, Pages Google-Drive-configured): 267,463 B raw / 80,981 B gzip.
-  // Previous reading: 267,463 B raw / 80,980 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 267,463 B raw / 80,979 B gzip.
+  // Reviewed reading (Google-Drive-configured): 267,463 B raw / 80,979 B gzip.
+  // Reviewed reading (Pages): 267,463 B raw / 80,979 B gzip.
+  // Reviewed reading (canonical config-free): 267,463 B raw / 80,979 B gzip.
+  // Reviewed reading (Docker defaults): 267,463 B raw / 80,979 B gzip.
+  // Previous reading: 267,463 B raw / 80,981 B gzip.
   // Ceiling: 326 KiB raw is the reading plus twice its 32,768 B headroom rounded up to a whole
   // KiB, leaving 66,361 B; 103 KiB gzip is the reading plus twice its 12,147 B headroom rounded
   // up to a whole KiB, leaving 24,491 B.
@@ -1497,10 +1573,10 @@ export const RELEASE_BUDGETS = Object.freeze({
   // Class 2 — on demand: fetched when the conversation library opens.
   // Reviewed reading (Pages Google-Drive-configured): 66,098 B raw / 19,724 B gzip.
   // Reviewed reading (Google-Drive-configured): 66,098 B raw / 19,724 B gzip.
-  // Reviewed reading (Pages): 66,025 B raw / 19,662 B gzip.
-  // Reviewed reading (canonical config-free): 66,037 B raw / 19,664 B gzip.
-  // Reviewed reading (Docker defaults): 66,025 B raw / 19,664 B gzip.
-  // Previous reading: 66,098 B raw / 19,727 B gzip.
+  // Reviewed reading (Pages): 66,025 B raw / 19,666 B gzip.
+  // Reviewed reading (canonical config-free): 66,037 B raw / 19,667 B gzip.
+  // Reviewed reading (Docker defaults): 66,025 B raw / 19,665 B gzip.
+  // Previous reading: 66,098 B raw / 19,724 B gzip.
   // Ceiling: 84 KiB raw is the reading plus twice its 9,835 B headroom rounded up to a whole KiB,
   // leaving 19,869 B; 25 KiB gzip is the reading plus twice its 2,929 B headroom rounded up to a
   // whole KiB, leaving 5,862 B.
@@ -1510,12 +1586,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   // separately named chunks under this unchanged aggregate ceiling.
   //
   // Class 2 — on demand: fetched after the shell can paint.
-  // Reviewed reading (canonical config-free): 5,831 B raw / 3,038 B gzip.
-  // Reviewed reading (Docker defaults): 5,831 B raw / 3,037 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 5,831 B raw / 3,037 B gzip.
+  // Reviewed reading (Google-Drive-configured): 5,831 B raw / 3,033 B gzip.
   // Reviewed reading (Pages): 5,831 B raw / 3,034 B gzip.
-  // Reviewed reading (Google-Drive-configured): 5,831 B raw / 3,039 B gzip.
-  // Reviewed reading (Pages Google-Drive-configured): 5,831 B raw / 3,036 B gzip.
-  // Previous reading: 5,831 B raw / 3,037 B gzip.
+  // Reviewed reading (canonical config-free): 5,831 B raw / 3,031 B gzip.
+  // Reviewed reading (Docker defaults): 5,831 B raw / 3,037 B gzip.
+  // Previous reading: 5,831 B raw / 3,039 B gzip.
   // Ceiling: 10 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,409 B; 7 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
   // to a whole KiB, leaving 4,129 B.
@@ -1524,7 +1600,11 @@ export const RELEASE_BUDGETS = Object.freeze({
   // reordered; journal order remains owned by the Session Library.
   //
   // Class 2 — on demand: fetched the first time a favorite is reordered.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Google-Drive-configured, Pages Google-Drive-configured): 681 B raw / 392 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 681 B raw / 392 B gzip.
+  // Reviewed reading (Google-Drive-configured): 681 B raw / 392 B gzip.
+  // Reviewed reading (Pages): 681 B raw / 392 B gzip.
+  // Reviewed reading (canonical config-free): 681 B raw / 392 B gzip.
+  // Reviewed reading (Docker defaults): 681 B raw / 392 B gzip.
   // Previous reading: 681 B raw / 392 B gzip.
   // Ceiling: 5 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,439 B; 5 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
@@ -1537,11 +1617,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   // 899 / 1,227 B; 5 KiB gzip would have left only 203 B.
   //
   // Class 2 — on demand: fetched when a fork is requested.
-  // Reviewed reading (canonical config-free, Google-Drive-configured): 13,810 B raw / 5,079 B gzip.
-  // Reviewed reading (Docker defaults): 13,810 B raw / 5,077 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 13,810 B raw / 5,072 B gzip.
+  // Reviewed reading (Google-Drive-configured): 13,810 B raw / 5,070 B gzip.
   // Reviewed reading (Pages): 13,810 B raw / 5,074 B gzip.
-  // Reviewed reading (Pages Google-Drive-configured): 13,810 B raw / 5,075 B gzip.
-  // Previous reading: 13,810 B raw / 5,077 B gzip.
+  // Reviewed reading (canonical config-free): 13,810 B raw / 5,068 B gzip.
+  // Reviewed reading (Docker defaults): 13,810 B raw / 5,075 B gzip.
+  // Previous reading: 13,810 B raw / 5,079 B gzip.
   // Ceiling: 18 KiB raw is the reading plus twice its 2,072 B headroom rounded up to a whole
   // KiB, leaving 4,622 B; 9 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
   // to a whole KiB, leaving 4,137 B.
@@ -1560,10 +1641,11 @@ export const RELEASE_BUDGETS = Object.freeze({
   // Weighed 12401 B raw / 4,214 B gzip.
   //
   // Class 2 — on demand: fetched when the Capabilities route opens.
-  // Reviewed reading (canonical config-free): 12,384 B raw / 4,210 B gzip.
-  // Reviewed reading (Docker defaults, Google-Drive-configured): 12,384 B raw / 4,212 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 12,392 B raw / 4,213 B gzip.
+  // Reviewed reading (Google-Drive-configured): 12,392 B raw / 4,210 B gzip.
   // Reviewed reading (Pages): 12,392 B raw / 4,210 B gzip.
-  // Reviewed reading (Pages Google-Drive-configured): 12,392 B raw / 4,212 B gzip.
+  // Reviewed reading (canonical config-free): 12,384 B raw / 4,209 B gzip.
+  // Reviewed reading (Docker defaults): 12,384 B raw / 4,208 B gzip.
   // Previous reading: 12,392 B raw / 4,212 B gzip.
   // Ceiling: 17 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 5,016 B; 9 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
@@ -1576,8 +1658,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   // above; gzip stays at 5.49 KiB, well under its unchanged ceiling.
   //
   // Class 2 — on demand: fetched with the surface that reports what this browser can do.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Google-Drive-configured, Pages Google-Drive-configured): 17,748 B raw / 5,810 B gzip.
-  // Previous reading: 17,748 B raw / 5,808 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 17,748 B raw / 5,810 B gzip.
+  // Reviewed reading (Google-Drive-configured): 17,748 B raw / 5,810 B gzip.
+  // Reviewed reading (Pages): 17,748 B raw / 5,810 B gzip.
+  // Reviewed reading (canonical config-free): 17,748 B raw / 5,810 B gzip.
+  // Reviewed reading (Docker defaults): 17,748 B raw / 5,810 B gzip.
+  // Previous reading: 17,748 B raw / 5,810 B gzip.
   // Ceiling: 23 KiB raw is the reading plus twice its 2,662 B headroom rounded up to a whole
   // KiB, leaving 5,804 B; 10 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
   // to a whole KiB, leaving 4,430 B.
@@ -1633,11 +1719,11 @@ export const RELEASE_BUDGETS = Object.freeze({
   //
   // Class 2 — on demand: fetched when the Memory route opens.
   // Reviewed reading (Pages Google-Drive-configured): 66,798 B raw / 22,147 B gzip.
-  // Reviewed reading (Google-Drive-configured): 66,798 B raw / 22,146 B gzip.
+  // Reviewed reading (Google-Drive-configured): 66,798 B raw / 22,144 B gzip.
   // Reviewed reading (Pages): 66,798 B raw / 22,145 B gzip.
   // Reviewed reading (canonical config-free): 66,798 B raw / 22,146 B gzip.
   // Reviewed reading (Docker defaults): 66,798 B raw / 22,145 B gzip.
-  // Previous reading: 64,235 B raw / 21,352 B gzip.
+  // Previous reading: 66,798 B raw / 22,147 B gzip.
   // Ceiling: 82 KiB raw is the reading plus twice its 9,635 B headroom rounded up to a whole
   // KiB, leaving 19,733 B; 28 KiB gzip is the reading plus twice its 3,203 B headroom rounded
   // up to a whole KiB, leaving 7,320 B.
@@ -1658,13 +1744,13 @@ export const RELEASE_BUDGETS = Object.freeze({
   // an agent turn or the move-work panel — never at first paint.
   //
   // Class 2 — on demand: fetched with whichever memory surface opens first.
+  // Grew 1,623 B raw in one change: ambient recall's bounded verbatim conversation schema and provenance fields.
   // Reviewed reading (Pages Google-Drive-configured): 4,227 B raw / 1,702 B gzip.
   // Reviewed reading (Google-Drive-configured): 4,227 B raw / 1,702 B gzip.
   // Reviewed reading (Pages): 4,227 B raw / 1,702 B gzip.
   // Reviewed reading (canonical config-free): 4,227 B raw / 1,702 B gzip.
   // Reviewed reading (Docker defaults): 4,227 B raw / 1,702 B gzip.
-  // Previous reading: 2,604 B raw / 1,105 B gzip.
-  // Grew 1,623 B raw in one change: ambient recall's bounded verbatim conversation schema and provenance fields.
+  // Previous reading: 4,227 B raw / 1,702 B gzip.
   // Ceiling: 7 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,564 B; 6 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
   // to a whole KiB, leaving 5,039 B.
@@ -1788,9 +1874,11 @@ export const RELEASE_BUDGETS = Object.freeze({
   // the compressor margin, so gzip kept the 7 KiB step and left 1,030 B.
   //
   // Class 2 — on demand: fetched when somebody presses Move work.
-  // Reviewed reading (canonical config-free, Pages, Pages Google-Drive-configured): 19,207 B raw / 6,168 B gzip.
-  // Reviewed reading (Docker defaults): 19,207 B raw / 6,170 B gzip.
-  // Reviewed reading (Google-Drive-configured): 19,207 B raw / 6,169 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 19,202 B raw / 6,167 B gzip.
+  // Reviewed reading (Google-Drive-configured): 19,202 B raw / 6,166 B gzip.
+  // Reviewed reading (Pages): 19,202 B raw / 6,165 B gzip.
+  // Reviewed reading (canonical config-free): 19,202 B raw / 6,165 B gzip.
+  // Reviewed reading (Docker defaults): 19,202 B raw / 6,167 B gzip.
   // Previous reading: 19,207 B raw / 6,170 B gzip.
   // Ceiling: 25 KiB raw is the reading plus twice its 2,881 B headroom rounded up to a whole
   // KiB, leaving 6,393 B; 10 KiB gzip is 1 whole KiB tighter than the reading plus twice its
@@ -1832,11 +1920,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   // cannot read later as headroom nobody reviewed.
   //
   // Class 2 — on demand: fetched when the Skills route opens.
-  // Reviewed reading (canonical config-free): 7,883 B raw / 3,030 B gzip.
-  // Reviewed reading (Docker defaults, Google-Drive-configured): 7,883 B raw / 3,032 B gzip.
-  // Reviewed reading (Pages): 7,883 B raw / 3,031 B gzip.
-  // Reviewed reading (Pages Google-Drive-configured): 7,883 B raw / 3,029 B gzip.
-  // Previous reading: 7,883 B raw / 3,026 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 7,883 B raw / 3,030 B gzip.
+  // Reviewed reading (Google-Drive-configured): 7,883 B raw / 3,026 B gzip.
+  // Reviewed reading (Pages): 7,883 B raw / 3,029 B gzip.
+  // Reviewed reading (canonical config-free): 7,883 B raw / 3,027 B gzip.
+  // Reviewed reading (Docker defaults): 7,883 B raw / 3,030 B gzip.
+  // Previous reading: 7,883 B raw / 3,032 B gzip.
   // Ceiling: 12 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,405 B; 7 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
   // to a whole KiB, leaving 4,136 B.
@@ -1859,7 +1948,11 @@ export const RELEASE_BUDGETS = Object.freeze({
   // Neither ceiling moved then.
   //
   // Class 2 — on demand: fetched when somebody presses New skill or Edit.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Google-Drive-configured, Pages Google-Drive-configured): 4,002 B raw / 1,587 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 4,002 B raw / 1,587 B gzip.
+  // Reviewed reading (Google-Drive-configured): 4,002 B raw / 1,587 B gzip.
+  // Reviewed reading (Pages): 4,002 B raw / 1,587 B gzip.
+  // Reviewed reading (canonical config-free): 4,002 B raw / 1,587 B gzip.
+  // Reviewed reading (Docker defaults): 4,002 B raw / 1,587 B gzip.
   // Previous reading: 4,002 B raw / 1,587 B gzip.
   // Ceiling: 8 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,190 B; 6 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
@@ -1883,9 +1976,11 @@ export const RELEASE_BUDGETS = Object.freeze({
    */
   //
   // Class 2 — on demand: fetched with whichever destructive surface opens first.
-  // Reviewed reading (canonical config-free, Google-Drive-configured): 1,285 B raw / 732 B gzip.
-  // Reviewed reading (Docker defaults): 1,285 B raw / 733 B gzip.
-  // Reviewed reading (Pages, Pages Google-Drive-configured): 1,285 B raw / 731 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 1,285 B raw / 731 B gzip.
+  // Reviewed reading (Google-Drive-configured): 1,285 B raw / 730 B gzip.
+  // Reviewed reading (Pages): 1,285 B raw / 730 B gzip.
+  // Reviewed reading (canonical config-free): 1,285 B raw / 729 B gzip.
+  // Reviewed reading (Docker defaults): 1,285 B raw / 731 B gzip.
   // Previous reading: 1,285 B raw / 733 B gzip.
   // Ceiling: 6 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,859 B; 5 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
@@ -1903,9 +1998,11 @@ export const RELEASE_BUDGETS = Object.freeze({
    */
   //
   // Class 2 — on demand: fetched the first time the shortcut sheet is asked for.
-  // Reviewed reading (canonical config-free, Pages Google-Drive-configured): 2,944 B raw / 1,317 B gzip.
-  // Reviewed reading (Docker defaults, Google-Drive-configured): 2,944 B raw / 1,318 B gzip.
-  // Reviewed reading (Pages): 2,944 B raw / 1,316 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 2,944 B raw / 1,317 B gzip.
+  // Reviewed reading (Google-Drive-configured): 2,944 B raw / 1,316 B gzip.
+  // Reviewed reading (Pages): 2,944 B raw / 1,315 B gzip.
+  // Reviewed reading (canonical config-free): 2,944 B raw / 1,314 B gzip.
+  // Reviewed reading (Docker defaults): 2,944 B raw / 1,317 B gzip.
   // Previous reading: 2,944 B raw / 1,318 B gzip.
   // Ceiling: 7 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,224 B; 6 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
@@ -1930,11 +2027,11 @@ export const RELEASE_BUDGETS = Object.freeze({
    */
   //
   // Class 2 — on demand: fetched when an overlay is first opened.
-  // Reviewed reading (canonical config-free): 7,323 B raw / 2,860 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 7,455 B raw / 2,916 B gzip.
+  // Reviewed reading (Google-Drive-configured): 7,455 B raw / 2,916 B gzip.
+  // Reviewed reading (Pages): 7,315 B raw / 2,857 B gzip.
+  // Reviewed reading (canonical config-free): 7,323 B raw / 2,858 B gzip.
   // Reviewed reading (Docker defaults): 7,315 B raw / 2,860 B gzip.
-  // Reviewed reading (Pages): 7,323 B raw / 2,859 B gzip.
-  // Reviewed reading (Google-Drive-configured): 7,459 B raw / 2,921 B gzip.
-  // Reviewed reading (Pages Google-Drive-configured): 7,459 B raw / 2,919 B gzip.
   // Previous reading: 7,459 B raw / 2,921 B gzip.
   // Ceiling: 12 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,829 B; 7 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
@@ -1954,7 +2051,11 @@ export const RELEASE_BUDGETS = Object.freeze({
    */
   //
   // Class 2 — on demand: fetched when the command palette is first opened.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Google-Drive-configured, Pages Google-Drive-configured): 936 B raw / 462 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 936 B raw / 462 B gzip.
+  // Reviewed reading (Google-Drive-configured): 936 B raw / 462 B gzip.
+  // Reviewed reading (Pages): 936 B raw / 462 B gzip.
+  // Reviewed reading (canonical config-free): 936 B raw / 462 B gzip.
+  // Reviewed reading (Docker defaults): 936 B raw / 462 B gzip.
   // Previous reading: 936 B raw / 462 B gzip.
   // Ceiling: 5 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,184 B; 5 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
@@ -1974,9 +2075,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   //
   // Class 2 — on demand: fetched only for a returning person whose previous session did not
   // survive.
-  // Reviewed reading (canonical config-free, Pages Google-Drive-configured): 5,756 B raw / 2,532 B gzip.
-  // Reviewed reading (Docker defaults, Pages, Google-Drive-configured): 5,756 B raw / 2,534 B gzip.
-  // Previous reading: 5,756 B raw / 2,533 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 5,756 B raw / 2,532 B gzip.
+  // Reviewed reading (Google-Drive-configured): 5,756 B raw / 2,530 B gzip.
+  // Reviewed reading (Pages): 5,756 B raw / 2,531 B gzip.
+  // Reviewed reading (canonical config-free): 5,756 B raw / 2,528 B gzip.
+  // Reviewed reading (Docker defaults): 5,756 B raw / 2,533 B gzip.
+  // Previous reading: 5,756 B raw / 2,534 B gzip.
   // Ceiling: 10 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,484 B; 7 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
   // to a whole KiB, leaving 4,634 B.
@@ -1990,9 +2094,12 @@ export const RELEASE_BUDGETS = Object.freeze({
    * whole-KiB step. */
   //
   // Class 2 — on demand: fetched with the transcript parts it renders.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Pages Google-Drive-configured): 13,395 B raw / 4,705 B gzip.
-  // Reviewed reading (Google-Drive-configured): 13,395 B raw / 4,706 B gzip.
-  // Previous reading: 13,395 B raw / 4,705 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 13,395 B raw / 4,705 B gzip.
+  // Reviewed reading (Google-Drive-configured): 13,395 B raw / 4,703 B gzip.
+  // Reviewed reading (Pages): 13,395 B raw / 4,704 B gzip.
+  // Reviewed reading (canonical config-free): 13,395 B raw / 4,703 B gzip.
+  // Reviewed reading (Docker defaults): 13,395 B raw / 4,704 B gzip.
+  // Previous reading: 13,395 B raw / 4,706 B gzip.
   // Ceiling: 18 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 5,037 B; 9 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
   // to a whole KiB, leaving 4,510 B.
@@ -2029,9 +2136,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   //
   // Class 2 — on demand: fetched as the shell mounts, so it is also charged to the Class 1
   // baseline above.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Pages Google-Drive-configured): 12,837 B raw / 4,575 B gzip.
-  // Reviewed reading (Google-Drive-configured): 12,837 B raw / 4,576 B gzip.
-  // Previous reading: 12,837 B raw / 4,575 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 12,837 B raw / 4,575 B gzip.
+  // Reviewed reading (Google-Drive-configured): 12,837 B raw / 4,575 B gzip.
+  // Reviewed reading (Pages): 12,837 B raw / 4,573 B gzip.
+  // Reviewed reading (canonical config-free): 12,837 B raw / 4,573 B gzip.
+  // Reviewed reading (Docker defaults): 12,837 B raw / 4,576 B gzip.
+  // Previous reading: 12,837 B raw / 4,576 B gzip.
   // Ceiling: 17 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,571 B; 9 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
   // to a whole KiB, leaving 4,640 B.
@@ -2103,10 +2213,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   // 1,465 / 1,621 B. Still fetched only when Terminal opens.
   //
   // Class 2 — on demand: fetched when the Terminal route opens.
-  // Reviewed reading (canonical config-free, Docker defaults, Google-Drive-configured): 433,735 B raw / 114,092 B gzip.
-  // Reviewed reading (Pages): 433,735 B raw / 114,090 B gzip.
-  // Reviewed reading (Pages Google-Drive-configured): 433,735 B raw / 114,089 B gzip.
-  // Previous reading: 433,735 B raw / 114,089 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 433,735 B raw / 114,086 B gzip.
+  // Reviewed reading (Google-Drive-configured): 433,735 B raw / 114,083 B gzip.
+  // Reviewed reading (Pages): 433,735 B raw / 114,087 B gzip.
+  // Reviewed reading (canonical config-free): 433,735 B raw / 114,086 B gzip.
+  // Reviewed reading (Docker defaults): 433,735 B raw / 114,088 B gzip.
+  // Previous reading: 433,735 B raw / 114,092 B gzip.
   // Ceiling: 488 KiB raw is the reading plus twice its 32,768 B headroom rounded up to a whole
   // KiB, leaving 65,977 B; 145 KiB gzip is the reading plus twice its 17,114 B headroom rounded
   // up to a whole KiB, leaving 34,388 B.
@@ -2115,8 +2227,11 @@ export const RELEASE_BUDGETS = Object.freeze({
   // a separately mounted same-origin semantic pack and are never preloaded.
   //
   // Class 2 — on demand: fetched when local semantic retrieval is used.
-  // Reviewed reading (canonical config-free, Docker defaults, Google-Drive-configured): 9,189 B raw / 3,762 B gzip.
-  // Reviewed reading (Pages, Pages Google-Drive-configured): 9,197 B raw / 3,767 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 9,197 B raw / 3,767 B gzip.
+  // Reviewed reading (Google-Drive-configured): 9,197 B raw / 3,767 B gzip.
+  // Reviewed reading (Pages): 9,197 B raw / 3,767 B gzip.
+  // Reviewed reading (canonical config-free): 9,189 B raw / 3,762 B gzip.
+  // Reviewed reading (Docker defaults): 9,189 B raw / 3,762 B gzip.
   // Previous reading: 9,197 B raw / 3,767 B gzip.
   // Ceiling: 13 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,115 B; 8 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
@@ -2178,12 +2293,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   // headroom rounded up to a whole KiB, leaving 43,308 B; 53 KiB gzip left 12,629 B.
   //
   // Class 2 — on demand: fetched when a provider surface or a session route opens.
-  // Reviewed reading (Pages Google-Drive-configured): 143,060 B raw / 41,642 B gzip.
-  // Reviewed reading (Google-Drive-configured): 143,060 B raw / 41,641 B gzip.
-  // Reviewed reading (Pages): 143,060 B raw / 41,641 B gzip.
-  // Reviewed reading (canonical config-free): 143,060 B raw / 41,643 B gzip.
-  // Reviewed reading (Docker defaults): 143,060 B raw / 41,645 B gzip.
-  // Previous reading: 143,255 B raw / 41,707 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 143,256 B raw / 41,708 B gzip.
+  // Reviewed reading (Google-Drive-configured): 143,256 B raw / 41,708 B gzip.
+  // Reviewed reading (Pages): 143,256 B raw / 41,708 B gzip.
+  // Reviewed reading (canonical config-free): 143,256 B raw / 41,706 B gzip.
+  // Reviewed reading (Docker defaults): 143,256 B raw / 41,710 B gzip.
+  // Previous reading: 143,060 B raw / 41,645 B gzip.
   // Ceiling: 182 KiB raw is the reading plus twice its 21,488 B headroom rounded up to a whole KiB,
   // leaving 43,113 B; 53 KiB gzip is the reading plus twice its 6,256 B headroom rounded up to a
   // whole KiB, leaving 12,565 B.
@@ -2281,12 +2396,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   // paint remains unchanged.
   //
   // Class 2 — on demand: fetched when the Prime runtime is used.
-  // Reviewed reading (canonical config-free): 231,283 B raw / 67,536 B gzip.
-  // Reviewed reading (Docker defaults): 231,283 B raw / 67,535 B gzip.
-  // Reviewed reading (Pages): 231,291 B raw / 67,538 B gzip.
-  // Reviewed reading (Google-Drive-configured): 231,283 B raw / 67,538 B gzip.
-  // Reviewed reading (Pages Google-Drive-configured): 231,291 B raw / 67,539 B gzip.
-  // Previous reading: 231,446 B raw / 67,541 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 231,493 B raw / 67,568 B gzip.
+  // Reviewed reading (Google-Drive-configured): 231,493 B raw / 67,568 B gzip.
+  // Reviewed reading (Pages): 231,493 B raw / 67,567 B gzip.
+  // Reviewed reading (canonical config-free): 231,485 B raw / 67,560 B gzip.
+  // Reviewed reading (Docker defaults): 231,485 B raw / 67,566 B gzip.
+  // Previous reading: 231,291 B raw / 67,539 B gzip.
   // Ceiling: 290 KiB raw is the reading plus twice its 32,768 B headroom rounded up to a whole
   // KiB, leaving 65,669 B; 86 KiB gzip is the reading plus twice its 10,131 B headroom rounded
   // up to a whole KiB, leaving 20,525 B.
@@ -2295,9 +2410,12 @@ export const RELEASE_BUDGETS = Object.freeze({
   // deferred provider surfaces. Weighed 3,179 B raw / 1,204 B gzip.
   //
   // Class 2 — on demand: fetched with the surfaces that report Companion state.
-  // Reviewed reading (canonical config-free, Docker defaults, Google-Drive-configured): 2,939 B raw / 1,103 B gzip.
-  // Reviewed reading (Pages, Pages Google-Drive-configured): 2,939 B raw / 1,102 B gzip.
-  // Previous reading: 2,939 B raw / 1,102 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 2,939 B raw / 1,103 B gzip.
+  // Reviewed reading (Google-Drive-configured): 2,939 B raw / 1,101 B gzip.
+  // Reviewed reading (Pages): 2,939 B raw / 1,102 B gzip.
+  // Reviewed reading (canonical config-free): 2,939 B raw / 1,100 B gzip.
+  // Reviewed reading (Docker defaults): 2,939 B raw / 1,103 B gzip.
+  // Previous reading: 2,939 B raw / 1,103 B gzip.
   // Ceiling: 7 KiB raw is the reading plus twice its 2,048 B headroom rounded up to a whole
   // KiB, leaving 4,229 B; 6 KiB gzip is the reading plus twice its 2,048 B headroom rounded up
   // to a whole KiB, leaving 5,041 B.
@@ -2319,16 +2437,23 @@ export const RELEASE_BUDGETS = Object.freeze({
   // never at first paint.
   //
   // Class 2 — on demand: fetched after the Local Device vault provider is selected.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Pages Google-Drive-configured): 59,284 B raw / 16,708 B gzip.
-  // Reviewed reading (Google-Drive-configured): 59,284 B raw / 16,709 B gzip.
-  // Previous reading: 59,284 B raw / 16,707 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 59,284 B raw / 16,708 B gzip.
+  // Reviewed reading (Google-Drive-configured): 59,284 B raw / 16,706 B gzip.
+  // Reviewed reading (Pages): 59,284 B raw / 16,706 B gzip.
+  // Reviewed reading (canonical config-free): 59,284 B raw / 16,706 B gzip.
+  // Reviewed reading (Docker defaults): 59,284 B raw / 16,707 B gzip.
+  // Previous reading: 59,284 B raw / 16,709 B gzip.
   // Ceiling: 76 KiB raw is the reading plus twice its 8,893 B headroom rounded up to a whole
   // KiB, leaving 18,540 B; 22 KiB gzip is the reading plus twice its 2,506 B headroom rounded
   // up to a whole KiB, leaving 5,819 B.
   optionalLocalDeviceVault: Object.freeze({ raw: 76 * 1024, gzip: 22 * 1024 }),
   //
   // Class 2 — on demand: a pinned distribution fetched only when Python is run.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Google-Drive-configured, Pages Google-Drive-configured): 13,544,360 B raw / 6,404,268 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 13,544,360 B raw / 6,404,268 B gzip.
+  // Reviewed reading (Google-Drive-configured): 13,544,360 B raw / 6,404,268 B gzip.
+  // Reviewed reading (Pages): 13,544,360 B raw / 6,404,268 B gzip.
+  // Reviewed reading (canonical config-free): 13,544,360 B raw / 6,404,268 B gzip.
+  // Reviewed reading (Docker defaults): 13,544,360 B raw / 6,404,268 B gzip.
   // Previous reading: 13,544,360 B raw / 6,404,268 B gzip.
   // Ceiling: 16384 KiB raw is a declared absolute backstop, not a headroom claim; 8192 KiB gzip
   // is a declared absolute backstop, not a headroom claim.
@@ -2354,29 +2479,41 @@ export const RELEASE_BUDGETS = Object.freeze({
   // 25,154 B gzip. 143 KiB raw would have left 7 B and 25 KiB gzip would
   // have left 446 B.
   //
+  // Re-measured after the attached-folder surface became a compact strip and
+  // its comparison rows moved into the shared desktop popover or phone sheet.
+  // The route keeps its 44px controls and adds 24 raw CSS bytes.
+  //
   // Class 1 — startup: the one stylesheet a browser must have before anything renders.
-  // Reviewed reading (Pages Google-Drive-configured): 146,425 B raw / 25,154 B gzip.
-  // Reviewed reading (Google-Drive-configured): 146,425 B raw / 25,154 B gzip.
-  // Reviewed reading (Pages): 146,425 B raw / 25,154 B gzip.
-  // Reviewed reading (canonical config-free): 146,425 B raw / 25,154 B gzip.
-  // Reviewed reading (Docker defaults): 146,425 B raw / 25,154 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 146,449 B raw / 25,159 B gzip.
+  // Reviewed reading (Google-Drive-configured): 146,449 B raw / 25,159 B gzip.
+  // Reviewed reading (Pages): 146,449 B raw / 25,159 B gzip.
+  // Reviewed reading (canonical config-free): 146,449 B raw / 25,159 B gzip.
+  // Reviewed reading (Docker defaults): 146,449 B raw / 25,159 B gzip.
   // Previous reading: 146,425 B raw / 25,154 B gzip.
   // Ceiling: 143 KiB raw would have left 7 B, and a supported deployment moves this artifact by
   // about 2 B for every character of a fork's repository name and 3 B for every character of
-  // its Google client ID, so raw takes the 144 KiB step and leaves 1,031 B;
-  // 25 KiB gzip would have left 446 B, under the 512 B a compressor change moves on its own, so
-  // gzip takes the 26 KiB step and leaves 1,470 B.
+  // its Google client ID, so raw takes the 144 KiB step and leaves 1,007 B;
+  // 25 KiB gzip would have left 441 B, under the 512 B a compressor change moves on its own, so
+  // gzip takes the 26 KiB step and leaves 1,465 B.
   entryCss: Object.freeze({ raw: 144 * 1024, gzip: 26 * 1024 }),
   //
   // Class 2 — on demand: a per-artifact parse backstop for a class this build does not emit.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Google-Drive-configured, Pages Google-Drive-configured): 0 B raw / 0 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 0 B raw / 0 B gzip.
+  // Reviewed reading (Google-Drive-configured): 0 B raw / 0 B gzip.
+  // Reviewed reading (Pages): 0 B raw / 0 B gzip.
+  // Reviewed reading (canonical config-free): 0 B raw / 0 B gzip.
+  // Reviewed reading (Docker defaults): 0 B raw / 0 B gzip.
   // Previous reading: 0 B raw / 0 B gzip.
   // Ceiling: 1024 KiB raw is a declared absolute backstop, not a headroom claim; 350 KiB gzip
   // is a declared absolute backstop, not a headroom claim.
   eachWasm: Object.freeze({ raw: 1024 * 1024, gzip: 350 * 1024 }),
   //
   // Class 2 — on demand: an aggregate parse backstop for a class this build does not emit.
-  // Reviewed reading (canonical config-free, Docker defaults, Pages, Google-Drive-configured, Pages Google-Drive-configured): 0 B raw / 0 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 0 B raw / 0 B gzip.
+  // Reviewed reading (Google-Drive-configured): 0 B raw / 0 B gzip.
+  // Reviewed reading (Pages): 0 B raw / 0 B gzip.
+  // Reviewed reading (canonical config-free): 0 B raw / 0 B gzip.
+  // Reviewed reading (Docker defaults): 0 B raw / 0 B gzip.
   // Previous reading: 0 B raw / 0 B gzip.
   // Ceiling: 1024 KiB raw is a declared absolute backstop, not a headroom claim; 350 KiB gzip
   // is a declared absolute backstop, not a headroom claim.

@@ -444,7 +444,7 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
 
     // A figure the ceiling beside it would reject describes a build nobody shipped.
     expect(() => assertDocumentedBudgetMeasurements(
-      source.replace("Reviewed reading (Google-Drive-configured): 12,837 B raw / 4,576 B gzip.", "Reviewed reading (Google-Drive-configured): 912,837 B raw / 4,576 B gzip."),
+      source.replace("Reviewed reading (Docker defaults): 12,837 B raw / 4,576 B gzip.", "Reviewed reading (Docker defaults): 912,837 B raw / 4,576 B gzip."),
     )).toThrow(/optionalApprovalDock: its reviewed reading of 912,837 B raw is above the 17\.00 KiB raw ceiling/u);
 
     // …and a raise cannot be laundered by deleting the number it contradicts.
@@ -453,7 +453,7 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
 
     // A reading nobody can rebuild is a number, not a measurement.
     expect(() => assertDocumentedBudgetMeasurements(
-      source.replace("Reviewed reading (Google-Drive-configured): 12,837 B raw / 4,576 B gzip.", "Reviewed reading (my laptop): 12,837 B raw / 4,576 B gzip."),
+      source.replace("Reviewed reading (Docker defaults): 12,837 B raw / 4,576 B gzip.", "Reviewed reading (my laptop): 12,837 B raw / 4,576 B gzip."),
     )).toThrow(/optionalApprovalDock: its comment attributes a reading to my laptop, which is not a reviewed build variant/u);
   });
 
@@ -490,17 +490,24 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
       expect(variant.environment, variant.name).toContain("npm run build:static");
     }
     const droppedFromEntry = source.replace(
-      "Reviewed reading (Pages Google-Drive-configured): 385,672 B raw / 119,778 B gzip.\n",
+      "Reviewed reading (Pages Google-Drive-configured): 385,478 B raw / 119,733 B gzip.\n",
       "",
     );
     expect(droppedFromEntry).not.toBe(source);
     expect(() => assertDocumentedBudgetMeasurements(droppedFromEntry))
       .toThrow(/entryJavaScript: Class 1, so every reviewed variant must be recorded; missing Pages Google-Drive-configured/u);
 
-    // Class 2 states one variant and that is enough; it is not held to five.
-    const approvalDock = entries.find((entry) => entry.name === "optionalApprovalDock");
-    expect(approvalDock.readings.length).toBeLessThan(REVIEWED_BUILD_VARIANTS.length);
-    expect(() => assertDocumentedBudgetMeasurements(source)).not.toThrow();
+    // Class 2 needs one attributable reading, not all five. Prove the rule on a
+    // copy while the real release ledger keeps all five reviewed measurements.
+    const oneApprovalDockReading = source
+      .replace("  // Reviewed reading (Pages Google-Drive-configured): 12,837 B raw / 4,575 B gzip.\n", "")
+      .replace("  // Reviewed reading (Google-Drive-configured): 12,837 B raw / 4,575 B gzip.\n", "")
+      .replace("  // Reviewed reading (Pages): 12,837 B raw / 4,573 B gzip.\n", "")
+      .replace("  // Reviewed reading (canonical config-free): 12,837 B raw / 4,573 B gzip.\n", "");
+    const approvalDock = parseDocumentedBudgets(oneApprovalDockReading)
+      .find((entry) => entry.name === "optionalApprovalDock");
+    expect(approvalDock.readings).toHaveLength(1);
+    expect(() => assertDocumentedBudgetMeasurements(oneApprovalDockReading)).not.toThrow();
   });
 
   /*
@@ -560,7 +567,7 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
     );
     expect(shaved).not.toBe(source);
     expect(() => assertDocumentedBudgetMeasurements(shaved))
-      .toThrow(/optionalSessionManifest: the gzip ceiling leaves the reviewed reading only 33 B, under the 512 B a compressor change moves/u);
+      .toThrow(/optionalSessionManifest: the gzip ceiling leaves the reviewed reading only 35 B, under the 512 B a compressor change moves/u);
 
     const recorded = asBuilt(source);
     expect(() => assertDocumentedMeasurementsMatchBuild(source, recorded)).not.toThrow();
@@ -577,8 +584,8 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
     const source = gateSource();
     const grown = source
       .replace(
-        "// Reviewed reading (Google-Drive-configured): 12,837 B raw / 4,576 B gzip.",
-        "// Reviewed reading (Google-Drive-configured): 16,837 B raw / 4,576 B gzip.",
+        "// Reviewed reading (Docker defaults): 12,837 B raw / 4,576 B gzip.",
+        "// Reviewed reading (Docker defaults): 16,837 B raw / 4,576 B gzip.",
       )
       .replace(
         "  optionalApprovalDock: Object.freeze({ raw: 17 * 1024, gzip: 9 * 1024 }),",
@@ -590,18 +597,18 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
 
     // One sentence, and it has to state the bytes it is explaining.
     const wrongFigure = grown.replace(
-      "// Previous reading: 12,837 B raw / 4,575 B gzip.",
-      "// Previous reading: 12,837 B raw / 4,575 B gzip. Grew 400 B raw in one change: a second decision row and the line that names it.",
+      "// Previous reading: 12,837 B raw / 4,576 B gzip.",
+      "// Previous reading: 12,837 B raw / 4,576 B gzip. Grew 400 B raw in one change: a second decision row and the line that names it.",
     );
     expect(() => assertDocumentedBudgetMeasurements(wrongFigure)).toThrow(/past the 3,209 B growth alarm/u);
     const declared = grown.replace(
-      "// Previous reading: 12,837 B raw / 4,575 B gzip.",
-      "// Previous reading: 12,837 B raw / 4,575 B gzip. Grew 4,000 B raw in one change: a second decision row and the line that names it.",
+      "// Previous reading: 12,837 B raw / 4,576 B gzip.",
+      "// Previous reading: 12,837 B raw / 4,576 B gzip. Grew 4,000 B raw in one change: a second decision row and the line that names it.",
     );
     expect(() => assertDocumentedBudgetMeasurements(declared)).not.toThrow();
 
     // And the ledger cannot be silenced by deleting the line it compares with.
-    const forgotten = source.replace("// Previous reading: 12,837 B raw / 4,575 B gzip.", "//");
+    const forgotten = source.replace("// Previous reading: 12,837 B raw / 4,576 B gzip.", "//");
     expect(forgotten).not.toBe(source);
     expect(() => assertDocumentedBudgetMeasurements(forgotten))
       .toThrow(/optionalApprovalDock: its comment records no "Previous reading:" line/u);
@@ -652,7 +659,7 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
     const drifted = Object.fromEntries(
       Object.entries(recorded).map(([name, pair]) => [
         name,
-        pair.inlinedInto ? pair : { raw: pair.raw - 128, gzip: pair.gzip - 128 },
+        pair.inlinedInto ? pair : { raw: pair.raw - 8, gzip: pair.gzip - 8 },
       ]),
     );
     expect(() => assertDocumentedMeasurementsMatchBuild(source, drifted)).not.toThrow();
