@@ -17,6 +17,8 @@ import {
   callerAllowlist,
   callerMatchPatterns,
   destinationMatchPatterns,
+  developmentDestinations,
+  withGitHubDevice,
 } from "./policy";
 
 export type ExtensionTarget = "chromium" | "firefox" | "safari";
@@ -48,7 +50,8 @@ const DESCRIPTION = "Airship's bounded provider relay, encrypted local cache, an
 export function buildManifest(
   target: ExtensionTarget,
   channel: BridgeChannel,
-  destinations: readonly BridgeDestination[] = BRIDGE_DESTINATIONS,
+  destinations: readonly BridgeDestination[] = channel === "development" ? developmentDestinations() : BRIDGE_DESTINATIONS,
+  githubClientId = "",
 ): Readonly<Record<string, unknown>> {
   const displayName = channel === "development" ? `${EXTENSION_NAME} (development)` : EXTENSION_NAME;
   const common = {
@@ -66,7 +69,7 @@ export function buildManifest(
         all_frames: false,
       },
     ],
-    host_permissions: [...destinationMatchPatterns(destinations)],
+    host_permissions: [...destinationMatchPatterns(withGitHubDevice(githubClientId, destinations))],
     action: {
       default_title: displayName,
       default_popup: "popup.html",

@@ -1,0 +1,108 @@
+{
+  "repository": "https://github.com/nodecode-ai/nodecode",
+  "revision": "38e44efaa6d9f071103c7f7ae2892692bb980813",
+  "filesSha256": {
+    "LICENSE": "74c3dd756dde04310ebc7b534cc23b9c06f0fb0d833e475e826cc9f97169ded1",
+    "NOTICE": "22ec0e4c34cb8a85750d3038a6829b36a86bf28bc1a122ffdaaf6d4deae260f2",
+    "src/engine/exec.lisp": "35f3c1c7b0983d2eb8043ea878872e982402ba36c91d200261139742f0aef559",
+    "test/engine/exec-test.lisp": "08f3c9cb6cf5f1bfd04406c297ee2e50f000d8c9ba776b21f4413cc5f8bacd99",
+    "src/engine/turn.lisp": "6ae13666590b91d5ab8a68372b749c80883dac45a500ba94f7ec891347ea6fa6",
+    "test/engine/turn-test.lisp": "c33bef98b005fc2a4d9beede614e11c38b26137938e686425ee5aa4ed059cdbf",
+    "src/organism/cell-dsl.lisp": "97a4b729b10d685859a627f23c9d9dd0dcb8a50ecf47fefc1d74a41a13a8557e",
+    "test/organism/cell-dsl-test.lisp": "1947dd454ab812ae46ce77e920b04d9461b88c50c5b87b7d16ab938f812e1b15",
+    "src/organism/cells.lisp": "5f619ac3b4ef074ab3a518add69c99bf39c3d6b465184b407ad7e8a7503ad27e",
+    "test/organism/cells-test.lisp": "ed23942504038916ce02e8debb50a0ef004d9fe7be28b55ff78998012e313a0a",
+    "src/organism/fork.lisp": "9af941b2daf6c2462b866e30cf92747a640049e512becc9bb0b3fa5a4042d7be",
+    "test/organism/fork-test.lisp": "0f2102d5c096aa62ee704beaaaf570c47d448aaddd5ba9b2ba88847e9c996237",
+    "src/organism/generation.lisp": "91b3b39d182c64318b5e4e7a8a8831588d2b02a04419d1001d5cf6ae4624a985",
+    "test/organism/generation-test.lisp": "714513a90aecd628c2b728ae35a0d3d583381f7e20534a831a31e51e8adf68aa",
+    "src/organism/hook.lisp": "90265f5c4492c4e82eef3ee6456e61c68e4e9b5f7dce5220f3e1b373441c187e",
+    "test/organism/hook-test.lisp": "3c3fea2cdd9facb8b4cca671dd69fa0b151f1ff7a77943b48215f5d75cf09c84",
+    "src/organism/knowledge.lisp": "5c37cb1bec4ffba67407dc7f10a248c51f658eb3786d3ce99efa4c9d2abc998a",
+    "test/organism/knowledge-test.lisp": "ed2ce6bf624dfcbec5bd2b2bbe8aba0239285696b9b657fe0b2ef1bc0dc37ea9",
+    "src/organism/made-cells.lisp": "ae939465528ad027363eab0eb05895fbf7c1eb3c33ac7b6209cdd0b69c3aaf7d",
+    "test/organism/made-cells-test.lisp": "f26eb56ba048139100c36629e80aedadda60372b08aab1a9d51ae5bb1a8d5dc2",
+    "src/organism/provisional.lisp": "964c1fb1849738074c38a2bc73c5ec27f4842f8c76ecd618e74ecafa9b333f9a",
+    "test/organism/provisional-test.lisp": "392e4e325ab0d823a063ddda6047cfacdd746e72b80e23cdef41439f670a0105",
+    "src/session/recall.lisp": "be9df3c172eaaf47e0930663b225e2911bed12eab68dcaf862bcd5c10a5beae7",
+    "test/session/recall-test.lisp": "2542c658bdc2550c3e6d2aa4281b8fffe3c755dcb7620867f9f5d58ddf02e029"
+  },
+  "maxForks": 4,
+  "forkWidth": 4,
+  "seconds": 900,
+  "race": {
+    "calls": 20,
+    "least": 8,
+    "seconds": 300,
+    "faster": 0.05
+  },
+  "forms": [
+    "(defun fork-turn-from-p (from)\n  \"Whether FROM names an earlier turn: -N, or a turn's id.\"\n  (or (stringp from) (and (integerp from) (minusp from))))",
+    "(defun fork-turn-status (kind)\n  \"KIND, the kind of the event a fork's turn ended on, or :TIMEOUT, as the\nfork's status: :timeout, :completed, :failed or :cancelled.\"\n  (cond ((eq kind :timeout) :timeout)\n        ((equal kind \"turn.completed\") :completed)\n        ((equal kind \"turn.failed\") :failed)\n        (t :cancelled)))",
+    "(defun fork-spread (items width)\n  \"At most WIDTH of ITEMS, evenly spaced across them.\"\n  (let ((count (length items)))\n    (if (<= count width)\n        items\n        (loop for k from 1 to width collect (nth (floor (* k count) (1+ width)) items)))))",
+    "(defun knowledge-form-p (form)\n  \"Whether FORM is knowledge, kept in a knowledge cell and never loaded: a\nDEFINE-MEMORY, or a DEFINE-SKILL with no lambda list.\"\n  (and (consp form) (first form) (symbolp (first form)) (consp (rest form))\n       (let ((operator (symbol-name (first form))))\n         (or (string= operator \"DEFINE-MEMORY\")\n             (and (string= operator \"DEFINE-SKILL\") (consp (cddr form))\n                  (not (listp (third form))))))))",
+    "(defun made-cell-name (name)\n  \"NAME, a made cell's name, checked: lowercase letters and digits in words\njoined by hyphens, and not `memory'. => NAME.\"\n  (unless (and (stringp name) (ppcre:scan \"^[a-z0-9]+(?:-[a-z0-9]+)*$\" name))\n    (error \"a cell's name is lowercase letters, digits and hyphens, like \\\"tokyo-time\\\": not ~s\" name))\n  (when (string= name \"memory\")\n    (error \"memory names the organism's own knowledge cell; pick another name\"))\n  name)"
+  ],
+  "fixtures": [
+    "(define-skill kn-double (x) \"Twice X.\" (* 2 x))",
+    "(defun kn-probe () 1)",
+    "(defun mc-ring () :ring)"
+  ],
+  "callShapes": [
+    [
+      "(x &key y)",
+      "(x &optional y)",
+      false
+    ],
+    [
+      "(x &key k)",
+      "(x y &key k)",
+      false
+    ],
+    [
+      "(x &optional y &key k)",
+      "(x &key k)",
+      false
+    ],
+    [
+      "(x &key k &allow-other-keys)",
+      "(x &rest r)",
+      false
+    ],
+    [
+      "(&rest a &key &allow-other-keys)",
+      "(x &optional y)",
+      false
+    ],
+    [
+      "(&rest a &key &allow-other-keys)",
+      "(a b)",
+      true
+    ],
+    [
+      "(x &optional y z w)",
+      "(x y &optional z)",
+      true
+    ],
+    [
+      "(x &optional y &key k)",
+      "(x y)",
+      true
+    ],
+    [
+      "(x &optional y &key k j)",
+      "(x &optional y &key k)",
+      true
+    ],
+    [
+      "(x &rest r &key k)",
+      "(x &key k)",
+      true
+    ],
+    [
+      "(x &rest r)",
+      "(x y &optional z &key k)",
+      true
+    ]
+  ]
+}

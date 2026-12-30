@@ -375,8 +375,25 @@ describe("presentSessionMessages", () => {
     }), "HEAD_MISMATCH");
     expectPresentationError(() => presentSessionMessages({
       ...valid,
-      audit: { ...valid.audit, status: "invalid" },
+      audit: { ...valid.audit, status: "invalid", appendable: false },
     }), "AUDIT_REJECTED");
+  });
+
+  it("presents an appendable audit with structural observations", () => {
+    const events = sequence([
+      draft("session.created", undefined, {}),
+      draft("turn.requested", "turn-observed", { content: "Hello" }),
+      draft("turn.failed", "turn-observed", { error: "Unavailable" }),
+    ]);
+    const value = input(events);
+    const view = presentSessionMessages({
+      ...value,
+      audit: { ...value.audit, status: "invalid", appendable: true },
+    });
+
+    expect(view.auditStatus).toBe("observed");
+    expect(view.rows).toHaveLength(2);
+    expect(view.rows.every((row) => row.turnStatus === "failed")).toBe(true);
   });
 
   it("rejects non-contiguous pages, cross-session events, and oversized input", () => {
@@ -459,6 +476,7 @@ describe("presentSessionMessages", () => {
         status: "verified",
         sessionId: "session-1",
         commitment: { sequence: 0, digest: "genesis" },
+        appendable: true,
       },
       events: [],
     });
@@ -1195,7 +1213,7 @@ function input(
   };
   return {
     session: { id: "session-1", headSequence: head.sequence, headDigest: head.digest },
-    audit: { status: "verified", sessionId: "session-1", commitment: head },
+    audit: { status: "verified", sessionId: "session-1", commitment: head, appendable: true },
     events,
     ...options,
   };

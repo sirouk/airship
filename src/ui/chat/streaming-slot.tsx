@@ -134,15 +134,19 @@ export function StreamingMessageSlot({ store, messageId, active }: {
   );
 }
 
-/** Pinned to the tail while it streams, free to be scrolled once it is not. */
+/** Follow a live summary only while its reader is still at the end. */
 function ReasoningText({ text, follow }: { text: string; follow: boolean }) {
   const node = useRef<HTMLPreElement>(null);
+  const atEnd = useRef(true);
   useEffect(() => {
-    if (!follow) return;
+    if (!follow || !atEnd.current) return;
     const element = node.current;
     if (element) element.scrollTop = element.scrollHeight;
   }, [text, follow]);
-  return <pre ref={node} class="reasoning-aside__body">{text}</pre>;
+  return <pre ref={node} class="reasoning-aside__body" onScroll={(event) => {
+    const el = event.currentTarget;
+    atEnd.current = el.scrollHeight - el.clientHeight - el.scrollTop < 12;
+  }}>{text}</pre>;
 }
 
 /**

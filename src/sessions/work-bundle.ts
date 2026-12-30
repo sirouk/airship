@@ -169,6 +169,7 @@ export const REFUSED_BUNDLE_PINS = Object.freeze([
 export const WORK_BUNDLE_SESSION_FIELDS = Object.freeze([
   "id",
   "title",
+  "archived",
   "manifest",
   "createdAt",
   "updatedAt",
@@ -254,6 +255,7 @@ function parseConversation(value: unknown): WorkBundleConversation {
   if (
     typeof session.id !== "string" || !session.id
     || typeof session.title !== "string"
+    || (session.archived !== undefined && typeof session.archived !== "boolean")
     || typeof session.createdAt !== "string"
     || typeof session.updatedAt !== "string"
     || typeof session.headSequence !== "number"
@@ -276,7 +278,7 @@ function parseConversation(value: unknown): WorkBundleConversation {
   // Built field by field from the allowlist rather than copied, so the record
   // this function returns can hold nothing the check above did not see.
   const allowed: Record<string, unknown> = {};
-  for (const field of WORK_BUNDLE_SESSION_FIELDS) allowed[field] = record[field];
+  for (const field of WORK_BUNDLE_SESSION_FIELDS) if (field in record) allowed[field] = record[field];
   const events = value.events.map((event) => {
     if (
       !isRecord(event) || event.version !== 1

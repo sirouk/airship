@@ -44,7 +44,7 @@ import {
   verifyContextSummary,
   type ContextSummaryProvenance,
 } from "./context-compressor";
-import { TASK_PLAN_NOTE_EVENT_TYPE, canonicalTaskPlanNote, materializeMessages } from "./agent";
+import { TASK_PLAN_NOTE_EVENT_TYPE, canonicalTaskPlanNote, foregroundText, materializeMessages } from "./agent";
 
 const EVENT_FIELDS = new Set([
   "version",
@@ -63,6 +63,7 @@ export const KNOWN_EVENT_TYPES = new Set([
   "session.created",
   "session.renamed",
   "session.favorite.changed",
+  "session.archive.changed",
   "session.approval-policy-changed",
   "session.model-changed",
   /*
@@ -142,6 +143,9 @@ export const KNOWN_EVENT_TYPES = new Set([
    * and carry no turn-protocol obligations. The former runtime marker remains
    * here only for historical journal reads; current writes use the new marker.
    */
+  "nodecode.session.runtime.selected",
+  "nodecode.operation",
+  "nodecode.fork",
   "prime.session.runtime.selected",
   "prime.session.runtime.seal",
   "prime.harness.refined",
@@ -170,7 +174,7 @@ const TERMINAL_MAX_SUMMARY_CHARS = 512;
 const DIGEST_PATTERN = /^sha256:[A-Za-z0-9_-]{43}$/u;
 const EFFECTS = new Set(["read", "write", "network", "execute", "identity"]);
 const CAPABILITY_TIERS = new Set(["web-baseline", "web-enhanced", "native", "remote-heavy"]);
-const POSTURES = new Set(["local", "plaintext-remote"]);
+const POSTURES = new Set(["local", "plaintext-remote", "encrypted-unattested"]);
 /** The closed authority vocabulary of `ApprovalProvenance`; see approvalProvenanceIssue. */
 const APPROVAL_SOURCES = new Set([
   "automatic-read", "human", "model-review", "human-fallback", "bounded-browser-sandbox", "unattended",
@@ -388,6 +392,7 @@ type TurnState = {
   step: number;
   request?: {
     content: string;
+    voice: boolean;
     messageIndex: number;
     liveEnvironment?: LiveEnvironmentSnapshot;
   };
@@ -775,7 +780,7 @@ async function validateManifest(
     !["oauth-pkce", "api-key", "local-none"].includes(String(inferenceBinding.authMethod)) ||
     !(inferenceBinding.version === 1
       ? ["e2ee-attestable", "provider-tls", "loopback-local"]
-      : ["provider-tls", "loopback-local"]
+      : ["provider-tls", "loopback-local", "loopback-proxy"]
     ).includes(String(inferenceBinding.transportBoundary)) ||
     !boundedString(inferenceBinding.modelId, 512) ||
     inferenceBinding.modelId !== raw.model ||
@@ -956,6 +961,7 @@ async function validateProtocol(
   let sawForkContext = false;
   let verifiedForkContextDigest: string | undefined;
   let projectedTitle: string | undefined;
+  let projectedArchive: boolean | undefined;
 
   /*
    * Rebuild the transcript with the same canonical projector the runtime uses.
@@ -1082,6 +1088,12 @@ async function validateProtocol(
       if (eventTurnId || eventOperationId || !payload || typeof payload.title !== "string" || !payload.title.trim() || payload.title.length > 240) {
         add("SESSION_RENAME_MALFORMED", "protocol", "A session rename must carry one bounded title outside any turn.", { sequence: event.sequence });
       } else projectedTitle = payload.title;
+      continue;
+    }
+    if (type === "session.archive.changed") {
+      if (eventTurnId || eventOperationId || typeof payload?.archived !== "boolean") {
+        add("SESSION_ARCHIVE_MALFORMED", "protocol", "An archive change requires a boolean outside a turn.", { sequence: event.sequence });
+      } else projectedArchive = payload.archived;
       continue;
     }
     if (type === "session.favorite.changed") {
@@ -1226,7 +1238,7 @@ async function validateProtocol(
         if (active && turnBoundPreprocessing) active.compacted = true;
         if (active?.request) {
           active.request.messageIndex = messages.length - 1;
-          lastContextMessage = active.contextSelected || active.request.liveEnvironment
+          lastContextMessage = active.contextSelected || active.request.liveEnvironment || active.request.voice
             ? { index: active.request.messageIndex, content: active.request.content }
             : undefined;
         } else {
@@ -1566,16 +1578,17 @@ async function validateProtocol(
           role: "user",
           content: slashLocal
             ? payload.content
-            : injectContextSelection(injectLiveEnvironment(payload.content, liveEnvironment), contextSelection),
+            : injectContextSelection(injectLiveEnvironment(foregroundText(payload.content, payload.inputMode), liveEnvironment), contextSelection, liveEnvironment),
           ...(images.length ? { images: [...images] } : {}),
         });
         active.request = {
           content: payload.content,
+          voice: payload.inputMode === "voice",
           messageIndex: index,
           ...(liveEnvironment ? { liveEnvironment } : {}),
         };
         active.contextSelected = embeddedContextAllowed && Boolean(contextSelection);
-        if (liveEnvironment || (embeddedContextAllowed && contextSelection?.hits.length)) {
+        if (active.request.voice || liveEnvironment || (embeddedContextAllowed && contextSelection?.hits.length)) {
           lastContextMessage = { index, content: payload.content };
         }
       }
@@ -1629,8 +1642,9 @@ async function validateProtocol(
         : {
           ...message,
           content: injectContextSelection(
-            injectLiveEnvironment(turn.request.content, turn.request.liveEnvironment),
+            injectLiveEnvironment(foregroundText(turn.request.content, turn.request.voice ? "voice" : undefined), turn.request.liveEnvironment),
             selection,
+            turn.request.liveEnvironment,
           ),
         };
       turn.contextSelected = true;
@@ -1951,6 +1965,9 @@ async function validateProtocol(
     add("SESSION_CREATION_MISSING", "protocol", "Journal has no canonical session.created event.");
   } else if (projectedTitle !== session.title) {
     add("SESSION_TITLE_SNAPSHOT_MISMATCH", "manifest", "The title projected from creation and rename events differs from the session record.", undefined, "info");
+  }
+  if (session.archived !== projectedArchive) {
+    add("SESSION_ARCHIVE_MISMATCH", "protocol", "The archive setting does not match the journal.");
   }
   if (session.manifest.lineage && !sawForkContext) {
     add("FORK_CONTEXT_SEED_MISSING", "protocol", "A fork manifest has no verified destination context-seed event.");

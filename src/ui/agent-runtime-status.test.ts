@@ -14,6 +14,12 @@ function renderedProps(events: readonly { type: string }[]): Record<string, unkn
 }
 
 describe("renderAgentRuntimeStatus", () => {
+  it("names the browser Lisp edition after admission", () => {
+    const props = renderedProps([{ type: "nodecode.session.runtime.selected" }]);
+    expect(props["data-engine"]).toBe("nodecode");
+    expect(props.title).toContain("bounded Lisp");
+  });
+
   it("marks the current selection record without trust language", () => {
     const props = renderedProps([{ type: AGENT_RUNTIME_SELECTION_EVENT_TYPE }]);
 
@@ -23,7 +29,7 @@ describe("renderAgentRuntimeStatus", () => {
     expect(`${String(props.children)} ${String(props.title)}`).toBe(
       "engine: prime (recorded selection — fork the session to switch) "
       + "The journal records Prime as the selected engine for this session. "
-      + "fork the session to use the airship-core engine.",
+      + "fork the session to use the nodecode engine.",
     );
     expect(`${String(props.children)} ${String(props.title)}`).not.toMatch(/seal|evidence|proof|verif/iu);
   });
@@ -42,6 +48,6 @@ describe("renderAgentRuntimeStatus", () => {
 
     expect(props["data-engine"]).toBe("unpinned");
     expect(props["data-record"]).toBe("empty");
-    expect(props.children).toBe("engine: prime (default)");
+    expect(props.children).toBe("engine: nodecode (default)");
   });
 });

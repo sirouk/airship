@@ -3,6 +3,11 @@ import { createSessionManifest } from "../core/agent";
 import type { SessionManifest } from "../core/contracts";
 import { EventJournal } from "../core/journal";
 import { MemoryJournalBackend } from "../core/memory-journal";
+import { auditSessionHistory } from "../core/session-audit";
+import { WorkspaceRootKey } from "../storage/encrypted-envelope";
+import { EncryptedObjectJournalBackend } from "../storage/encrypted-object-journal";
+import { MemoryObjectStore } from "../storage/memory-object-store.test-support";
+import { resumableProfileConversationCandidates } from "./profile-cockpit";
 import {
   nextFavoriteMovePayload,
   PROFILE_FAVORITE_ORDER_MOVED_EVENT_TYPE,
@@ -13,6 +18,41 @@ import { SessionLibrary } from "./library";
 const DIGEST = `sha256:${"A".repeat(43)}`;
 
 describe("profile favorite order", () => {
+  it("keeps an archive and pin through encrypted reopen without promoting activity or resuming implicitly", async () => {
+    const { key } = await WorkspaceRootKey.generate();
+    const store = new MemoryObjectStore();
+    const open = () => new EventJournal(new EncryptedObjectJournalBackend(store, key));
+    const journal = open();
+    const profile = await manifest("profile-1");
+    const first = await journal.createSession("First", profile);
+    const second = await journal.createSession("Second", profile);
+    const library = new SessionLibrary(journal);
+    await library.selectActiveConversation("profile-1", first.id);
+    await library.setFavorite(first.id, "profile-1", true);
+    await expect(library.setArchived(first.id, "profile-2", true)).rejects.toThrow(/another profile/u);
+    await library.setArchived(first.id, "profile-1", true);
+    const after = open();
+    const reopened = new SessionLibrary(after);
+    await reopened.setArchived(first.id, "profile-1", true);
+    const active = await reopened.list({ archived: false, limit: 1 });
+    expect(active.items.map(item => item.id)).toEqual([second.id]);
+    expect((await reopened.list({ archived: true })).items).toMatchObject([{
+      id: first.id, archived: true, updatedAt: first.updatedAt, headIncarnation: expect.any(String),
+    }]);
+    expect((await reopened.list()).total).toBe(2);
+    expect(await reopened.favorites("profile-1")).toMatchObject([{ sessionId: first.id, archived: true }]);
+    expect(await resumableProfileConversationCandidates(after, "profile-1", profile)).toMatchObject([{ id: second.id }]);
+    expect(await resumableProfileConversationCandidates(after, "profile-1", profile, first.id)).toMatchObject([{ id: first.id }]);
+    const events = await after.readEvents(first.id);
+    expect(events.filter(event => event.type === "session.archive.changed")).toHaveLength(1);
+    const session = (await after.getSession(first.id))!;
+    const report = await auditSessionHistory({ session, events });
+    expect(report.findings.filter(finding => finding.code.includes("ARCHIVE"))).toEqual([]);
+    await reopened.setArchived(first.id, "profile-1", false);
+    expect((await new SessionLibrary(open()).list({ archived: false })).total).toBe(2);
+    expect((await after.getSession(first.id))?.updatedAt).toBe(first.updatedAt);
+  });
+
   it("reorders by append-only moves while favorite writes leave recency stable", async () => {
     const journal = controlledJournal(new MemoryJournalBackend(), "primary");
     const first = await journal.createSession("First", await manifest("profile-1"));

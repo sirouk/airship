@@ -43,6 +43,7 @@ export type InferenceProtocol =
 
 export type InferenceTransportBoundary =
   | "provider-tls"
+  | "loopback-proxy"
   | "loopback-local";
 
 export type BrowserCredentialUse =
@@ -109,6 +110,13 @@ export type LocalNoAuthMethod = Readonly<{
 export type InferenceAuthMethod =
   | ApiKeyAuthMethod
   | PublicPkceAuthMethod
+  | Readonly<{
+      id: "chutes-local";
+      kind: "oauth-loopback-pkce";
+      label: string;
+      browserUse: "loopback-only";
+      scopes: readonly string[];
+    }>
   | LocalNoAuthMethod;
 
 export type InferenceProviderDescriptor = Readonly<{
@@ -117,6 +125,8 @@ export type InferenceProviderDescriptor = Readonly<{
   label: string;
   protocol: InferenceProtocol;
   transportBoundary: InferenceTransportBoundary;
+  /** Required content protection on top of TLS, never a fallback preference. */
+  contentEncryption?: "venice-e2ee-v1" | "chutes-e2ee-v1";
   baseUrl: string;
   modelsUrl?: string;
   oauth: ProviderOAuthAvailability;

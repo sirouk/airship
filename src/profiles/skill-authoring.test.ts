@@ -132,7 +132,7 @@ describe("removing an authored skill", () => {
     // and Remove refused forever naming a profile that does not use the skill.
     const created = upsertAuthoredSkill(await createBuiltInProfileCatalog(), await authored());
     const on = await withProfileSkillMode(created, "general", "custom.house-style", "on");
-    expect(skillReferences(on, "custom.house-style")).toEqual(["General"]);
+    expect(skillReferences(on, "custom.house-style")).toEqual(["Echo"]);
 
     const back = await withProfileSkillMode(on, "general", "custom.house-style", "inherit");
     expect(Object.hasOwn(back.profiles.find((p) => p.profileId === "general")!.skillModes, "custom.house-style")).toBe(false);
@@ -185,7 +185,7 @@ describe("removing an authored skill", () => {
   it("names the profiles that would change before it removes anything", async () => {
     const created = upsertAuthoredSkill(await createBuiltInProfileCatalog(), await authored());
     const on = await withProfileSkillMode(created, "research", "custom.house-style", "off");
-    await expect(removeAuthoredSkill(on, "custom.house-style")).rejects.toThrow(/Research still refer/u);
+    await expect(removeAuthoredSkill(on, "custom.house-style")).rejects.toThrow(/Trace still refer/u);
     expect(on.skills.map((skill) => skill.skillId)).toContain("custom.house-style");
   });
 

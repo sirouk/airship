@@ -98,6 +98,18 @@ describe("browser-native slash commands", () => {
     });
   });
 
+  it("leaves raw demo /eval syntax for the Lisp reader without registering a command", () => {
+    const registry = workspaceRegistry();
+    const source = "(fork :from 1 :check '(= (triple 14) 42))";
+    expect(tokenizeSlashInput("/eval " + source, "eval")).toEqual({ kind: "command", tokens: ["eval", source] });
+    expect(planSlashCommand("/eval " + source, registry)).toMatchObject({
+      kind: "invalid", code: "unknown-command", commandName: "eval",
+    });
+    expect(planSlashCommand("/eval evil\u0000", registry)).toMatchObject({ code: "invalid-control" });
+    expect(planSlashCommand("/eval " + "x".repeat(32769), registry)).toMatchObject({ code: "token-too-large" });
+    expect(planSlashCommand("/read 'unfinished", registry)).toMatchObject({ code: "unterminated-quote" });
+  });
+
   it("builds typed tool plans from positional, quoted, and named arguments", () => {
     const registry = workspaceRegistry();
     const positional = planSlashCommand('/write "notes/launch plan.md" "ships at dawn" null', registry);

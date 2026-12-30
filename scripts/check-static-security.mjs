@@ -238,6 +238,11 @@ export function validateConnectSources(connections) {
       || url.password
     ) {
       failures.push(`connect-src HTTP sources must be exact credential-free loopback origins: ${source}.`);
+    } else if (
+      source !== "http://127.0.0.1:8317"
+      && !/^http:\/\/(?:localhost|127\.0\.0\.1):(?:1143[456]|123[456])$/u.test(source)
+    ) {
+      failures.push(`connect-src contains an unreviewed loopback origin: ${source}.`);
     }
   }
   return failures;

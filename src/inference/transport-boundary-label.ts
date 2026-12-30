@@ -16,6 +16,7 @@ import type { InferenceTransportBoundary } from "./providers/contracts";
 export function providerBoundaryLabel(boundary: InferenceTransportBoundary): string {
   switch (boundary) {
     case "provider-tls": return "Provider TLS · browser direct";
+    case "loopback-proxy": return "Local gateway · may forward remotely";
     case "loopback-local": return "This machine · loopback";
   }
 }

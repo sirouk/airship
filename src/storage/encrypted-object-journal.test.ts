@@ -871,10 +871,17 @@ describe("EncryptedObjectJournalBackend deletion", () => {
     const session = await journal.createSession("Long-running", await manifest());
     // One segment per append, plus the one `session.created` wrote: 501 in all,
     // more than a single sweep batch and enough that an unbatched call to a
-    // real Drive vault would refuse the whole set.
+    // real Drive vault would refuse the whole set. Carry the committed head
+    // forward so fixture setup doesn't read and decrypt it twice per append.
+    let head = session;
     for (let index = 0; index < 500; index += 1) {
-      await journal.append(session.id, [{ type: "message.user", payload: { index } }]);
+      head = (await journal.appendAtHead(session.id, {
+        sequence: head.headSequence,
+        digest: head.headDigest,
+        ...(head.headIncarnation ? { incarnation: head.headIncarnation } : {}),
+      }, [{ type: "message.user", payload: { index } }])).session;
     }
+    expect(await store.list("airship/v1/session-segments/")).toHaveLength(501);
     store.maxKeysPerCall = 500;
 
     const record = (await journal.getSession(session.id))!;

@@ -7,6 +7,7 @@ import { runTerminalGitCommand, type TerminalGitReview } from "../git/terminal-c
 import { terminalShellPath, workspaceAddressNote } from "../workspace/addressing";
 import type { ClientEncryptedWorkspacePort, WorkspacePort } from "../workspace/contracts";
 import { nextTabId, stripViewport, tabBox, tabScrollLeft } from "./tabs";
+import { contextActions } from "./context-actions";
 import { getBrowserTerminalManager, type BrowserTerminalManager } from "../terminal/manager";
 import { WEB_CONTAINER_TERMINAL_RUNTIME, type TerminalSessionSnapshot } from "../terminal/contracts";
 import { ConfirmDialog } from "./confirm-dialog";
@@ -17,6 +18,7 @@ import { RouteHeader } from "./route-header";
 import { useScrollEdges } from "./scroll-affordance";
 import { StatusMark, type StatusMarkState } from "./status-mark";
 import { readTerminalDockState, terminalDockStorageKey, terminalOpenRequestForAuthority, updateTerminalDockState, type TerminalOpenRequest } from "./terminal-dock-state";
+import { WorkspaceShell } from "./workspace-shell";
 import "./terminal-view.css";
 
 export { terminalOpenRequestForAuthority } from "./terminal-dock-state";
@@ -181,7 +183,35 @@ export function terminalPanelAutoStart(status: TerminalSessionSnapshot["status"]
  * constant, read by the sighted disclosure and the accessible description
  * together, so the two cannot drift.
  */
-export const TERMINAL_KEYBOARD_OWNERSHIP = "The shell has the keyboard: keystrokes go to the process, so Airship's g-chords do not fire here. Shift+Tab returns to this terminal's own controls; ⌃C interrupts.";
+export const TERMINAL_KEYBOARD_OWNERSHIP = "The shell has the keyboard: keystrokes go to the process, so Airship's g-chords do not fire here. Shift+Tab returns to the controls. Copy selected text and paste with ⌘C / ⌘V on Mac or Ctrl+C / Ctrl+V on Windows. Ctrl+C without a selection interrupts.";
+
+// Leave copy/paste to the browser and xterm's native clipboard handlers.
+// In particular, do not emit ETX while someone is copying a selection.
+export function terminalBrowserShortcut(
+  event: Pick<KeyboardEvent, "key" | "ctrlKey" | "altKey" | "metaKey" | "shiftKey" | "isComposing">,
+  hasSelection: boolean,
+  mac: boolean,
+): boolean {
+  if (event.altKey || event.isComposing) return false;
+  if (event.shiftKey && event.key === "Tab") return !event.metaKey && !event.ctrlKey;
+  if (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return false;
+  const key = event.key.toLowerCase();
+  return key === "v" || (key === "c" && (mac || hasSelection));
+}
+
+const TOUCH_KEYS = [
+  ["Esc", "Escape"], ["Tab", "Tab"], ["Ctrl+C", "Ctrl+C · interrupt"],
+  ["←", "Left arrow"], ["↑", "Up arrow"], ["↓", "Down arrow"], ["→", "Right arrow"],
+] as const;
+
+type TouchKey = typeof TOUCH_KEYS[number][0];
+
+export function terminalTouchInput(key: Exclude<TouchKey, "Ctrl+C">, applicationCursor: boolean): string {
+  if (key === "Esc") return "\x1b";
+  if (key === "Tab") return "\t";
+  const cursor = { "←": "D", "↑": "A", "↓": "B", "→": "C" }[key];
+  return (applicationCursor ? "\x1bO" : "\x1b[") + cursor;
+}
 
 export type TerminalDurability = Readonly<{ state: DurabilityState; detail?: string; label?: string }>;
 export type TerminalViewProps = Readonly<{
@@ -212,6 +242,7 @@ export type TerminalViewProps = Readonly<{
   onOpenRequestHandled?(requestId: string): void;
   workspaceRoot?: string;
   variant?: "route" | "dock";
+  dockFocused?: boolean;
   onCollapse?(): void;
   onOpenFullView?(): void;
 }>;
@@ -325,7 +356,7 @@ export function TerminalView(props: TerminalViewProps) {
   return <ProfileScopedTerminalView key={scope} {...props} workspaceIdentity={workspaceIdentity} openRequest={scopedOpenRequest} />;
 }
 
-function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChanged, threadId, profileId, profileName, workspaceIdentity = "page-memory", durability, openRequest, onOpenRequestHandled, workspaceRoot = "/workspace", variant = "route", onCollapse, onOpenFullView }: TerminalViewProps) {
+function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChanged, threadId, profileId, profileName, workspaceIdentity = "page-memory", durability, openRequest, onOpenRequestHandled, workspaceRoot = "/workspace", variant = "route", dockFocused, onCollapse, onOpenFullView }: TerminalViewProps) {
   const effectiveDurability = durability ?? inferredTerminalDurability(workspace);
   const manager = useMemo(() => getBrowserTerminalManager(workspace, profileId), [workspace]);
   const [sessions, setSessions] = useState<readonly TerminalSessionSnapshot[]>([]);
@@ -334,8 +365,6 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
   const [syncing, setSyncing] = useState(false);
   const [renamingId, setRenamingId] = useState<string>();
   const [renameValue, setRenameValue] = useState("");
-  /** Which tab's context menu is open, and where it was opened. */
-  const [menuFor, setMenuFor] = useState<Readonly<{ id: string; x: number; y: number }>>();
   /*
    * The strip's width in pixels, like VS Code's terminal list. Persisted per
    * mount rather than durably: a pane width is a preference about this screen,
@@ -407,13 +436,13 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
         openRequestHandled.current?.(openRequest.id);
       } else {
         setActiveId((selected) => selected ?? ensured.id);
-        setNotice(terminalPersistenceNotice(effectiveDurability, profileId));
+        setNotice(terminalPersistenceNotice(effectiveDurability, profileName ?? profileId));
       }
     }).catch((error) => {
       if (current) setNotice(error instanceof Error ? error.message : "Terminal metadata could not be loaded.");
     });
     return () => { current = false; unsubscribe(); };
-  }, [manager, threadId, profileId, workspaceRoot, openRequest?.id, openRequest?.cwd, openRequest?.name, effectiveDurability.state, effectiveDurability.detail]);
+  }, [manager, threadId, profileId, profileName, workspaceRoot, openRequest?.id, openRequest?.cwd, openRequest?.name, effectiveDurability.state, effectiveDurability.detail]);
 
   useEffect(() => manager.subscribeWorkspace(() => {
     void workspaceChanged.current?.();
@@ -542,7 +571,6 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
     const order = sessions.map(({ id }) => id);
     const index = order.indexOf(session.id);
     const neighbour = order[index + 1] ?? order[index - 1];
-    setMenuFor(undefined);
     void manager.close(session.id)
       .then(() => {
         if (activeId === session.id) setActiveId(neighbour);
@@ -553,14 +581,11 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
       ));
   };
 
-  const closeOthers = (session: TerminalSessionSnapshot) => {
-    setMenuFor(undefined);
+  const closeOthers = async (session: TerminalSessionSnapshot) => {
     setActiveId(session.id);
-    for (const other of sessions) {
-      if (other.id === session.id) continue;
-      void manager.close(other.id).catch(() => undefined);
-    }
-    setNotice(`Closed every terminal except ${session.name}.`);
+    const results = await Promise.allSettled(sessions.filter((other) => other.id !== session.id).map((other) => manager.close(other.id)));
+    const failed = results.find((result) => result.status === "rejected");
+    setNotice(failed ? "Some terminals remain open: " + String(failed.reason) : `Closed every terminal except ${session.name}.`);
   };
 
   const beginRename = (session: TerminalSessionSnapshot) => {
@@ -611,7 +636,7 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
           {/* Checked against `manager.ts`, which spawns `jsh`, and against
               `execution-tools.ts`, where airship-sh is the agent's shell
               runtime. Neither claim is inferred from the other. */}
-          <p>Each tab spawns one persistent, interactive <code>jsh</code> PTY inside the page's WebContainer. It is not host Bash or Linux, and Airship does not present an unavailable shell as a terminal.</p>
+          <p>Each tab tries to start an interactive <code>jsh</code> PTY in WebContainer. While Node starts or if it is unavailable, use airship-sh for workspace commands and Browser Git. Neither shell is host Bash.</p>
           <p>{profileId ? `Owned by profile ${profileName ?? profileId}.` : "This app integration has not supplied a profile ID, so these are legacy unscoped tabs."} {threadId ? `Attached to conversation thread ${threadId}.` : "No conversation thread is attached to this route."}</p>
         </>}
         actions={<div class="terminal-route__actions">
@@ -635,7 +660,10 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
           <button type="button" onClick={() => void sync()} disabled={syncing || !reconcilable} aria-label={drift ? `Reconcile terminal workspace — ${terminalDriftSentence(drift)}` : "Reconcile terminal workspace"} title={drift ? terminalDriftSentence(drift) : undefined}><Icon name="cloud" size={15} /><span>{syncing ? "Reconciling…" : "Reconcile"}</span>{drift ? <b class="terminal-route__drift">{drift}</b> : null}</button>
           <button type="button" onClick={createTab} disabled={sessions.length >= 8} aria-label="New terminal"><span aria-hidden="true">＋</span><span>New</span></button>
           {onOpenFullView ? <button type="button" onClick={onOpenFullView} aria-label="Open full Terminal view"><span aria-hidden="true">↗</span><span>Full view</span></button> : null}
-          {onCollapse ? <button type="button" onClick={onCollapse} aria-label="Collapse terminal dock"><span aria-hidden="true">⌄</span><span>Collapse</span></button> : null}
+          {onCollapse ? <button type="button" onClick={onCollapse} aria-keyshortcuts="Control+`"
+            aria-label={dockFocused ? "Back to workspace" : "Collapse terminal dock"} title="Return to workspace (Ctrl + `)">
+            <span aria-hidden="true">{dockFocused ? "←" : "⌄"}</span><span>{dockFocused ? "Back" : "Collapse"}</span>
+          </button> : null}
         </div>
       </header>}
 
@@ -658,14 +686,14 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
               <>
                 <span>Interactive process · this page</span>
                 <span>Metadata · {terminalDurabilityLabel(effectiveDurability)}</span>
-                <span>{profileId ? `Profile ${compactId(profileId)}` : "Legacy unscoped"}</span>
+                <span>{profileId ? `Profile ${profileName ?? compactId(profileId)}` : "Legacy unscoped"}</span>
               </>
             ) : null}
             {drift ? <span data-state="attention">{terminalDriftSentence(drift)}</span> : null}
           </span>
         </summary>
         <div class="terminal-route__setup-body">
-          <p>Real interactive Node processes run inside this page's WebContainer. This is not your device shell, host Bash, SSH, or a remote Airship backend. {effectiveDurability.detail ?? terminalPersistenceNotice(effectiveDurability, profileId)}</p>
+          <p>Real interactive Node processes run inside this page's WebContainer. This is not your device shell, host Bash, SSH, or a remote Airship backend. {effectiveDurability.detail ?? terminalPersistenceNotice(effectiveDurability, profileName ?? profileId)}</p>
           {/* Stated where someone can act on it: the mount is the Profile
               boundary, and the shell can reach past it. A Profile switch
               unmounts the workspace projection, which is all this manager
@@ -706,10 +734,6 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
             event.preventDefault();
             closeTab(session);
           }}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            setMenuFor({ id: session.id, x: event.clientX, y: event.clientY });
-          }}
         >
           {renamingId === session.id ? <input
             class="terminal-tab__name-input"
@@ -727,6 +751,11 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
             type="button"
             role="tab"
             id={terminalTabId(session.id)}
+            {...contextActions(() => [
+              { label: "Rename", run: () => beginRename(session) },
+              { label: "Close", run: () => closeTab(session) },
+              { label: "Close others", disabled: sessions.length < 2, run: () => closeOthers(session) },
+            ], session.id)}
             aria-selected={session.id === activeId}
             aria-controls={terminalPanelId(session.id)}
             tabIndex={session.id === activeId ? 0 : -1}
@@ -751,28 +780,6 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
           >×</button>
         </div>)}
       </div>
-      {menuFor ? (() => {
-        const target = sessions.find(({ id }) => id === menuFor.id);
-        if (!target) return null;
-        return (
-          <>
-            {/* A press anywhere else dismisses, which is the only thing that
-                makes a context menu feel like one. */}
-            <div class="terminal-tab-menu__scrim" role="presentation" onPointerDown={() => setMenuFor(undefined)} />
-            <div
-              class="terminal-tab-menu"
-              role="menu"
-              aria-label={`${target.name} actions`}
-              style={{ left: `${menuFor.x}px`, top: `${menuFor.y}px` }}
-              onKeyDown={(event) => { if (event.key === "Escape") setMenuFor(undefined); }}
-            >
-              <button type="button" role="menuitem" onClick={() => { setMenuFor(undefined); beginRename(target); }}>Rename</button>
-              <button type="button" role="menuitem" onClick={() => closeTab(target)}>Close</button>
-              <button type="button" role="menuitem" disabled={sessions.length < 2} onClick={() => closeOthers(target)}>Close others</button>
-            </div>
-          </>
-        );
-      })() : null}
       </div>
       <div
         class="terminal-tab-rail__splitter"
@@ -800,6 +807,8 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
 
       {active ? <TerminalPanel
         key={active.id}
+        workspace={workspace} git={git} reviewGit={reviewGit} onWorkspaceChanged={onWorkspaceChanged}
+        docked={variant === "dock"}
         manager={manager}
         session={active}
         onNotice={setNotice}
@@ -835,15 +844,18 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
   );
 }
 
-function TerminalPanel({ manager, session: initial, onNotice, durability, profileLabel, onNewHere }: Readonly<{
+function TerminalPanel({ manager, session: initial, onNotice, durability, profileLabel, docked, onNewHere, ...local }: Readonly<{
+  docked: boolean;
   manager: BrowserTerminalManager;
   session: TerminalSessionSnapshot;
   onNotice(message: string): void;
   durability: TerminalDurability;
   profileLabel?: string;
   onNewHere(): void;
-}>) {
+}> & Pick<TerminalViewProps, "workspace" | "git" | "reviewGit" | "onWorkspaceChanged">) {
   const [session, setSession] = useState(initial);
+  const [stayLocal, setStayLocal] = useState(false);
+  const localShell = stayLocal || session.status === "failed";
   /**
    * Closing a tab ends a live process, and it shipped with no gate at all.
    *
@@ -895,6 +907,8 @@ function TerminalPanel({ manager, session: initial, onNotice, durability, profil
     const fitter = new FitAddon();
     emulator.loadAddon(fitter);
     emulator.open(host.current);
+    const mac = /Mac|iPhone|iPad|iPod/u.test(navigator.platform);
+    emulator.attachCustomKeyEventHandler((event) => !terminalBrowserShortcut(event, emulator.hasSelection(), mac));
     terminal.current = emulator;
     // One full write on mount; every later chunk arrives as its own append.
     if (initial.bufferedOutput) emulator.write(initial.bufferedOutput);
@@ -950,6 +964,7 @@ function TerminalPanel({ manager, session: initial, onNotice, durability, profil
     host.current.addEventListener("focusin", enter);
     host.current.addEventListener("focusout", leave);
     const focusHost = host.current;
+    if (focusHost.closest(".workspace-terminal-dock") === document.activeElement) emulator.focus();
     scheduleLayout();
     return () => {
       resize.disconnect();
@@ -975,6 +990,14 @@ function TerminalPanel({ manager, session: initial, onNotice, durability, profil
    */
   const restart = () => void manager.restart(session.id, dimensions())
     .catch((error) => onNotice(error instanceof Error ? error.message : "Terminal could not restart."));
+  const interrupt = () => void manager.interrupt(session.id).catch((error) => onNotice(error instanceof Error ? error.message : "Interrupt was not delivered."));
+  const pressKey = (key: TouchKey, focus: boolean) => {
+    const emulator = terminal.current;
+    if (!emulator || session.status !== "running") return;
+    if (focus) emulator.focus();
+    if (key === "Ctrl+C") interrupt();
+    else emulator.input(terminalTouchInput(key, emulator.modes.applicationCursorKeysMode));
+  };
   const close = async () => {
     try {
       await manager.close(session.id);
@@ -1000,17 +1023,19 @@ function TerminalPanel({ manager, session: initial, onNotice, durability, profil
           carries is the `<strong>` immediately beside it — shape and word are
           both present visually, and the name is said once. */}
       <div>
-        <span aria-hidden="true"><StatusMark state={terminalStatusMarkState(session.status)} label={statusLabel(session)} density="dot" size={16} /></span>
-        <strong>{statusLabel(session)}</strong>
+        {!localShell && <span aria-hidden="true"><StatusMark state={terminalStatusMarkState(session.status)} label={statusLabel(session)} density="dot" size={16} /></span>}
+        <strong>{localShell ? "airship-sh" : statusLabel(session)}</strong>
         {/* The measured defect: this chip printed the *workspace* path, so one
             frame carried "/workspace" here, "~/airship-node/airship-workspace"
             at the prompt and "/workspace" again in the Git note, and `ls
             /workspace` in that shell failed. The shell's own chrome now leads
             with the path `pwd` prints and names the workspace spelling beside
             it; the sentence both come from is read once by assistive tech. */}
+        {!localShell && <>
         <code aria-hidden="true" title={workspaceAddressNote(session.cwd)}>{terminalShellPath(session.cwd)}</code>
         <span class="terminal-panel__mirror" aria-hidden="true">= {session.cwd}</span>
         <span class="sr-only">{workspaceAddressNote(session.cwd)}</span>
+        </>}
         {/* Classed so the stylesheet can name the field that yields first when
             the row is short: the compact id identifies least per pixel here,
             and the full id is already this chip's `title`. */}
@@ -1021,13 +1046,17 @@ function TerminalPanel({ manager, session: initial, onNotice, durability, profil
             here fails — "This page no longer owns the terminal writer lease" —
             and a ⌃C that silently did nothing is indistinguishable from one the
             process ignored. */}
-        {session.status === "running" ? <button type="button" onClick={() => void manager.interrupt(session.id).catch((error) => onNotice(error instanceof Error ? error.message : "Interrupt was not delivered."))} aria-label="Interrupt process">⌃C <span>Interrupt</span></button> : <span class="terminal-panel__starting" aria-live="polite">{statusLabel(session)}</span>}
+        {/* Reserve the same slot from the first frame. Never repurpose a
+            pressed button as Interrupt when a process finishes starting. */}
+        {session.status === "running" && !localShell ? <button key="interrupt" type="button" onClick={interrupt} aria-label="Interrupt process">⌃C <span>Interrupt</span></button>
+          : (session.status === "idle" || session.status === "starting") && !stayLocal ? <button key="shell" type="button" onClick={() => setStayLocal(true)}>Use sh</button>
+          : <span key="status" class="terminal-panel__starting" aria-live="polite">Node · {statusLabel(session)}</span>}
         <button type="button" onClick={onNewHere} aria-label="New terminal at current directory" title={`New terminal at ${terminalShellPath(session.cwd)}`}><span aria-hidden="true">＋</span> <span>New here</span></button>
         {/* The word is in a span like every other control's, because the phone
             rule that sheds labels is written against `button span` — bare text
             survived it, so "Restart" alone stayed ~100px wide on a 390px bar
             and pushed the directory chip's two spellings off the row. */}
-        <button type="button" onClick={restart} disabled={session.status === "starting"}><Icon name="branch" size={14} /> <span>Restart</span></button>
+        <button type="button" onClick={restart} disabled={session.status === "starting"} aria-label={localShell ? "Restart Node" : "Restart"}><Icon name="branch" size={14} /> <span>{localShell ? "Restart Node" : "Restart"}</span></button>
         <button ref={closeButton} type="button" onClick={() => setClosing(true)} aria-label="Close terminal tab">× <span>Close</span></button>
       </div>
     </div>
@@ -1039,7 +1068,10 @@ function TerminalPanel({ manager, session: initial, onNotice, durability, profil
       onCancel={() => { setClosing(false); closeButton.current?.focus(); }}
       onConfirm={() => { setClosing(false); closeButton.current?.focus(); void close(); }}
     ><p>{closeCopy.consequence}</p></ConfirmDialog> : null}
-    <div
+    {localShell && <WorkspaceShell {...local} initialCwd={session.cwd} detail={session.detail}
+      onReturn={session.status === "running" ? () => setStayLocal(false) : undefined}
+      onUse={() => setStayLocal(true)} />}
+    <div hidden={localShell}
       class="terminal-emulator"
       ref={host}
       role="group"
@@ -1051,12 +1083,24 @@ function TerminalPanel({ manager, session: initial, onNotice, durability, profil
         Not a live region: this is a property of the surface being entered, not
         news about something that happened. */}
     <span class="sr-only" id={terminalKeysId(session.id)}>{TERMINAL_KEYBOARD_OWNERSHIP}</span>
-    <div class="terminal-panel__meta">
+    {!localShell && <div class="terminal-touch-keys" role="group" aria-label="Terminal shortcuts">
+      {TOUCH_KEYS.map(([key, label]) => <button
+        key={key}
+        type="button"
+        aria-label={label}
+        disabled={session.status !== "running"}
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={(event) => pressKey(key, event.detail > 0)}
+      >{key}</button>)}
+    </div>}
+    {!localShell && <div class="terminal-panel__meta">
       {/* The same slot, answering the question the reader now has. The route
           explained Git and durability and never once explained focus, so a
           power user pressed `g` `s`, stayed on `#terminal`, and had nothing on
           screen to read about it. */}
-      <span data-keyboard={captured ? "shell" : "page"}>{captured ? TERMINAL_KEYBOARD_OWNERSHIP : session.detail}</span>
+      <span data-keyboard={captured ? "shell" : "page"} title={captured ? TERMINAL_KEYBOARD_OWNERSHIP : session.detail}>
+        {captured ? docked ? "Ctrl + ` to return · Shift+Tab for controls" : TERMINAL_KEYBOARD_OWNERSHIP : session.detail}
+      </span>
       <div class="terminal-panel__meta-actions">
         <details>
           <summary>Input history · {session.history.length}</summary>
@@ -1084,7 +1128,7 @@ function TerminalPanel({ manager, session: initial, onNotice, durability, profil
           </div>
         </details>
       </div>
-    </div>
+    </div>}
   </div>;
 }
 

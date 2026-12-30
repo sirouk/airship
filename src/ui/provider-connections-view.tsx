@@ -14,6 +14,10 @@ import type {
   OpenAiCompatibleProviderInput,
 } from "../inference/providers";
 import { providerBoundaryLabel } from "../inference/transport-boundary-label";
+import { LOCAL_PLAN_ORIGIN, supportsChatGPTPlan } from "../inference/providers/chatgpt-callback";
+import { chutesLoginAvailable, signInChutes } from "../inference/providers/chutes-login";
+import { needsChatGPTRenewal } from "../inference/providers/session-route";
+import { LOOPBACK_PROXY } from "../inference/providers/loopback-proxy";
 import {
   reconnectRouteDisposition,
   type AccessReconnectIntent,
@@ -22,12 +26,18 @@ import {
 import { BrandLogo, type BrandLogoName } from "./brand-icons";
 import { Icon } from "./icons";
 import { MenuSelect } from "./menu-select";
+import { contextActions } from "./context-actions";
 import "./provider-connections-view.css";
 
 /* This route's boundary sentence moved to a leaf module so the top bar — which
    must not import a deferred route chunk — states the same one. Re-exported at
    its original address so nothing that already asks here has to move. */
 export { providerBoundaryLabel };
+
+export function localPlanLink(origin: string, pathname: string, basePath: string): string | undefined {
+  return origin === "http://localhost:4173" && pathname === "/" && basePath === "/"
+    ? `${LOCAL_PLAN_ORIGIN}/#connection` : undefined;
+}
 
 export type ProviderConnectionsViewProps = Readonly<{
   online: boolean;
@@ -64,7 +74,10 @@ const CLOUD_PROVIDER_IDS = Object.freeze([
   "anthropic",
   "xai",
   "chutes",
+  "venice",
 ] as const);
+
+const CHUTES_CHECK_POLICY = "Each request uses a new lease and is encrypted separately. This connection can reuse a check for up to 2 minutes from the challenge, only if the deployment, version, instance, key and configuration match.";
 
 /** Every exact provider ID, including custom and dynamic-local IDs, belongs to this fabric. */
 export function providerFabricReconnectIntent(
@@ -94,7 +107,7 @@ const LOCAL_PROVIDER_DETAIL = "Reads the service's live model catalog and only d
 
 /* Cloud setup cards carry the vendor's own mark, the same one the connect
    lanes and the Account tab show, so a person meets one picture per company. */
-const CLOUD_PROVIDER_BRANDS: Readonly<Record<(typeof CLOUD_PROVIDER_IDS)[number], BrandLogoName>> = Object.freeze({
+const CLOUD_PROVIDER_BRANDS: Readonly<Record<string, BrandLogoName>> = Object.freeze({
   openai: "openai",
   anthropic: "anthropic",
   xai: "xai",
@@ -127,7 +140,18 @@ export function ProviderConnectionsView({
   const [notice, setNotice] = useState<string>();
   const [error, setError] = useState<ProviderOperationError>();
   const abort = useRef<AbortController>();
+  const planConfirmation = useRef<HTMLDialogElement>(null);
+  const planSupported = supportsChatGPTPlan(location.origin, import.meta.env.BASE_URL);
+  const [chutesLogin, setChutesLogin] = useState(false);
+  useEffect(() => {
+    const probe = new AbortController();
+    void chutesLoginAvailable(probe.signal).then((ready) => {
+      if (!probe.signal.aborted) setChutesLogin(ready);
+    });
+    return () => probe.abort();
+  }, []);
   const focusNoticeAfterRemoval = useRef(false);
+  const newlyConnected = useRef<string>();
   const noticeElement = useRef<HTMLDivElement>(null);
   const connections = useMemo(() => browserInferenceFabric.list(), [revision]);
   const cloudProviders = useMemo(
@@ -151,6 +175,17 @@ export function ProviderConnectionsView({
 
   useEffect(() => browserInferenceFabric.subscribe(() => setRevision((value) => value + 1)), []);
   useEffect(() => () => abort.current?.abort(new DOMException("Connection view closed.", "AbortError")), []);
+  function focusConnectedCard() {
+    if (!newlyConnected.current || planConfirmation.current?.open) return;
+    const card = document.getElementById(`provider-connection-${newlyConnected.current}`);
+    if (!card) return;
+    newlyConnected.current = undefined;
+    card.focus({ preventScroll: true });
+    card.scrollIntoView({ block: "start" });
+  }
+  useEffect(() => {
+    if (!busyConnection) focusConnectedCard();
+  }, [revision, busyConnection]);
   useEffect(() => {
     if (!focusNoticeAfterRemoval.current || !notice) return;
     focusNoticeAfterRemoval.current = false;
@@ -192,7 +227,7 @@ export function ProviderConnectionsView({
         setNotice(undefined);
         setError({
           connectionId: id,
-          message: safeProviderErrorMessage(caught, requiresInternet ? online : true),
+          message: id === LOOPBACK_PROXY.id ? gatewaySetupError(caught) : safeProviderErrorMessage(caught, requiresInternet ? online : true),
           placement: errorPlacement,
           ...(customProviderRoute ? { customProviderRoute } : {}),
         });
@@ -231,9 +266,12 @@ export function ProviderConnectionsView({
       <h1 class="sr-only">Providers</h1>
       <header class="provider-fabric__heading">
         <div>
-          <span>Provider fabric</span>
           <h2 id="provider-fabric-title">Cloud and local models</h2>
-          <p>Keep multiple providers in page memory. Every conversation remains pinned to the exact connection generation and model that created it.</p>
+          {connections.length ? (
+            <p>Each conversation keeps its original connection and model. Reloading disconnects providers.</p>
+          ) : (
+            <p class="provider-fabric__empty">No provider is connected. Add any cloud or local provider below.</p>
+          )}
         </div>
         <span class="provider-fabric__count">{providerConnectionCountLabel(connections.length)}</span>
       </header>
@@ -272,13 +310,17 @@ export function ProviderConnectionsView({
                 targetModelId={targetAvailable ? fabricReconnectIntent.model : undefined}
                 returningToConversation={Boolean(reconnects)}
                 reconnectDisposition={reconnectDisposition}
-                activationError={reconnects
-                  && error?.placement === "connection"
+                activationError={error?.placement === "connection"
                   && error.connectionId === entry.connection.id
                   ? error.message
                   : undefined}
                 busy={busyConnection === entry.connection.id}
                 disabled={Boolean(busyConnection)}
+                canRefresh={online || entry.provider.transportBoundary === "loopback-local"}
+                onRefresh={() => run(entry.connection.id, async (signal) => {
+                  const refreshed = await browserInferenceFabric.refreshModels(entry.connection.id, signal);
+                  setNotice(`${entry.provider.label}: refreshed ${refreshed.models.length} models. Conversation pins are unchanged.`);
+                }, entry.provider.transportBoundary !== "loopback-local", "connection")}
                 onActivate={(modelId) => run(entry.connection.id, async (signal) => {
                   setNotice(`Selecting ${entry.provider.label}/${modelId} on this exact connection…`);
                   const route = await browserInferenceFabric.activate(entry.connection.id, modelId, signal);
@@ -289,9 +331,17 @@ export function ProviderConnectionsView({
                     : `${entry.provider.label}/${modelId} is active in a new pinned conversation.`);
                 }, entry.provider.transportBoundary !== "loopback-local", reconnects ? "connection" : "surface")}
                 onDisconnect={() => run(entry.connection.id, async () => {
+                  const revoke = browserInferenceFabric.connections.prepareChatGPTLogout(entry.connection.id);
                   await onDisconnect(entry.connection.id);
                   focusNoticeAfterRemoval.current = true;
                   setError(undefined);
+                  if (revoke) {
+                    const confirmed = await revoke().catch(() => false);
+                    setNotice(confirmed
+                      ? "ChatGPT was disconnected and the renewable session was revoked."
+                      : "Disconnected locally. Remote revocation was not confirmed. Disconnect Airship in ChatGPT settings.");
+                    return;
+                  }
                   setNotice(active
                     ? `${entry.provider.label} was released from page memory. This conversation remains readable and permanently pinned to that released generation; another connection starts a new conversation.`
                     : `${entry.provider.label} was released from page memory. Existing conversations were not rewritten.`);
@@ -300,40 +350,80 @@ export function ProviderConnectionsView({
             );
           })}
         </div>
-      ) : (
-        <p class="provider-fabric__empty">No provider is connected. Add any cloud or local provider below.</p>
-      )}
+      ) : null}
 
       <div class="provider-fabric__setup">
         <section aria-labelledby="cloud-provider-setup-title">
           <div class="provider-fabric__subheading">
-            <div><span>Remote</span><h3 id="cloud-provider-setup-title">Cloud providers</h3></div>
-            <small>API-key methods · page memory</small>
+            <h3 id="cloud-provider-setup-title">Cloud providers</h3>
           </div>
+          {planSupported ? (
+            <article class="provider-setup-card provider-plan-card">
+              <header><BrandLogo name="openai" size={18} /><h4>Use your ChatGPT plan</h4></header>
+              <p>Uses your plan or credits. Requires the development Companion for public signing keys.</p>
+              <details class="provider-auth-contract"><summary>What stays here</summary><p>Tokens stay in this tab. The browser remembers only the public registration.</p></details>
+              {busyConnection === "chatgpt-plan" ? (
+                <button type="button" onClick={() => {
+                  abort.current?.abort();
+                  setNotice("ChatGPT sign-in cancelled.");
+                }}>Cancel sign-in</button>
+              ) : connections.some((entry) => entry.provider.id === "chatgpt-plan") ? (
+                <p>ChatGPT is connected. Choose a model above.</p>
+              ) : (
+                <button type="button" disabled={!online || Boolean(busyConnection)} onClick={() => {
+                  void run("chatgpt-plan", async (signal) => {
+                    const popup = window.open("about:blank", "_blank", "popup,width=540,height=720");
+                    if (!popup) throw new Error("Allow a sign-in window for local Airship and try again.");
+                    popup.opener = null;
+                    popup.document.title = "Connecting to ChatGPT";
+                    popup.document.body.textContent = "Checking OpenAI’s public signing keys…";
+                    try {
+                      const { firstSignIn, connected } = await browserInferenceFabric.connectChatGPT(popup, signal);
+                      newlyConnected.current = connected.connection.id;
+                      if (firstSignIn) planConfirmation.current?.showModal();
+                      setNotice(`ChatGPT connected with ${connected.models.length} models. Select one to start a conversation.`);
+                    } finally {
+                      popup.close();
+                    }
+                  }, true, "setup");
+                }}>
+                  <BrandLogo name="openai" size={18} /> Continue with ChatGPT
+                </button>
+              )}
+              {error?.connectionId === "chatgpt-plan" ? <p class="provider-fabric__error" role="alert">{error.message}</p> : null}
+              <dialog ref={planConfirmation} class="provider-plan-confirmation" onClose={focusConnectedCard} aria-labelledby="plan-confirmation-title">
+                <h3 id="plan-confirmation-title">You’re using your ChatGPT plan</h3>
+                <p>Eligible requests through this connection count toward your plan. <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a> in ChatGPT settings.</p>
+                <button type="button" onClick={() => planConfirmation.current?.close()}>Got it</button>
+              </dialog>
+            </article>
+          ) : null}
+          <details class="provider-fabric__cloud-disclosure provider-gateway-disclosure">
+            <summary>
+              <span>CCS / CLIProxy gateway</span>
+              <small>Claude · Grok · OpenAI, if configured</small>
+            </summary>
+            <CloudProviderCard
+              cardId="provider-setup-ccs-cliproxy"
+              provider={LOOPBACK_PROXY}
+              online={online}
+              connected={connections.some((entry) => entry.provider.id === LOOPBACK_PROXY.id)}
+              busy={busyConnection === LOOPBACK_PROXY.id}
+              disabled={Boolean(busyConnection)}
+              connectionError={error?.connectionId === LOOPBACK_PROXY.id ? error.message : undefined}
+              onConnect={(gatewayKey, textOnly) => run(LOOPBACK_PROXY.id, async (signal) => {
+                const connected = await browserInferenceFabric.connectGateway({ gatewayKey, textOnly, acknowledgeForwarding: true, signal });
+                newlyConnected.current = connected.connection.id;
+                setNotice("Gateway connected. Choose a model advertised by your gateway.");
+              }, true, "setup")}
+            />
+          </details>
           <details class="provider-fabric__cloud-disclosure" open>
             <summary>
-              <span>Configure cloud API keys</span>
-              <small>{cloudProviders.length} quick presets + any OpenAI-compatible endpoint · credentials stay in page memory</small>
+              <span>{chutesLogin ? "Cloud connections" : "Configure cloud API keys"}</span>
+              <small>{cloudProviders.length} presets</small>
             </summary>
             <div class="provider-fabric__cloud-grid">
-              <OpenAiCompatibleProviderCard
-                online={online}
-                busy={busyConnection === "openai-compatible-custom"}
-                disabled={Boolean(busyConnection)}
-                connectionError={customProviderError?.message}
-                connectionErrorField={customProviderError?.customProviderRoute?.field}
-                connectionErrorAlert={customProviderError?.customProviderRoute?.alertSummary ?? true}
-                onConnect={(provider, apiKey) => run("openai-compatible-custom", async (signal) => {
-                  setNotice(`Reading the model catalog from ${provider.baseUrl}…`);
-                  const connected = await browserInferenceFabric.connectOpenAiCompatible({
-                    provider,
-                    apiKey,
-                    acknowledgeDirectBrowserCredentialRisk: true,
-                    signal,
-                  });
-                  setNotice(`${connected.provider.label} is connected in page memory with ${connected.models.length} reported model${connected.models.length === 1 ? "" : "s"}. Select one to create a pinned conversation; access is checked on the first turn.`);
-                }, true, "setup", (caught) => customProviderErrorRoute(caught, provider))}
-              />
               {cloudProviders.map((provider) => {
                 const connected = connections.some((entry) => entry.provider.id === provider.id);
                 return (
@@ -345,23 +435,58 @@ export function ProviderConnectionsView({
                     connected={connected}
                     busy={busyConnection === provider.id}
                     disabled={Boolean(busyConnection)}
+                    login={provider.id === "chutes" && chutesLogin ? {
+                      start: () => void run(provider.id, async (signal) => {
+                        const grant = await signInChutes(signal);
+                        const connected = await browserInferenceFabric.connectChutes(grant, signal);
+                        newlyConnected.current = connected.connection.id;
+                        setNotice("Chutes connected. Choose a model for encrypted chat.");
+                      }, true, "setup"),
+                      cancel: () => abort.current?.abort(),
+                    } : undefined}
                     connectionError={error?.placement === "setup" && error.connectionId === provider.id
                       ? error.message
                       : undefined}
                     onConnect={(apiKey) => run(provider.id, async (signal) => {
                       setNotice(`Reading the live ${provider.label} model catalog…`);
-                      await browserInferenceFabric.connectCloud({
+                      const connected = await browserInferenceFabric.connectCloud({
                         providerId: provider.id,
                         apiKey,
                         acknowledgeDirectBrowserCredentialRisk: true,
                         signal,
                       });
-                      setNotice(`${provider.label} is connected in page memory. Select a model to create a pinned conversation; access is checked on the first turn.`);
+                      newlyConnected.current = connected.connection.id;
+                      setNotice(`${provider.label} connected. Choose a model; access is checked on the first turn.`);
                     }, true, "setup")}
                   />
                 );
               })}
             </div>
+          </details>
+          <details class="provider-fabric__cloud-disclosure provider-custom-disclosure">
+            <summary>
+              <span>Custom OpenAI-compatible endpoint</span>
+              <small>Use another HTTPS provider</small>
+            </summary>
+            <OpenAiCompatibleProviderCard
+              online={online}
+              busy={busyConnection === "openai-compatible-custom"}
+              disabled={Boolean(busyConnection)}
+              connectionError={customProviderError?.message}
+              connectionErrorField={customProviderError?.customProviderRoute?.field}
+              connectionErrorAlert={customProviderError?.customProviderRoute?.alertSummary ?? true}
+              onConnect={(provider, apiKey) => run("openai-compatible-custom", async (signal) => {
+                setNotice(`Reading the model catalog from ${provider.baseUrl}…`);
+                const connected = await browserInferenceFabric.connectOpenAiCompatible({
+                  provider,
+                  apiKey,
+                  acknowledgeDirectBrowserCredentialRisk: true,
+                  signal,
+                });
+                newlyConnected.current = connected.connection.id;
+                setNotice(`${connected.provider.label} is connected in page memory with ${connected.models.length} reported model${connected.models.length === 1 ? "" : "s"}. Select one to create a pinned conversation; access is checked on the first turn.`);
+              }, true, "setup", (caught) => customProviderErrorRoute(caught, provider))}
+            />
           </details>
         </section>
 
@@ -384,6 +509,7 @@ export function ProviderConnectionsView({
                 onConnect={(endpoint) => run(provider.kind, async (signal) => {
                   setNotice(`Checking ${provider.label} at ${endpoint} and reading its installed model catalog…`);
                   const connected = await browserInferenceFabric.connectLocal({ kind: provider.kind, options: { endpoint }, signal });
+                  newlyConnected.current = connected.connection.id;
                   setNotice(`${provider.label} is connected at ${endpoint} with ${connected.models.length} advertised models. Choose a text model in Chat or below to start a conversation; the first turn checks access.`);
                 }, false)}
               />
@@ -402,7 +528,7 @@ export function ProviderConnectionsView({
                 allowlist is a copy that goes stale silently. */}
             <p><Icon name="lock" size={15} />Airship connects only to the loopback origins in its shipped allowlist. Any other host, including a private-LAN address, is refused before a request leaves the page. Your browser and local service must still allow this Airship origin through CORS and browser local-network access.</p>
             <p>{DEFAULT_LOCAL_MODEL_ORIGINS.join(" · ")}</p>
-            <p><strong>LM Studio Local Server:</strong> load a model (Developer tab), start the Local Server on port <code>1234</code>, and in Server Settings turn on <strong>Serve on Local Network</strong> and <strong>Enable CORS</strong>. The model then answers on the loopback origin listed above.</p>
+            <p><strong>LM Studio:</strong> load a chat model in Developer, enable CORS for browser access and start the server on port <code>1234</code>. Keep it on localhost. Other devices don’t need access.</p>
           </details>
         </section>
       </div>
@@ -420,6 +546,12 @@ export function ProviderConnectionsView({
   );
 }
 
+function showDetails(details: HTMLDetailsElement | null) {
+  if (!details) return;
+  details.open = true;
+  details.querySelector("summary")?.focus();
+}
+
 function ConnectedProvider({
   entry,
   activeBinding,
@@ -429,6 +561,8 @@ function ConnectedProvider({
   activationError,
   busy,
   disabled,
+  canRefresh,
+  onRefresh,
   onActivate,
   onDisconnect,
 }: Readonly<{
@@ -440,6 +574,8 @@ function ConnectedProvider({
   activationError?: string;
   busy: boolean;
   disabled: boolean;
+  canRefresh: boolean;
+  onRefresh(): Promise<unknown>;
   onActivate(modelId: string): Promise<unknown>;
   onDisconnect(): Promise<unknown>;
 }>) {
@@ -452,10 +588,23 @@ function ConnectedProvider({
     targetModelId ?? activeModel ?? "",
   );
   const [disconnectArmed, setDisconnectArmed] = useState(false);
+  const [query, setQuery] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
+  const details = useRef<HTMLDetailsElement>(null);
+  function refresh() {
+    setRefreshing(true);
+    void onRefresh().finally(() => setRefreshing(false));
+  }
+  const visibleModels = filterProviderModels(entry.models, query);
+  const count = entry.models.length === 1 ? "1 model" : `${visibleModels.length} of ${entry.models.length} models`;
+  const checkedAt = entry.connection.capabilities["models:list"].checkedAt;
+  const evidence = entry.lastEncryptionEvidence;
   const continuesRequestedConversation = returningToConversation && modelId === targetModelId;
   const returnBlocked = reconnectDisposition !== undefined && reconnectDisposition !== "exact";
   const protectsReturn = reconnectDisposition === "exact";
-  const selected = entry.models.find((model) => model.id === modelId);
+  const selected = visibleModels.find((model) => model.id === modelId);
+  const routeHost = providerChatHost(entry.provider);
   const supported = selected ? supportedModelCapabilityLabels(selected) : [];
 
   useEffect(() => {
@@ -470,43 +619,117 @@ function ConnectedProvider({
   return (
     <article
       class={activeModel ? "provider-connection active" : "provider-connection"}
+      id={`provider-connection-${entry.connection.id}`}
+      tabIndex={0}
+      {...contextActions(() => [
+        { label: "Find a model", run: () => search.current?.focus(), disabled: disabled || reconnectDisposition !== undefined },
+        { label: "Refresh models", run: refresh, disabled: disabled || !canRefresh || protectsReturn },
+        { label: "Connection details", run: () => showDetails(details.current) },
+      ], `${entry.connection.id}:${entry.connection.generation}`)}
       aria-labelledby={titleId}
     >
       <header>
         <div>
-          <span>{entry.provider.transportBoundary === "loopback-local" ? "Local" : "Cloud"}</span>
+          <span>{entry.provider.transportBoundary === "loopback-local" ? "Local"
+            : entry.provider.transportBoundary === "loopback-proxy" ? "Gateway · may forward remotely"
+            : entry.provider.contentEncryption ? "Cloud · encrypted only" : "Cloud · direct"}</span>
           <h3 id={titleId}>{entry.provider.label}</h3>
         </div>
         <span class={`provider-health ${entry.connection.health.state}`}>
-          {connectionHealthLabel(entry.connection.health.state)}
+          {needsChatGPTRenewal(entry.connection) ? "Renews on use" : connectionHealthLabel(entry.connection.health.state)}
         </span>
       </header>
-      <dl>
-        <div><dt>Connection</dt><dd>{entry.connection.label}</dd></div>
-        <div><dt>Credential</dt><dd>{entry.connection.authKind === "local-none" ? "None · loopback" : "Page memory only"}</dd></div>
-        <div><dt>Boundary</dt><dd>{providerBoundaryLabel(entry.provider.transportBoundary)}</dd></div>
-      </dl>
+      {activeModel ? <small>Current conversation · {activeModel}</small> : null}
+      {entry.provider.id === LOOPBACK_PROXY.id ? <small>{entry.connection.label}</small> : null}
+      <details ref={details} class="provider-auth-contract">
+        <summary>{routeHost} · Connection details</summary>
+        <dl>
+          <div><dt>Connection</dt><dd>{entry.connection.label}</dd></div>
+          <div><dt>Transport</dt><dd>{providerBoundaryLabel(entry.provider.transportBoundary)}</dd></div>
+          <div><dt>Credential</dt><dd>{entry.connection.authKind === "local-none" ? "None · loopback" : "Page memory only"}</dd></div>
+          {checkedAt ? (
+            <div><dt>Catalog</dt><dd><time dateTime={checkedAt}>{new Date(checkedAt).toLocaleString()}</time></dd></div>
+          ) : null}
+        </dl>
+      </details>
+      {entry.provider.id === "chatgpt-plan" ? (
+        <small>Using ChatGPT plan · <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a></small>
+      ) : null}
+      {entry.provider.contentEncryption === "chutes-e2ee-v1" ? (
+        <details class="provider-auth-contract">
+          <summary>{evidence ? "Last encrypted reply · details" : "Encrypted only · no reply yet"}</summary>
+          {evidence && "instanceId" in evidence ? (
+            <dl>
+              <div><dt>Model</dt><dd>{evidence.model}</dd></div>
+              <div><dt>Instance</dt><dd>{evidence.instanceId}</dd></div>
+              <div><dt>Intel TDX</dt><dd>Key bound · runtime matched</dd></div>
+              <div><dt>Checked at</dt><dd><time dateTime={evidence.checkedAt}>{new Date(evidence.checkedAt).toLocaleString()}</time></dd></div>
+              <div><dt>NVIDIA</dt><dd>{evidence.gpuSignatures} device signature{evidence.gpuSignatures === 1 ? "" : "s"} matched</dd></div>
+              <div><dt>Quote SHA-256</dt><dd>{evidence.quoteDigest}</dd></div>
+              <div><dt>Decrypted</dt><dd>{evidence.decryptedChunks} chunks</dd></div>
+            </dl>
+          ) : null}
+          <p>{CHUTES_CHECK_POLICY}</p>
+          <p>Requires Intel TDX, Chutes runtime measurements and GPU signatures. GPU freshness and firmware, model weights and stream completeness are not verified.</p>
+        </details>
+      ) : entry.provider.contentEncryption === "venice-e2ee-v1" ? (
+        <details class="provider-auth-contract">
+          <summary>{evidence ? "Last encrypted reply · verification details" : "Encryption checks · awaiting encrypted reply"}</summary>
+          {evidence && "signingAddress" in evidence ? (
+            <dl>
+              <div><dt>Model</dt><dd>{evidence.model}</dd></div>
+              <div><dt>Checked</dt><dd>{new Date(evidence.checkedAt).toLocaleString()}</dd></div>
+              <div><dt>Intel TDX</dt><dd>Signature, challenge and key binding passed. Platform current at the time of the check.</dd></div>
+              <div><dt>Messages</dt><dd>{evidence.encryptedMessages} encrypted · {evidence.decryptedChunks} reply chunk{evidence.decryptedChunks === 1 ? "" : "s"} decrypted</dd></div>
+              <div><dt>Key address</dt><dd>{evidence.signingAddress}</dd></div>
+              <div><dt>MR TD</dt><dd>{evidence.mrTd}</dd></div>
+            </dl>
+          ) : null}
+          <p>Each request requires a fresh Intel TDX report. The GPU, exact software build and response signer are not independently verified.</p>
+        </details>
+      ) : null}
+      <div class="provider-model-filter">
+        <label class="provider-key-field">
+          <span>Find a model</span>
+          <input ref={search} type="search" value={query} placeholder="Name or feature"
+            aria-label={`Find a ${entry.provider.label} model`}
+            disabled={disabled || reconnectDisposition !== undefined}
+            onInput={(event) => setQuery(event.currentTarget.value)} />
+        </label>
+        <button class="quiet" type="button" disabled={disabled || !canRefresh || protectsReturn}
+          onClick={refresh}>
+          <Icon name="refresh" size={16} />{refreshing ? "Refreshing…" : "Refresh models"}
+        </button>
+      </div>
+      <small role="status" aria-atomic="true">
+        {entry.models.length === 0 ? "No models reported. Try refreshing."
+          : visibleModels.length ? `${count}${!activeModel && !returningToConversation ? " · First message checks access" : ""}`
+          : "No matching models. Clear the filter to see all models."}
+      </small>
       <MenuSelect
         ariaLabel={`${entry.provider.label} model for ${returningToConversation ? "the requested conversation" : "a new pinned conversation"}`}
         value={modelId}
         placement="down"
-        disabled={disabled || reconnectDisposition !== undefined || entry.models.length === 0}
-        options={entry.models.map((model) => ({
+        disabled={disabled || reconnectDisposition !== undefined || visibleModels.length === 0}
+        options={visibleModels.map((model) => ({
           value: model.id,
           label: model.label,
           description: modelOptionDescription(model),
+          disabled: model.availability.state === "unavailable",
         }))}
         onChange={(nextModel) => {
           setDisconnectArmed(false);
           setModelId(nextModel);
         }}
       />
-      <div class="provider-capabilities" role="group" aria-label="Capabilities reported for the selected model">
-        {supported.length
-          ? supported.slice(0, 6).map((capability) => <span key={capability}>{capability}</span>)
-          : <span>{capabilityStripPlaceholder(entry.models.length, selected !== undefined)}</span>}
-        {supported.length > 6 ? <span>+{supported.length - 6} more</span> : null}
-      </div>
+      {visibleModels.length ? (
+        <div class="provider-capabilities" role="group" aria-label="Capabilities reported for the selected model">
+          {supported.length
+            ? supported.slice(0, 6).map((capability) => <span key={capability}>{capability}</span>)
+            : <span>{capabilityStripPlaceholder(entry.models.length, selected !== undefined)}</span>}
+          {supported.length > 6 ? <span>+{supported.length - 6} more</span> : null}
+        </div>
+      ) : null}
       {protectsReturn ? (
         <p id={returnProtectionId} class="provider-disconnect-warning" role="status">
           This exact connection is held for the requested conversation. Abandon the return request before disconnecting it.
@@ -519,12 +742,12 @@ function ConnectedProvider({
       <footer>
         <button
           type="button"
-          disabled={!modelId || disabled || returnBlocked || (activeModel === modelId && !continuesRequestedConversation)}
+          disabled={!selected || disabled || returnBlocked || (activeModel === modelId && !continuesRequestedConversation)}
           aria-current={activeModel === modelId && !continuesRequestedConversation ? "true" : undefined}
           aria-describedby={activationError ? activationErrorId : undefined}
           onClick={() => void onActivate(modelId)}
         >
-          {busy
+          {busy && !refreshing
             ? "Selecting…"
             : reconnectDisposition === "replacement"
               ? "Exact connection no longer held"
@@ -568,7 +791,7 @@ export function providerReconnectDisposition(
   const targetAvailable = entry.models.some((model) => model.id === intent.model);
   return reconnectRouteDisposition(intent, {
     providerId: entry.provider.id,
-    method: entry.connection.authKind === "oauth-public-pkce"
+    method: entry.connection.authKind === "oauth-public-pkce" || entry.connection.authKind === "oauth-loopback-pkce"
       ? "oauth-pkce"
       : entry.connection.authKind,
     model: targetAvailable ? intent.model : "",
@@ -813,6 +1036,7 @@ function CloudProviderCard({
   busy,
   disabled,
   connectionError,
+  login,
   onConnect,
 }: Readonly<{
   cardId: string;
@@ -822,7 +1046,8 @@ function CloudProviderCard({
   busy: boolean;
   disabled: boolean;
   connectionError?: string;
-  onConnect(apiKey: string): Promise<boolean>;
+  login?: { start(): void; cancel(): void };
+  onConnect(apiKey: string, textOnly?: boolean): Promise<boolean>;
 }>) {
   const inputId = useId();
   const riskId = useId();
@@ -831,21 +1056,76 @@ function CloudProviderCard({
   const [hasKey, setHasKey] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const apiKeyMethod = provider.authMethods.find((method) => method.kind === "api-key");
+  const gateway = provider.transportBoundary === "loopback-proxy";
+  const planLink = provider.id === "openai" ? localPlanLink(location.origin, location.pathname, import.meta.env.BASE_URL) : undefined;
+  const [textOnly, setTextOnly] = useState(false);
+  const [preferKey, setPreferKey] = useState(false);
+  const [loginCancelled, setLoginCancelled] = useState(false);
+  const showLogin = login && !preferKey && !hasKey && !accepted;
+  const details = useRef<HTMLDetailsElement>(null);
 
   if (!apiKeyMethod || apiKeyMethod.kind !== "api-key") return null;
 
   return (
-    <article id={cardId} class="provider-setup-card" tabIndex={-1}>
+    <article id={cardId} class="provider-setup-card" tabIndex={0}
+      {...contextActions(() => [
+        { label: gateway ? "Enter gateway key" : "Enter API key", run: () => {
+          setPreferKey(true);
+          requestAnimationFrame(() => keyInput.current?.focus());
+        }, disabled: disabled || connected },
+        { label: "Setup & privacy", run: () => showDetails(details.current) },
+      ], cardId)}>
       <header>
-        {provider.id in CLOUD_PROVIDER_BRANDS
-          ? <BrandLogo name={CLOUD_PROVIDER_BRANDS[provider.id as (typeof CLOUD_PROVIDER_IDS)[number]]} size={18} />
-          : <Icon name="model" size={18} />}
-        <div><h4>{provider.label}</h4><span>API key · page memory</span></div>
+        {Object.hasOwn(CLOUD_PROVIDER_BRANDS, provider.id)
+          ? <BrandLogo name={CLOUD_PROVIDER_BRANDS[provider.id]} size={18} />
+          : <Icon name={provider.contentEncryption ? "lock" : "model"} size={18} />}
+        <div><h4>{provider.label}</h4><span>{gateway ? "Local gateway" : showLogin ? "OAuth · local preview" : "API key · page memory"}</span></div>
       </header>
-      <details class="provider-auth-contract">
+      {gateway ? (
+        <p>Connect your own gateway at <strong>{new URL(provider.baseUrl).host}</strong>. It lists the models you configured, such as Claude, Grok or OpenAI. Use a gateway key only, never a provider key, sign-in token or admin secret.</p>
+      ) : provider.contentEncryption === "chutes-e2ee-v1" ? (
+        <p>Encrypted only. Requires an Intel TDX quote bound to the encryption key and signed GPU reports.</p>
+      ) : provider.contentEncryption === "venice-e2ee-v1" ? (
+        <p>Encrypted text only. Venice sees metadata. No tools or images.</p>
+      ) : provider.id === "openai" ? (
+        <p>API billing is separate. This key won’t use your ChatGPT plan.
+          {planLink ? <> <a href={planLink} target="_blank" rel="noopener noreferrer">Open ChatGPT setup in a new tab</a>. The 127.0.0.1 address has a separate vault and drafts.</> : null}
+        </p>
+      ) : provider.id === "anthropic" || provider.id === "xai" ? (
+        <p>{provider.id === "anthropic" ? "Use an Anthropic API key, not a Claude subscription." : "Use an xAI API key, not a Grok subscription."}</p>
+      ) : null}
+      {showLogin ? <>
+        <details ref={details} class="provider-auth-contract">
+          <summary>Sign-in and privacy</summary>
+          <p>The local preview exchanges your code. Your profile and inference grant lasts until reload or expiry. {CHUTES_CHECK_POLICY}</p>
+        </details>
+        <button type="button" disabled={connected || (!busy && (disabled || !online))}
+          onClick={() => {
+            setLoginCancelled(busy);
+            if (busy) login.cancel();
+            else login.start();
+          }}>
+          {connected ? "Connected above" : busy ? "Cancel sign-in" : "Sign in to Chutes"}
+        </button>
+        {loginCancelled && !connected ? <p role="status">Sign-in cancelled. Close the Chutes window if it’s still open.</p> : null}
+      </> : <>
+      {gateway ? (
+        <details ref={details} class="provider-auth-contract">
+          <summary>Gateway setup and privacy</summary>
+          <p>Start your gateway on this device and allow this site through CORS. Airship uses Authorization: Bearer to read models and stream chat. Reloading clears the key.</p>
+          <p>The gateway sees your requests and chooses the upstream provider. Use only authorized API access. This does not enable Claude or Grok subscription sign-in.</p>
+        </details>
+      ) : <details ref={details} class="provider-auth-contract">
         <summary>Why a page-memory API key?</summary>
-        <p>No account sign-in flow is wired into this build for {provider.label}. This card accepts an API key, keeps it only in this page, and sends it directly to the provider when needed.</p>
-      </details>
+        <p>This card accepts an API key, keeps it only in this page, and sends it directly to the provider when needed.</p>
+        {provider.id === "openai" ? (
+          <p>ChatGPT plan sign-in requires local Airship at 127.0.0.1:4173 or :8080 and the development Companion.</p>
+        ) : provider.contentEncryption === "chutes-e2ee-v1" ? (
+          <p>{CHUTES_CHECK_POLICY} No plaintext fallback.</p>
+        ) : provider.contentEncryption === "venice-e2ee-v1" ? (
+          <p>Airship checks Intel TDX using public verification data from Phala, then encrypts every message before sending. No plaintext fallback.</p>
+        ) : <p>{provider.oauth.detail}</p>}
+      </details>}
       <label class="provider-key-field" for={inputId}>
         <span>{apiKeyMethod.label} · page memory only</span>
         <input
@@ -859,17 +1139,25 @@ function CloudProviderCard({
           aria-describedby={connectionError ? `${riskId} ${errorId}` : riskId}
           disabled={connected || disabled}
           onInput={(event) => setHasKey(Boolean(event.currentTarget.value.trim()))}
-          placeholder="Paste credential"
+          placeholder={gateway ? "Paste gateway key" : "Paste API key"}
         />
       </label>
+      {gateway && !connected ? (
+        <label class="provider-risk-check">
+          <input type="checkbox" checked={textOnly} disabled={connected || disabled}
+            onChange={(event) => setTextOnly(event.currentTarget.checked)} />
+          <span>Text only · no tools or images. Choose this for models without tool support.</span>
+        </label>
+      ) : null}
       <label class="provider-risk-check" id={riskId}>
         <input
           type="checkbox"
+          aria-label={gateway ? undefined : `Send this key directly to ${provider.label}. Reloading clears it. I accept this browser-direct credential boundary. ${apiKeyMethod.warning}`}
           checked={accepted}
           disabled={connected || disabled}
           onChange={(event) => setAccepted(event.currentTarget.checked)}
         />
-        <span>I accept this browser-direct credential boundary. {apiKeyMethod.warning}</span>
+        <span>{gateway ? apiKeyMethod.warning : `Send this key directly to ${provider.label}. Reloading clears it.`}</span>
       </label>
       <button
         type="button"
@@ -877,7 +1165,7 @@ function CloudProviderCard({
         aria-describedby={connectionError ? errorId : undefined}
         onClick={() => {
           const key = keyInput.current?.value ?? "";
-          void onConnect(key).then((succeeded) => {
+          void onConnect(key, textOnly).then((succeeded) => {
             if (!succeeded) {
               keyInput.current?.focus();
               return;
@@ -890,10 +1178,17 @@ function CloudProviderCard({
       >
         {connected ? "Connected above" : busy ? "Connecting…" : `Connect ${provider.label}`}
       </button>
+      </>}
+      {login && !connected ? <button type="button" disabled={disabled} onClick={() => {
+        setHasKey(false);
+        setAccepted(false);
+        setLoginCancelled(false);
+        setPreferKey(Boolean(showLogin));
+      }}>{showLogin ? "Use an API key instead" : "Use Chutes sign-in"}</button> : null}
       {connectionError ? (
         <p id={errorId} class="provider-fabric__error provider-setup-card__error" role="alert">
           <Icon name="warning" size={16} />
-          <span>{connectionError} Your credential and acknowledgement were kept. Correct the problem, then try again.</span>
+          <span>{connectionError}{hasKey && accepted ? " Your credential and acknowledgement were kept. Correct the problem, then try again." : ""}</span>
         </p>
       ) : null}
     </article>
@@ -1010,6 +1305,18 @@ export function supportedModelCapabilityLabels(
     .map(([capability]) => MODEL_CAPABILITY_LABELS[capability]);
 }
 
+export function filterProviderModels(
+  models: readonly InferenceModelDescriptor[],
+  query: string,
+): readonly InferenceModelDescriptor[] {
+  const terms = query.toLowerCase().trim().split(/\s+/u);
+  if (!terms[0]) return models;
+  return models.filter((model) => {
+    const text = [model.label, model.id, ...supportedModelCapabilityLabels(model)].join(" ").toLowerCase();
+    return terms.every((term) => text.includes(term));
+  });
+}
+
 export function modelOptionDescription(
   model: Pick<InferenceModelDescriptor, "capabilities" | "availability" | "source">,
 ): string {
@@ -1095,6 +1402,15 @@ export function customProviderErrorRoute(
   return Object.freeze({ alertSummary: true });
 }
 
+export function gatewaySetupError(error: unknown): string {
+  const { status, code } = error instanceof Error ? error as Error & { status?: number; code?: string } : {};
+  if (status === 401 || status === 403) return "Gateway refused access. Check your gateway key and allowed models.";
+  if (code === "network-or-cors" || code === "timeout") {
+    return "Cannot reach the gateway. Check port 8317, browser local network permission and CORS for this site.";
+  }
+  return safeProviderErrorMessage(error, true);
+}
+
 export function safeProviderErrorMessage(error: unknown, online: boolean): string {
   if (!online) return "Offline · remote provider checks are paused; local state was kept.";
   const raw = error instanceof Error ? error.message : "";
@@ -1117,11 +1433,16 @@ function isActiveConnection(
     && activeBinding.connectionGeneration === entry.connection.generation;
 }
 
-function connectionHealthLabel(
+export function providerChatHost(provider: Pick<InferenceProviderDescriptor, "contentEncryption" | "baseUrl">): string {
+  // Chutes lists models on llm.chutes.ai but sends encrypted chat to its invoke host.
+  return provider.contentEncryption === "chutes-e2ee-v1" ? "api.chutes.ai" : new URL(provider.baseUrl).host;
+}
+
+export function connectionHealthLabel(
   health: BrowserInferenceConnection["connection"]["health"]["state"],
 ): string {
   switch (health) {
-    case "ready": return "Ready";
+    case "ready": return "Connected";
     case "degraded": return "Degraded";
     case "offline": return "Offline";
     case "expired": return "Expired";

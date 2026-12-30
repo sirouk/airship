@@ -104,7 +104,7 @@ describe("Retry's branch warning reaches a touch device", () => {
   });
 
   it("renders it as text where `.message-actions` is display:none", () => {
-    const touch = app.slice(app.indexOf("<details class=\"message-actions-touch\">"));
+    const touch = app.slice(app.indexOf('<details class="message-actions-touch"'));
     const disclosure = touch.slice(0, touch.indexOf("</details>"));
     expect(disclosure).toContain("{FORK_RETRY_TOOLTIP}</small>");
     // The control keeps its one-word accessible name; the sentence is a

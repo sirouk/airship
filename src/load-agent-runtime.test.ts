@@ -12,7 +12,7 @@ function deferred() {
 }
 
 /*
- * Both engines are stubbed at the module boundary the gate actually crosses:
+ * Engines are stubbed at the module boundary the gate actually crosses:
  * it reaches them through `import()`, so what these assert is the routing
  * decision and nothing about either loop. `vi.hoisted` because a `vi.mock`
  * factory is lifted above the file's own bindings and may not close over one
@@ -31,6 +31,13 @@ vi.mock("./prime/runtime/runtime", () => ({
   runPrimeTurn: async () => {
     engines.calls.push("prime");
     return { turnId: "turn-prime", content: "", receipt: {}, events: [] };
+  },
+}));
+
+vi.mock("./nodecode/nodecode-browser", () => ({
+  runNodecodeTurn: async () => {
+    engines.calls.push("nodecode");
+    return { turnId: "turn-nodecode", content: "", receipt: {}, events: [] };
   },
 }));
 
@@ -85,30 +92,39 @@ describe("sessionRuntimeKind", () => {
 describe("runTurn engine selection", () => {
   beforeEach(() => { engines.calls.length = 0; });
 
-  it("runs a fresh unpinned session on prime: prime is the default engine", async () => {
+  it("runs a fresh unpinned session on Nodecode", async () => {
     await runTurn(gateOptions([event("session.created")]));
-    expect(engines.calls).toEqual(["prime"]);
+    expect(engines.calls).toEqual(["nodecode"]);
   });
 
-  it("keeps the demo transport on prime too — the carve-out died with the credential bridge", async () => {
+  it("uses Nodecode with demo too", async () => {
     await runTurn(gateOptions([event("session.created")], {
       transport: { id: "airship-demo", posture: "local", stream: async function* () {} },
     }));
-    expect(engines.calls).toEqual(["prime"]);
+    expect(engines.calls).toEqual(["nodecode"]);
   });
 
-  it("a transport no longer decides the engine: same journal, any vendor, still prime", async () => {
+  it("uses Nodecode for a new session with any provider", async () => {
     for (const id of ["anthropic", "openai", "ollama", "lm-studio"]) {
       await runTurn(gateOptions([event("session.created")], {
         transport: { id, posture: "local", stream: async function* () {} },
       }));
     }
-    expect(engines.calls).toEqual(["prime", "prime", "prime", "prime"]);
+    expect(engines.calls).toEqual(["nodecode", "nodecode", "nodecode", "nodecode"]);
   });
 
   it("leaves an airship-core-pinned journal on airship-core", async () => {
     await runTurn(gateOptions([event("session.created"), event("turn.requested")]));
     expect(engines.calls).toEqual(["airship-core"]);
+  });
+
+  it("keeps Nodecode after a shared kernel call and refuses engine switches", async () => {
+    const history = [event("nodecode.session.runtime.selected"), event("turn.requested"), event("prime.kernel.job.started")];
+    expect(sessionRuntimeKind(history)).toBe("nodecode");
+    await runTurn(gateOptions(history));
+    await expect(runTurn(gateOptions(history, { runtime: "prime" }))).rejects.toThrow(/fork the session/);
+    await expect(runTurn(gateOptions(history, { runtime: "airship-core" }))).rejects.toThrow(/fork the session/);
+    expect(engines.calls).toEqual(["nodecode"]);
   });
 
   it("keeps a journal with the current runtime-selection marker on Prime", async () => {

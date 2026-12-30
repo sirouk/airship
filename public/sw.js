@@ -4,7 +4,7 @@ const CACHE_PREFIX = "airship-shell-";
 const RELEASE_REVISION = safeRevision(new URL(self.location.href).searchParams.get("revision"));
 const CACHE_VERSION = `${CACHE_PREFIX}${RELEASE_REVISION}`;
 const SHELL = [BASE_PATH, scopedPath("manifest.webmanifest"), scopedPath("favicon.svg")];
-const DOCUMENT_CONTENT_SECURITY_POLICY = "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src https://stackblitz.com https://accounts.google.com; object-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; img-src 'self' data: blob:; connect-src 'self' https: http://localhost:11434 http://127.0.0.1:11434 http://localhost:11435 http://127.0.0.1:11435 http://localhost:11436 http://127.0.0.1:11436 http://localhost:1234 http://127.0.0.1:1234 http://localhost:1235 http://127.0.0.1:1235 http://localhost:1236 http://127.0.0.1:1236; worker-src 'self' blob:; manifest-src 'self'; font-src 'self'; trusted-types default airship-static airship-worker airship-prime-kernel-worker airship-prime-kernel-worker-asset airship-semantic-worker airship-wasi-preview1-worker airship-opfs-worker airship-google-identity; require-trusted-types-for 'script'";
+const DOCUMENT_CONTENT_SECURITY_POLICY = "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src https://stackblitz.com https://accounts.google.com; object-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; img-src 'self' data: blob:; connect-src 'self' https: http://localhost:11434 http://127.0.0.1:11434 http://localhost:11435 http://127.0.0.1:11435 http://localhost:11436 http://127.0.0.1:11436 http://localhost:1234 http://127.0.0.1:1234 http://localhost:1235 http://127.0.0.1:1235 http://localhost:1236 http://127.0.0.1:1236 http://127.0.0.1:8317; worker-src 'self' blob:; manifest-src 'self'; font-src 'self'; trusted-types default airship-static airship-worker airship-prime-kernel-worker airship-prime-kernel-worker-asset airship-semantic-worker airship-wasi-preview1-worker airship-opfs-worker airship-google-identity; require-trusted-types-for 'script'";
 const DOCUMENT_ISOLATION_HEADERS = Object.freeze({
   "Content-Security-Policy": DOCUMENT_CONTENT_SECURITY_POLICY,
   "Cross-Origin-Embedder-Policy": "credentialless",
@@ -144,7 +144,6 @@ self.addEventListener("install", (event) => {
           fetchAndCachePrimeKernelWorker(cache, primeKernelWorkerPath),
         ]));
       })
-      // Activate policy updates now; activation reloads nested clients.
       .then(() => self.skipWaiting()),
   );
 });
@@ -163,7 +162,6 @@ self.addEventListener("activate", (event) => {
             .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_VERSION)
             .map((key) => caches.delete(key)),
         )),
-      // Claim so controllerchange reloads the first headerless document under this policy.
       self.clients.claim(),
       secureNestedWindowClients(),
     ]),
@@ -200,9 +198,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(event.request)
         .then((response) => {
-          // Only the app root may become the offline app root: every in-scope
-          // navigation was cached under that one key, so opening the install
-          // hub once made it the document served offline at the base path.
+          // Never let a different page replace the offline root.
           if (
             requestUrl.pathname === BASE_PATH
             && response.ok
@@ -231,15 +227,17 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  const bundled = requestUrl.pathname.startsWith(scopedPath("assets/"));
   const isStaticAsset =
-    requestUrl.pathname.startsWith(scopedPath("assets/")) ||
+    bundled ||
     requestUrl.pathname.startsWith(scopedPath("execution-packs/pyodide/")) ||
     // Cache manifest-pinned optional weights on first use.
     requestUrl.pathname.startsWith(scopedPath("semantic-pack/v1/")) ||
     SHELL.includes(requestUrl.pathname);
   if (!isStaticAsset) return;
   event.respondWith(
-    caches.match(request).then((cached) =>
+    // Match precached modules as installed: module requests add Origin on Vary: Origin hosts.
+    caches.match(bundled && !requestUrl.search ? request.url : request, { cacheName: CACHE_VERSION }).then((cached) =>
       cached ?? fetch(request).then((response) => {
         if (response.ok && response.type === "basic" && !response.headers.has("set-cookie")) {
           event.waitUntil(caches.open(CACHE_VERSION).then((cache) => cache.put(request, response.clone())));

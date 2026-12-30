@@ -81,6 +81,8 @@ type GoogleIdentityNamespace = {
     initTokenClient(options: {
       client_id: string;
       scope: string;
+      login_hint?: string;
+      include_granted_scopes: false;
       callback(response: GoogleIdentityTokenResponse): void;
       error_callback?(error: { type?: string; message?: string }): void;
     }): GoogleTokenClient;
@@ -90,6 +92,7 @@ type GoogleIdentityNamespace = {
 type GoogleAuthorizationPending = {
   readonly authorizerGeneration: number;
   readonly attemptGeneration: number;
+  identityCheck?: AbortController;
   callbackReceived: boolean;
   resolve(value: GoogleAccessToken): void;
   reject(reason: unknown): void;
@@ -135,10 +138,11 @@ export class GoogleIdentityServicesAuthorizer {
   }
 
   /** Must be invoked synchronously from a click/tap handler after `prepare()`. */
-  authorize(options: { selectAccount?: boolean } = {}): Promise<GoogleAccessToken> {
+  authorize(options: { selectAccount?: boolean; expectedSubject?: string } = {}): Promise<GoogleAccessToken> {
     // Snapshot the caller-owned options before any callback or promise work can
     // observe later mutation.
     const selectAccount = options.selectAccount === true;
+    const expectedSubject = options.expectedSubject;
     const authorizerGeneration = this.#generation;
     const google = this.#identityServices;
     const clientId = this.#clientId;
@@ -170,7 +174,9 @@ export class GoogleIdentityServicesAuthorizer {
         const client = google.accounts.oauth2.initTokenClient({
           client_id: clientId,
           scope,
-          callback: (response) => this.acceptTokenResponse(pending, response),
+          login_hint: expectedSubject,
+          include_granted_scopes: false,
+          callback: (response) => void this.acceptTokenResponse(pending, response, expectedSubject),
           error_callback: (error) => {
             if (!this.isCurrentPending(pending) || pending.callbackReceived) return;
             if (!this.clearPending(pending)) return;
@@ -197,8 +203,8 @@ export class GoogleIdentityServicesAuthorizer {
    * authority anywhere durable. The existing account is preferred; GIS can
    * still show consent when Google determines that it is required.
    */
-  reauthorize(): Promise<GoogleAccessToken> {
-    return this.authorize({ selectAccount: false });
+  reauthorize(expectedSubject: string): Promise<GoogleAccessToken> {
+    return this.authorize({ expectedSubject });
   }
 
   reset(): void {
@@ -206,6 +212,7 @@ export class GoogleIdentityServicesAuthorizer {
     this.#pending = undefined;
     if (pending) {
       globalThis.clearTimeout(pending.timer);
+      pending.identityCheck?.abort();
       pending.callbackReceived = true;
       pending.reject(new GoogleDriveAuthorizationRequiredError("Google authorization was cleared."));
     }
@@ -225,10 +232,11 @@ export class GoogleIdentityServicesAuthorizer {
     if (!this.isCurrentPending(pending)) return false;
     this.#pending = undefined;
     globalThis.clearTimeout(pending.timer);
+    pending.identityCheck?.abort();
     return true;
   }
 
-  private acceptTokenResponse(pending: GoogleAuthorizationPending, response: GoogleIdentityTokenResponse): void {
+  private async acceptTokenResponse(pending: GoogleAuthorizationPending, response: GoogleIdentityTokenResponse, expectedSubject?: string): Promise<void> {
     if (!this.isCurrentPending(pending) || pending.callbackReceived) return;
     pending.callbackReceived = true;
     try {
@@ -237,21 +245,27 @@ export class GoogleIdentityServicesAuthorizer {
           response.error_description ? boundedMessage(response.error_description) : "Google did not grant Drive access.",
         );
       }
-      this.provider.replace({
+      const grant = {
         accessToken: response.access_token,
         expiresInSeconds: response.expires_in,
         grantedScopes: (response.scope ?? "").split(/\s+/u).filter(Boolean),
-      });
-      void this.provider.getAccessToken().then(
-        (token) => {
-          if (!this.clearPending(pending)) return;
-          pending.resolve(token);
-        },
-        (error) => {
-          if (!this.clearPending(pending)) return;
-          pending.reject(error);
-        },
-      );
+      };
+      const received = Date.now();
+      if (expectedSubject !== undefined) {
+        // A login hint is not proof. The active store can be writing while
+        // GIS returns, so isolate the candidate until UserInfo confirms it.
+        const candidate = new MemoryOnlyGoogleAccessTokenProvider();
+        candidate.replace(grant, received);
+        pending.identityCheck = new AbortController();
+        const account = await readGoogleAccountIdentity(candidate, pending.identityCheck.signal);
+        if (!this.isCurrentPending(pending)) return;
+        if (account.subject !== expectedSubject) {
+          throw new GoogleDriveAuthorizationRequiredError("A different Google account was selected. Renew with the original account.");
+        }
+      }
+      this.provider.replace(grant, received);
+      const token = await this.provider.getAccessToken();
+      if (this.clearPending(pending)) pending.resolve(token);
     } catch (error) {
       if (!this.clearPending(pending)) return;
       pending.reject(error);
@@ -378,6 +392,10 @@ function boundedToken(value: string): string {
 function canonicalScope(value: string): string {
   const scope = value.trim();
   if (!scope || scope.length > 512 || /\s/u.test(scope)) throw new Error("Google authorization scope is invalid.");
+  // Google may expand the OpenID aliases in the returned grant. Preserve the
+  // exact drive.file check and do not treat a broader Drive grant as equivalent.
+  if (scope === "https://www.googleapis.com/auth/userinfo.email") return "email";
+  if (scope === "https://www.googleapis.com/auth/userinfo.profile") return "profile";
   return scope;
 }
 

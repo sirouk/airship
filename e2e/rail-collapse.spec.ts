@@ -130,7 +130,7 @@ test("the collapsed rail opens its conversations beside itself, at a width that 
   // The words are all back, none of them cut.
   expect(opened.titles).toHaveLength(4);
   for (const title of opened.titles) {
-    expect(title.text).toBe("General conversation");
+    expect(title.text).toBe("Echo conversation");
     expect(title.clipped).toBe(false);
   }
 

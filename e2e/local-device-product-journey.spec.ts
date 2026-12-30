@@ -44,6 +44,8 @@ test.describe("Local Device Vault product journey", () => {
     await expect(page.getByText("Local Device · encrypted and offline")).toBeVisible();
     await expectLocalDeviceVaultReady(page);
 
+    await page.getByRole("button", { name: "Go to backup" }).click();
+    await expect(setup.getByRole("button", { name: "Download encrypted backup" })).toBeFocused();
     const downloadPromise = page.waitForEvent("download");
     // Renamed with the recovery kit: the control names the file it produces.
     await setup.getByRole("button", { name: /Download (encrypted backup|a fresh backup)/u }).click();

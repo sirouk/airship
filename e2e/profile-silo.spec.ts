@@ -75,7 +75,7 @@ test("Profile is the primary A → B → A cockpit silo while global services st
   await composer.fill(ALPHA_DRAFT);
   await page.waitForTimeout(220);
   await favoriteActiveConversation(page, ALPHA_TITLE);
-  await assertConversationSearch(page, ALPHA_TITLE, true, "General");
+  await assertConversationSearch(page, ALPHA_TITLE, true, "Echo");
 
   stage = "general workspace";
   await openPrimary(page, "Workspace");
@@ -109,7 +109,7 @@ test("Profile is the primary A → B → A cockpit silo while global services st
   }
 
   stage = "switch to research";
-  await selectProfile(page, "Research", "research");
+  await selectProfile(page, "Trace", "research");
   await expect(page).toHaveURL(/#chat\/[^/?#]+$/u);
   const betaUrl = page.url();
   const betaSessionId = betaUrl.split("#chat/")[1]!;
@@ -117,18 +117,18 @@ test("Profile is the primary A → B → A cockpit silo while global services st
   await expect(composer).toHaveValue("");
 
   // Exact IDs are not cross-Profile capabilities. The local command may fork
-  // an older conversation owned by Research, but it cannot use General as a
-  // confused-deputy source or activate a General-manifest child under B.
+  // an older conversation owned by Trace, but it cannot use Echo as a
+  // confused-deputy source or activate a Echo-manifest child under B.
   await composer.fill(`/sessions fork ${alphaSessionId}`);
   await composer.press("Enter");
   /*
-   * Scoped to the card a person reads. A failed local command is now also
+   * Scoped to the card a person reads. A request-failed local command is also
    * announced once through a polite `sr-only` region — the Atlas found screen
    * readers heard nothing at exactly the moments that mattered — so the same
    * sentence legitimately exists twice, seen and heard. Both are asserted:
    * dropping the announcement to satisfy a locator would take the fix away.
    */
-  await expect(page.getByLabel("Airship message — failed turn").getByText(/belongs to another Profile.*fork/u))
+  await expect(page.getByLabel("Airship message — request failed").getByText(/belongs to another Profile.*fork/u))
     .toBeVisible();
   await expect(page.locator("[role=status].sr-only").filter({ hasText: /belongs to another Profile/u }))
     .toHaveCount(1);
@@ -141,21 +141,21 @@ test("Profile is the primary A → B → A cockpit silo while global services st
 
   await expandConversations(page);
   const betaTree = primary.getByRole("group", { name: "Profile conversations" });
-  await expect(betaTree).toContainText("Research conversations");
+  await expect(betaTree).toContainText("Trace conversations");
   await expect(betaTree).not.toContainText(ALPHA_TITLE);
-  await assertConversationSearch(page, ALPHA_TITLE, false, "Research");
+  await assertConversationSearch(page, ALPHA_TITLE, false, "Trace");
 
   stage = "research workspace";
   await openPrimary(page, "Workspace");
   await page.getByRole("tab", { name: /Source Control/u }).click();
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   /*
-   * Research does not hold a different *selection* over General's repository —
+   * Trace does not hold a different *selection* over Echo's repository —
    * it holds its own. Its namespace was seeded with its own initial commit, so
-   * the linked worktree General created a moment ago does not exist here at
+   * the linked worktree Echo created a moment ago does not exist here at
    * all. The worktree selector renders only for a repository with more than one
    * worktree, so its absence is the observable form of that: there is nothing
-   * to choose between, because General's branch is not in this object database.
+   * to choose between, because Echo's branch is not in this object database.
    */
   const betaActivity = page.getByRole("complementary", { name: "Workspace activity" });
   await expect(betaActivity.getByRole("button", { name: "Workspace repository" })).toContainText("Airship Workspace");
@@ -186,7 +186,7 @@ test("Profile is the primary A → B → A cockpit silo while global services st
 
   // A copied conversation UUID is an address, not authorization. The current
   // Chat route keeps an unresolved durable address as intent, but it must not
-  // materialize General's transcript under Research's cockpit authority.
+  // materialize Echo's transcript under Trace's cockpit authority.
   await page.evaluate((sessionId) => {
     window.location.hash = `chat/${encodeURIComponent(sessionId)}`;
   }, alphaSessionId);
@@ -197,11 +197,11 @@ test("Profile is the primary A → B → A cockpit silo while global services st
   // cockpit owns it and what the two ways forward are, rather than reporting a
   // generic unavailable link.
   await expect(page.locator(".composer-notice"))
-    .toContainText(/belongs to the General profile|conversation link is not available|Fork required/u);
+    .toContainText(/belongs to the Echo profile|conversation link is not available|Fork required/u);
   await expect(page.locator(".transcript")).not.toContainText("Profile silo transcript turn 1");
   await expect(page.getByText(ALPHA_TITLE, { exact: true })).toHaveCount(0);
 
-  // Return to Research's own address before checking the global surfaces.
+  // Return to Trace's own address before checking the global surfaces.
   await page.evaluate((sessionId) => {
     window.location.hash = `chat/${encodeURIComponent(sessionId)}`;
   }, betaSessionId);
@@ -216,7 +216,7 @@ test("Profile is the primary A → B → A cockpit silo while global services st
   await expect(page.getByRole("region", { name: "Cloud and local models" })).toBeVisible();
 
   stage = "switch to general";
-  await selectProfile(page, "General", "general");
+  await selectProfile(page, "Echo", "general");
   await expect(page).toHaveURL(alphaUrl);
   await expect(composer).toHaveValue(ALPHA_DRAFT);
   await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
@@ -225,8 +225,8 @@ test("Profile is the primary A → B → A cockpit silo while global services st
   await expandConversations(page);
   const alphaTree = primary.getByRole("group", { name: "Profile conversations" });
   await expect(alphaTree.getByRole("button", { name: `Remove from favorites ${ALPHA_TITLE}` })).toBeVisible();
-  await expect(alphaTree).not.toContainText("Research conversation");
-  await assertConversationSearch(page, ALPHA_TITLE, true, "General");
+  await expect(alphaTree).not.toContainText("Trace conversation");
+  await assertConversationSearch(page, ALPHA_TITLE, true, "Echo");
 
   stage = "restored general workspace";
   await openPrimary(page, "Workspace");

@@ -7,6 +7,7 @@
  */
 
 import { prepareBm25 } from "./bm25";
+import type { ClientContextRuntime } from "./client-context-runtime";
 
 /** Composite weights: lexical evidence dominates, recency only breaks ties. */
 const LEXICAL_WEIGHT = 0.75;
@@ -33,6 +34,17 @@ export type RankedMemory<T extends RankableMemory> = Readonly<{
   index: number;
 }>;
 
+/** Use the active local model only. Bootstrap hash collisions are not evidence. */
+export async function rankScopedMemories<T extends RankableMemory>(
+  records: readonly T[], query: string, signal?: AbortSignal,
+  runtime?: Pick<ClientContextRuntime, "memorySimilarity">, limit?: number,
+) {
+  const corpus = records.slice(0, MAX_RANKED_RECORDS);
+  const semantic = await runtime?.memorySimilarity?.(query, corpus.map((record) => record.content), signal);
+  const ranked = rankProfileMemories(corpus, query, { limit, similarities: semantic?.scores });
+  return { ranked, embedding: semantic?.embedding };
+}
+
 /**
  * Rank one bounded, already-scoped memory corpus. The score is
  * `0.75 * lexical + 0.25 * recency`, where lexical is BM25 normalized by the
@@ -46,7 +58,7 @@ export type RankedMemory<T extends RankableMemory> = Readonly<{
 export function rankProfileMemories<T extends RankableMemory>(
   records: readonly T[],
   query: string,
-  options: Readonly<{ limit?: number; minimumScore?: number }> = {},
+  options: Readonly<{ limit?: number; minimumScore?: number; similarities?: readonly number[] }> = {},
 ): readonly RankedMemory<T>[] {
   const corpus = records.slice(0, MAX_RANKED_RECORDS);
   const minimumScore = options.minimumScore ?? DEFAULT_MINIMUM_SCORE;
@@ -69,11 +81,14 @@ export function rankProfileMemories<T extends RankableMemory>(
     const score = ranker.score(index);
     const adjacency = queryBigrams.length ? bigramOverlap(documents[index]!, queryBigrams) : 0;
     const lexical = Math.min(1, score + BIGRAM_BONUS * adjacency);
+    const dense = options.similarities?.[index] ?? 0;
+    // Preserve exact keyword matches; corroboration can raise a semantic hit.
+    const relevance = Math.max(lexical, 0.72 * dense + 0.28 * lexical);
     const recency = (index + 1) / corpus.length;
     return Object.freeze({
       record,
       index,
-      score: Math.min(1, LEXICAL_WEIGHT * lexical + RECENCY_WEIGHT * recency),
+      score: Math.min(1, LEXICAL_WEIGHT * relevance + RECENCY_WEIGHT * recency),
     });
   });
 

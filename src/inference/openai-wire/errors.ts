@@ -9,6 +9,7 @@
 export type OpenAiWireErrorCode =
   | "invalid-response"
   | "tool-call-invalid"
+  | "sse-truncated"
   | "sse-limit";
 
 export class OpenAiWireError extends Error {

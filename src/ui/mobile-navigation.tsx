@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from "preact/hooks";
+import { contextActions } from "./context-actions";
 import {
   CANONICAL_DESTINATIONS,
   canonicalParentForView,
@@ -188,6 +189,12 @@ export function MobileNavigation({
               aria-current={current ? "page" : undefined}
               aria-describedby={current && currentDestination ? destinationHintId : undefined}
               onClick={() => onNavigate(control.view)}
+              {...contextActions(() => [
+                { label: `Open ${control.label}`, run: () => onNavigate(control.view) },
+                { label: "All conversations", run: () => onNavigate("sessions") },
+                { label: "Command palette", run: onOpenCommandPalette },
+                { label: "Settings", run: onOpenSettings },
+              ], control.id)}
             >
               <Icon name={primaryIcons[control.id]} size={20} />
               <span>{control.label}</span>

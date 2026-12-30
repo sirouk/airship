@@ -184,6 +184,15 @@ export class ExtensionBridgeClient {
         `The extension bridge does not carry ${request.provider} requests to this destination.`,
       );
     }
+    if (request.provider === "openai-jwks" && (request.method !== "GET" || request.stream
+      || request.body !== undefined || Object.keys(request.headers).length > 0)) {
+      throw new ExtensionBridgeError("bridge-refused", "Only an unauthenticated signing-key lookup is allowed.");
+    }
+    if (request.provider === "github-device" && (request.method !== "POST" || request.stream
+      || request.headers.accept !== "application/json" || Object.keys(request.headers).length !== 2
+      || request.headers["content-type"] !== "application/x-www-form-urlencoded" || !request.body)) {
+      throw new ExtensionBridgeError("bridge-refused", "Only GitHub App device authorization is allowed.");
+    }
     const headers = bridgeRequestHeaders(request.headers);
     if (
       request.body !== undefined

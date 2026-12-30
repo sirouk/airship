@@ -1,6 +1,7 @@
 import { objectArguments, requiredString } from "./schema";
 import type { JsonValue, Tool } from "../core/contracts";
-import type { BrowserGitClient, GitDiffScope } from "../git";
+import type { BrowserGitClient, GitDiffScope, GitMutationResult, GitRepositorySnapshot, GitWorktreeSnapshot } from "../git";
+import { GitCapabilityError } from "../git/errors";
 // Imported from the module rather than the barrel: the barrel re-exports the
 // simulated memory adapter, and this tool bundle must not pull it in.
 import { GIT_LIMITS } from "../git/validation";
@@ -18,6 +19,77 @@ function gitAuthor(args: Record<string, JsonValue>): { name: string; email: stri
     name: optionalString(args.authorName) ?? "Airship User",
     email: optionalString(args.authorEmail) ?? "airship@local.invalid",
   };
+}
+
+function treeSummary({ id, path, branch, head, version, status }: GitWorktreeSnapshot) {
+  return { id, path, branch, head, version, changed: status.length };
+}
+
+function repoSummary(repository: GitRepositorySnapshot) {
+  const { id, name, defaultBranch, version, remotes, branches, worktrees } = repository;
+  return { id, name, defaultBranch, version, remotes,
+    branches: branches.map(branch => branch.name), worktrees: worktrees.map(treeSummary) };
+}
+
+function mutationResult({ repository, worktree, changedPaths, commit }: GitMutationResult) {
+  const { id, version, remotes } = repository;
+  return jsonResult({ repository: { id, version, remotes }, worktree: worktree && treeSummary(worktree), changedPaths, commit });
+}
+
+// A listing already contains fresh worktree snapshots. Resolve omitted read
+// targets without guessing a default branch or scanning the same tree again.
+async function inspectTarget(client: BrowserGitClient, args: Record<string, JsonValue>, signal: AbortSignal) {
+  const repositoryId = args.repositoryId === undefined ? undefined : requiredString(args.repositoryId, "repositoryId");
+  const worktreeId = args.worktreeId === undefined ? undefined : requiredString(args.worktreeId, "worktreeId");
+  if (repositoryId && (worktreeId || args.action === "tags")) return { repositoryId, worktreeId: worktreeId ?? "" };
+  const repos = repositoryId ? [await client.getRepository(repositoryId, signal)] : await client.listRepositories(signal);
+  const matches = repos.filter(repo => repo && (!worktreeId || repo.worktrees.some(tree => tree.id === worktreeId)));
+  if (matches.length !== 1) throw new Error(matches.length
+    ? "Multiple repositories match. Specify repositoryId from git_inspect repositories."
+    : "No matching repository or worktree. Check git_inspect repositories.");
+  const repository = matches[0]!;
+  const trees = repository.worktrees.filter(tree => !worktreeId || tree.id === worktreeId);
+  if (trees.length !== 1 && args.action !== "tags") throw new Error("Specify worktreeId from git_inspect repositories.");
+  return { repositoryId: repository.id, worktreeId: trees[0]?.id ?? "", snapshot: trees[0] };
+}
+
+async function aggregateDiff(client: BrowserGitClient, repositoryId: string, tree: GitWorktreeSnapshot, scope: GitDiffScope, signal: AbortSignal) {
+  const feature = client.capabilities.features.diff;
+  if (!feature.available) throw new GitCapabilityError("diff", feature.reason!);
+  const target = { repositoryId, worktreeId: tree.id };
+  const files = [];
+  let total = 0, untracked = 0, remaining = 32 * 1024;
+  const encoder = new TextEncoder();
+  // Don't read every blob up front. A single change can exhaust the budget.
+  for (const entry of tree.status) {
+    const delta = scope === "staged" ? entry.index : entry.worktree;
+    if (!delta) continue;
+    if (scope === "worktree" && delta.kind === "added") { untracked++; continue; }
+    total++;
+    if (files.length >= GIT_LIMITS.maxCommitPatchPaths || remaining <= 0) continue;
+    const { path, patch, binary, truncated } = await client.diff({ ...target, path: entry.path, scope }, signal);
+    const file = { path, ...delta, patch: patch.slice(0, remaining), binary, truncated: truncated || patch.length > remaining };
+    let size = encoder.encode(JSON.stringify(file)).length;
+    if (file.truncated || size > remaining) {
+      // Keep complete files whenever possible. Even a very large first
+      // file must give the caller a usable preview, not malformed JSON.
+      if (files.length) { remaining = 0; continue; }
+      file.truncated = true;
+      while (size > remaining && file.patch.length) {
+        file.patch = file.patch.slice(0, file.patch.length >> 1).replace(/[\uD800-\uDBFF]$/u, "");
+        size = encoder.encode(JSON.stringify(file)).length;
+      }
+      remaining = 0;
+    }
+    files.push(file);
+    remaining -= size;
+  }
+  if (files.length && (await client.status(target, signal)).version !== tree.version) {
+    throw new Error("The worktree changed while reading the diff. Retry git_inspect diff.");
+  }
+  const omitted = total - files.length;
+  return jsonResult({ ...target, version: tree.version, scope, total, omitted, untracked,
+    truncated: omitted > 0 || files.some(file => file.truncated), files });
 }
 
 export function registerGitTools(registry: ToolRegistry, client: BrowserGitClient): void {
@@ -45,16 +117,31 @@ export function registerGitTools(registry: ToolRegistry, client: BrowserGitClien
     async execute(argumentsValue, context) {
       const args = objectArguments(argumentsValue);
       const action = requiredString(args.action, "action");
-      if (action === "capabilities") return jsonResult(client.capabilities);
-      if (action === "repositories") return jsonResult(await client.listRepositories(context.signal));
-      const repositoryId = requiredString(args.repositoryId, "repositoryId");
+      if (action === "capabilities") {
+        const { adapterId, storage, remote, features } = client.capabilities;
+        const { transport, requiresCors, credentialPersistence, permittedOrigins } = remote;
+        return jsonResult({ adapterId, storage: { backend: storage.backend, durable: storage.durable },
+          remote: { transport, requiresCors, credentialPersistence, permittedOrigins },
+          features: Object.fromEntries(Object.entries(features).map(([name, state]) =>
+            [name, state.available || ["clone", "fetch", "push"].includes(name) ? { available: state.available } : state])),
+        });
+      }
+      if (action === "repositories") return jsonResult((await client.listRepositories(context.signal)).map(repoSummary));
+      const { repositoryId, worktreeId, snapshot } = await inspectTarget(client, args, context.signal);
       if (action === "tags") return jsonResult(await client.listTags(repositoryId, context.signal));
-      const worktreeId = requiredString(args.worktreeId, "worktreeId");
-      if (action === "status") return jsonResult(await client.status({ repositoryId, worktreeId }, context.signal));
+      const status = async () => snapshot && client.capabilities.features.status.available ? snapshot
+        : client.status({ repositoryId, worktreeId }, context.signal);
+      if (action === "status") {
+        const tree = await status();
+        return jsonResult({ repositoryId, ...treeSummary(tree), status: tree.status.map(({ path, index, worktree }) =>
+          ({ path, index: index ?? undefined, worktree: worktree ?? undefined })) });
+      }
       if (action === "stash") return jsonResult(await client.listStash({ repositoryId, worktreeId }, context.signal));
       if (action === "diff") {
+        const scope = args.scope === undefined ? "worktree" : args.scope;
+        if (scope !== "staged" && scope !== "worktree") throw new Error("scope must be staged or worktree.");
+        if (args.path === undefined || args.path === ".") return aggregateDiff(client, repositoryId, await status(), scope, context.signal);
         const path = requiredString(args.path, "path");
-        const scope = (args.scope ?? "worktree") as GitDiffScope;
         return jsonResult(await client.diff({ repositoryId, worktreeId, path, scope }, context.signal));
       }
       if (action === "log") {
@@ -70,7 +157,7 @@ export function registerGitTools(registry: ToolRegistry, client: BrowserGitClien
         return jsonResult(await client.show({
           repositoryId,
           worktreeId,
-          revision: requiredString(args.revision, "revision"),
+          revision: args.revision === undefined ? "HEAD" : requiredString(args.revision, "revision"),
         }, context.signal));
       }
       throw new Error(`Unsupported Git inspection action: ${action}.`);
@@ -122,12 +209,12 @@ export function registerGitTools(registry: ToolRegistry, client: BrowserGitClien
       if (action === "stage" || action === "unstage") {
         const paths = stringArray(args.paths, "paths");
         const request = { repositoryId, worktreeId, expectedWorktreeVersion, paths };
-        return jsonResult(action === "stage"
+        return mutationResult(action === "stage"
           ? await client.stage({ ...request, ...(args.force === true ? { force: true } : {}) }, context.signal)
           : await client.unstage(request, context.signal));
       }
       if (action === "merge") {
-        return jsonResult(await client.merge({
+        return mutationResult(await client.merge({
           repositoryId,
           worktreeId,
           expectedWorktreeVersion,
@@ -138,7 +225,7 @@ export function registerGitTools(registry: ToolRegistry, client: BrowserGitClien
         }, context.signal));
       }
       if (action === "stash") {
-        return jsonResult(await client.stash({
+        return mutationResult(await client.stash({
           repositoryId,
           worktreeId,
           expectedWorktreeVersion,
@@ -149,7 +236,7 @@ export function registerGitTools(registry: ToolRegistry, client: BrowserGitClien
         }, context.signal));
       }
       if (action === "restore") {
-        return jsonResult(await client.restore({
+        return mutationResult(await client.restore({
           repositoryId,
           worktreeId,
           expectedWorktreeVersion,
@@ -158,7 +245,7 @@ export function registerGitTools(registry: ToolRegistry, client: BrowserGitClien
         }, context.signal));
       }
       if (action === "reset") {
-        return jsonResult(await client.reset({
+        return mutationResult(await client.reset({
           repositoryId,
           worktreeId,
           expectedWorktreeVersion,
@@ -167,7 +254,7 @@ export function registerGitTools(registry: ToolRegistry, client: BrowserGitClien
         }, context.signal));
       }
       if (action === "commit") {
-        return jsonResult(await client.commit({
+        return mutationResult(await client.commit({
           repositoryId,
           worktreeId,
           expectedWorktreeVersion,
@@ -176,7 +263,7 @@ export function registerGitTools(registry: ToolRegistry, client: BrowserGitClien
         }, context.signal));
       }
       if (action === "create_branch") {
-        return jsonResult(await client.createBranch({
+        return mutationResult(await client.createBranch({
           repositoryId,
           worktreeId,
           expectedWorktreeVersion,
@@ -186,7 +273,7 @@ export function registerGitTools(registry: ToolRegistry, client: BrowserGitClien
         }, context.signal));
       }
       if (action === "switch_branch") {
-        return jsonResult(await client.switchBranch({
+        return mutationResult(await client.switchBranch({
           repositoryId,
           worktreeId,
           expectedWorktreeVersion,
@@ -225,7 +312,7 @@ export function registerGitTools(registry: ToolRegistry, client: BrowserGitClien
       const action = requiredString(args.action, "action");
       const repositoryId = requiredString(args.repositoryId, "repositoryId");
       if (action === "clone") {
-        return jsonResult(await client.clone({
+        return mutationResult(await client.clone({
           repositoryId,
           name: requiredString(args.name, "name"),
           remoteUrl: requiredString(args.remoteUrl, "remoteUrl"),
@@ -235,7 +322,7 @@ export function registerGitTools(registry: ToolRegistry, client: BrowserGitClien
         }, context.signal));
       }
       if (action === "fetch") {
-        return jsonResult(await client.fetch({
+        return mutationResult(await client.fetch({
           repositoryId,
           remote: optionalString(args.remote) ?? "origin",
           expectedRepositoryVersion: requiredString(args.expectedRepositoryVersion, "expectedRepositoryVersion"),
@@ -279,19 +366,19 @@ export function registerGitTools(registry: ToolRegistry, client: BrowserGitClien
       const expectedRepositoryVersion = requiredString(args.expectedRepositoryVersion, "expectedRepositoryVersion");
       if (action === "add_remote" || action === "set_remote_url") {
         const request = { repositoryId, name, url: requiredString(args.remoteUrl, "remoteUrl"), expectedRepositoryVersion };
-        return jsonResult(action === "add_remote"
+        return mutationResult(action === "add_remote"
           ? await client.addRemote(request, context.signal)
           : await client.setRemoteUrl(request, context.signal));
       }
       if (action === "remove_remote") {
-        return jsonResult(await client.removeRemote({ repositoryId, name, expectedRepositoryVersion }, context.signal));
+        return mutationResult(await client.removeRemote({ repositoryId, name, expectedRepositoryVersion }, context.signal));
       }
       if (action === "delete_tag") {
-        return jsonResult(await client.deleteTag({ repositoryId, name, expectedRepositoryVersion }, context.signal));
+        return mutationResult(await client.deleteTag({ repositoryId, name, expectedRepositoryVersion }, context.signal));
       }
       if (action === "create_tag") {
         const message = optionalString(args.message);
-        return jsonResult(await client.createTag({
+        return mutationResult(await client.createTag({
           repositoryId,
           name,
           ...optionalStringProperty("ref", args.revision),
@@ -313,7 +400,7 @@ export function registerGitTools(registry: ToolRegistry, client: BrowserGitClien
 }
 
 function jsonResult(value: unknown) {
-  return { content: JSON.stringify(value, null, 2) };
+  return { content: JSON.stringify(value) };
 }
 
 function optionalString(value: JsonValue | undefined): string | undefined {

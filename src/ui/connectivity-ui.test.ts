@@ -25,7 +25,10 @@ describe("offline runtime UI contract", () => {
   it("keeps pending composer text when a pinned remote route turns read-only", () => {
     expect(app).toContain("Your prompt remains here.");
     expect(app).toContain('setRuntimeStatus("Pinned inference route unavailable · prompt preserved")');
-    expect(app).toContain("your prompt, messages, journal, and workspace remain here.");
+    const refused = app.slice(app.indexOf('if (externalPreflight && externalPreflight.state !== "ready")'),
+      app.indexOf("const outgoingAttachments = retryPrompt"));
+    expect(refused).toContain("return false;");
+    expect(refused).not.toMatch(/setInput\(|setAttachments\(|latestInput\.current =/u);
   });
 
   it("pauses cloud provider setup offline without blocking local provider checks", () => {
@@ -38,8 +41,10 @@ describe("offline runtime UI contract", () => {
     expect(providerConnections).toContain('if (!online) return "Offline · remote provider checks are paused; local state was kept."');
   });
 
-  it("keeps generic provider setup state and says why cloud sign-in stays unavailable here", () => {
-    expect(providerConnections).toContain("No account sign-in flow is wired into this build for {provider.label}.");
+  it("keeps API-key setup separate from the local-only, online ChatGPT connection", () => {
+    expect(providerConnections).toContain("supportsChatGPTPlan(location.origin, import.meta.env.BASE_URL)");
+    expect(providerConnections).toContain("disabled={!online || Boolean(busyConnection)}");
+    expect(providerConnections).toContain("Continue with ChatGPT");
     expect(providerConnections).toContain("This card accepts an API key, keeps it only in this page");
     expect(providerConnections).toContain("Your credential and acknowledgement were kept. Correct the problem, then try again.");
   });

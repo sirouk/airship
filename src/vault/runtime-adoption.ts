@@ -1,6 +1,6 @@
 import type { JsonValue } from "../core/contracts";
 import { stableStringify } from "../core/hash";
-import { lastRecencyAdvancingEvent, projectedSessionTitle } from "../core/journal";
+import { lastRecencyAdvancingEvent, projectedArchive, projectedSessionTitle } from "../core/journal";
 import type {
   DurableEvent,
   EventJournal,
@@ -255,6 +255,7 @@ async function migrateOneSession(
     } else {
       const portableSession = structuredClone(session);
       delete portableSession.headIncarnation;
+      delete portableSession.archived;
       await target.createSession({
         ...portableSession,
         updatedAt: session.createdAt,
@@ -416,6 +417,8 @@ function replayedRecord(
     headSequence: last?.sequence ?? 0,
     headDigest: last?.digest ?? "genesis",
   };
+  delete replayed.archived;
+  Object.assign(replayed, projectedArchive(prefix));
   for (const pin of REPLAY_HELD_PINS) {
     if (held[pin] === undefined) delete replayed[pin];
     else Object.assign(replayed, { [pin]: held[pin] });

@@ -7,6 +7,7 @@ const FETCH_CONCURRENCY = 10;
 
 type GithubTreeEntry = Readonly<{
   path: string;
+  sha?: string;
   type: "blob";
   size?: number;
 }>;
@@ -39,16 +40,18 @@ export type RepositoryImportProgress = Readonly<{
 }>;
 
 /**
- * Import a public GitHub snapshot using only browser-CORS-safe endpoints.
+ * Import a GitHub snapshot using only browser-CORS-safe endpoints.
  *
  * GitHub's tarball API redirects to codeload.github.com, which intentionally
  * does not grant arbitrary browser origins CORS access. Airship therefore
  * resolves one immutable commit/tree through api.github.com and reads pinned
- * blobs through raw.githubusercontent.com. Every byte is staged and validated
+ * blobs through raw.githubusercontent.com (anonymous) or the same GitHub API
+ * (authorized repository). Every byte is staged and validated
  * before the workspace is mutated; a failed write rolls back this import.
  */
 export async function importGithubRepository(options: Readonly<{
   repository: string;
+  githubRepositoryId?: number;
   ref?: string;
   destination?: string;
   maxFiles?: number;
@@ -79,6 +82,11 @@ export async function importGithubRepository(options: Readonly<{
     fetchImplementation,
     options.signal,
   );
+  const signed = options.githubRepositoryId !== undefined;
+  if (signed && (repositoryMetadata.id !== options.githubRepositoryId
+    || repositoryMetadata.full_name !== `${identity.owner}/${identity.name}`)) {
+    throw new Error("The GitHub repository changed. Sign in again to refresh the list.");
+  }
   const ref = options.ref?.trim() || stringProperty(repositoryMetadata, "default_branch");
   const commitMetadata = await githubJson(
     `https://api.github.com/repos/${encodeURIComponent(identity.owner)}/${encodeURIComponent(identity.name)}/commits/${encodeURIComponent(ref)}`,
@@ -86,6 +94,7 @@ export async function importGithubRepository(options: Readonly<{
     options.signal,
   );
   const commit = stringProperty(commitMetadata, "sha");
+  if (signed && !/^[a-f0-9]{40}$/u.test(commit)) throw new Error("GitHub did not identify a commit.");
   emitProgress(options.onProgress, { phase: "tree", completed: 0, detail: `Reading tree at ${commit.slice(0, 12)}` });
   const treeMetadata = await githubJson(
     `https://api.github.com/repos/${encodeURIComponent(identity.owner)}/${encodeURIComponent(identity.name)}/git/trees/${encodeURIComponent(commit)}?recursive=1`,
@@ -115,7 +124,11 @@ export async function importGithubRepository(options: Readonly<{
       skippedUnsafe += 1;
       continue;
     }
-    blobs.push(Object.freeze({ path: entry.path, type: "blob", ...(size !== undefined ? { size } : {}) }));
+    if (signed && (typeof entry.sha !== "string" || !/^[a-f0-9]{40}$/u.test(entry.sha))) {
+      throw new Error("GitHub did not identify a file in the selected commit.");
+    }
+    blobs.push(Object.freeze({ path: entry.path, type: "blob", ...(size !== undefined ? { size } : {}),
+      ...(signed ? { sha: entry.sha as string } : {}) }));
   }
   blobs.sort((left, right) => left.path.localeCompare(right.path));
   if (blobs.length > maximumFiles) throw new Error(`Repository exceeds the configured ${maximumFiles}-file import limit.`);
@@ -126,13 +139,15 @@ export async function importGithubRepository(options: Readonly<{
   let fetchedBytes = 0;
   emitProgress(options.onProgress, { phase: "fetching", completed: 0, total: blobs.length, bytes: 0, detail: "Fetching pinned text files" });
   const fetched = await concurrentMap(blobs, FETCH_CONCURRENCY, options.signal, async (entry) => {
-    const rawUrl = rawGithubUrl(identity.owner, identity.name, commit, entry.path);
+    const rawUrl = signed
+      ? `https://api.github.com/repos/${identity.owner}/${identity.name}/git/blobs/${entry.sha}`
+      : rawGithubUrl(identity.owner, identity.name, commit, entry.path);
     const response = await fetchImplementation(rawUrl, {
       method: "GET",
       credentials: "omit",
-      redirect: "follow",
+      redirect: signed ? "error" : "follow",
       signal: options.signal,
-      headers: { Accept: "text/plain, application/octet-stream" },
+      headers: { Accept: signed ? "application/vnd.github.raw+json" : "text/plain, application/octet-stream" },
     });
     if (!response.ok) throw new Error(`GitHub file read failed with HTTP ${response.status}: ${entry.path}.`);
     const maximum = Math.min(MAX_SINGLE_FILE_BYTES, maximumBytes);
@@ -165,7 +180,7 @@ export async function importGithubRepository(options: Readonly<{
     importedAt: new Date().toISOString(),
     kind: "github-source-snapshot",
     history: "not-imported",
-    transport: "github-tree+raw-cors-v1",
+    transport: signed ? "github-tree+api-blobs-v1" : "github-tree+raw-cors-v1",
   }, null, 2)}\n`;
   const writes = [...staged, { path: manifestPath, content: manifest, byteLength: new TextEncoder().encode(manifest).byteLength }];
   const committed: Array<{ path: string; revision: string }> = [];
@@ -240,7 +255,7 @@ async function githubJson(url: string, fetchImplementation: typeof globalThis.fe
   return value as Record<string, unknown>;
 }
 
-async function boundedResponseBytes(response: Response, maximum: number, signal: AbortSignal, label: string): Promise<Uint8Array> {
+export async function boundedResponseBytes(response: Response, maximum: number, signal: AbortSignal, label: string): Promise<Uint8Array> {
   const length = Number(response.headers.get("content-length") ?? "0");
   if (Number.isFinite(length) && length > maximum) throw new Error(`${label} exceeds the ${maximum}-byte per-file limit.`);
   if (!response.body) {

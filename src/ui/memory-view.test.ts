@@ -46,19 +46,16 @@ describe("unified Memory surface", () => {
     expect(source).toContain("searchQuery={query} sharedSearch={memorySearch}");
     expect(contextSource).toContain("sharedContextResult(sharedSearch, query, generationDigest)");
     expect(contextSource).toContain("workspace.generationDigest !== generationDigest");
-    expect(source).toContain("const memoryAuthority = useMemo(() => ({}), [activeProfile, catalog, settledMessages, sessionId, workspaceAuthority])");
+    expect(source).toContain("const memoryAuthority = useMemo(() => ({}), [activeProfile, catalog, settledMessages, sessionId, workspaceAuthority, ranking])");
     expect(contextSource).not.toContain("The shared Memory query changed.");
     expect(source.match(/type="search"/gu)).toHaveLength(1);
     expect(source).not.toContain('role="tablist"');
   });
 
   it("keeps relationship and index potency behind native progressive disclosure", () => {
-    // The three route sections, the hidden-node restore list, and the
-    // below-floor rows — each a disclosure for the same reason: it exists only
-    // when it has something to say, and it is the control that lifts what it
-    // reports. The corpus itself is the third section, open by default: a list
-    // of what a profile remembers is the route's subject, not a detail.
-    expect(source.match(/<details/gu)).toHaveLength(6);
+    // Graph details stay available without pushing the canvas below the fold.
+    expect(source).toContain('<details class="memory-graph-stats">');
+    expect(source).toContain('aria-label="Relationship graph statistics"');
     expect(source).toContain('id="memory-relationships"');
     expect(source).toContain('id="memory-index"');
     expect(source).toContain('<details id="memory-records" class="memory-disclosure" open={expanded}');
@@ -217,14 +214,14 @@ describe("unified Memory surface", () => {
     expect(source).toContain("onOpenSource || open.target.kind === \"message\"");
     expect(appSource).toContain("async function openMemorySource(target: MemorySourceTarget)");
     expect(appSource).toContain("onOpenSource={(target) => void openMemorySource(target)}");
-    expect(appSource).toContain("await openFile(target.path)");
+    expect(appSource).toContain('await openFile(target.path, target.kind === "file" ? target.location : undefined)');
   });
 
   it("never announces an open for a source the workspace no longer holds", () => {
     // `openFile` reported its outcome only through state, so "did not throw"
     // was read as "opened" and a deleted path still announced `Opened …`.
-    expect(appSource).toContain('async function openFile(path: string): Promise<"opened" | "missing" | "superseded">');
-    expect(appSource).toContain('const outcome = await openFile(target.path);');
+    expect(appSource).toContain('async function openFile(path: string, location?: EditorSelection["location"]): Promise<"opened" | "missing" | "superseded">');
+    expect(appSource).toContain('const outcome = await openFile(target.path, target.kind === "file" ? target.location : undefined);');
     expect(appSource).toContain('if (outcome === "missing") {');
     expect(appSource).toContain("That Memory source is no longer in the workspace: ${target.path}");
     // A superseded request belongs to the runtime that replaced it, so it says
@@ -416,7 +413,7 @@ describe("embedded index surface", () => {
     expect(contextSource).not.toMatch(/import \{[^}]*ProvenanceChip[^}]*\} from "\.\/provenance-chip"/u);
     expect(source).toContain("renderProvenance={(subject, rows) => <ProvenanceChip subject={subject} rows={rows} />}");
     // The 72/28 split only existed on the standalone route's label before.
-    expect(contextSource).toContain("72% deterministic dense score · 28% lexical overlap. Hybrid score within this corpus only");
+    expect(contextSource).toContain("72% dense score · 28% BM25. Hybrid score within this corpus only");
   });
 
   /**
@@ -617,7 +614,8 @@ describe("a hit that travels", () => {
   });
 
   it("puts the copy control on the hit and never renders one that cannot work", () => {
-    expect(source).toContain("citation={workspaceCitation(hit)}");
+    expect(source).toContain("citation={workspaceCitation(hit, chunkLocations.get(hit.chunkId))}");
+    expect(source).toContain('hit.path + ":" + location.line');
     expect(source).toContain("citation={formatMemoryCitation(");
     expect(source).toContain("if (typeof navigator === \"undefined\" || !navigator.clipboard) return null;");
     expect(cssRule(styles, ".memory-view .memory-hit__cite")).toContain("min-height: 44px");
@@ -873,7 +871,9 @@ describe("memory as a corpus a person can act on", () => {
      * scrolled. Route arrival focus is `.main`, set by `app.tsx` for all 14
      * routes, and this route is no longer the exception.
      */
-    expect(source).not.toContain('?.focus({ preventScroll: true })');
+    // Explicitly browsing a result moves focus to the inspector, unlike arrival.
+    expect(source.slice(0, source.indexOf("const browseFile ="))).not.toContain('?.focus({ preventScroll: true })');
+    expect(source).toContain('const heading = document.getElementById("memory-inspector-title")');
   });
 });
 
@@ -916,7 +916,7 @@ describe("the ambient recall panel", () => {
     // the WorkspacePort the route already has — no new shell wiring, and
     // nothing of the indexer is pulled into the Memory route.
     expect(source).toContain('<details id="memory-ambient-recall" class="memory-disclosure"');
-    expect(source).toContain('{workspace ? <AmbientRecallPanel workspace={workspace} expanded={!phone} /> : null}');
+    expect(source).toContain('{workspace ? <AmbientRecallPanel workspace={workspace} /> : null}');
     expect(source).toContain('const file = await workspace.read(RECALL_PATH);');
     expect(source).toContain("may add at most {RECALL_TURN_HITS} excerpts");
     expect(source).toContain("{RECALL_TURN_BYTES} bytes in total, inside the context budget the turn already had");

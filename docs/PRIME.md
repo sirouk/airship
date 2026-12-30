@@ -1,6 +1,7 @@
 # PRIME runtime inside Airship
 
-PRIME is Airship's default recursive agent engine.
+PRIME runs existing PRIME histories. [Nodecode](NODECODE.md) is the default
+for new conversations; there is no silent fallback between engines.
 
 ## What PRIME adds
 

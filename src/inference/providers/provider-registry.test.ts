@@ -13,6 +13,7 @@ import {
   CHUTES_PROVIDER,
   OFFICIAL_CLOUD_PROVIDERS,
   OPENAI_PROVIDER,
+  VENICE_PROVIDER,
   XAI_PROVIDER,
 } from "./official-providers";
 import { InferenceProviderCatalog } from "./provider-catalog";
@@ -31,7 +32,7 @@ describe("provider-neutral inference catalog", () => {
   it("keeps the built-in browser auth surface explicit", () => {
     expect(OPENAI_PROVIDER.oauth).toMatchObject({
       state: "configuration-required",
-      detail: "No account sign-in flow is wired into this static build.",
+      detail: "OpenAI API keys use separate billing. ChatGPT plan sign-in is a separate local connection.",
     });
     expect(ANTHROPIC_PROVIDER.oauth.state).toBe("first-party-only");
     expect(XAI_PROVIDER.oauth.state).toBe("not-documented");
@@ -52,7 +53,7 @@ describe("provider-neutral inference catalog", () => {
     });
     expect(CHUTES_PROVIDER).toMatchObject({
       protocol: "openai-compatible",
-      oauth: { state: "not-documented" },
+      oauth: { state: "configuration-required" },
     });
     expect(CHUTES_PROVIDER.authMethods[0]).toMatchObject({
       kind: "api-key",
@@ -61,9 +62,18 @@ describe("provider-neutral inference catalog", () => {
     expect(OFFICIAL_CLOUD_PROVIDERS.flatMap((provider) =>
       provider.authMethods.flatMap((method) => method.kind === "api-key" ? [method.warning] : [])
     )).toEqual(Array.from(
-      { length: 4 },
+      { length: 5 },
       () => "This screen uses a browser-direct API key. It remains in this tab and is sent to the configured provider endpoint.",
     ));
+  });
+
+  it("refuses an unencrypted or retargeted Venice descriptor", () => {
+    expect(new InferenceProviderCatalog([VENICE_PROVIDER]).require("venice").provider.contentEncryption)
+      .toBe("venice-e2ee-v1");
+    expect(() => new InferenceProviderCatalog([{ ...VENICE_PROVIDER, contentEncryption: undefined }]))
+      .toThrow("exact encrypted provider contract");
+    expect(() => new InferenceProviderCatalog([{ ...VENICE_PROVIDER, baseUrl: "https://other.example/" }]))
+      .toThrow("exact encrypted provider contract");
   });
 
   it("registers frozen metadata with provider-local revisions", () => {
@@ -240,6 +250,28 @@ describe("simultaneous inference connections", () => {
       expiresAt: "2026-07-24T13:00:00.000Z",
       scopes: [],
     })).toThrow("does not expose oauth-public-pkce");
+  });
+
+  it("accepts only short-lived Chutes loopback grants with both registered scopes and no refresh token", async () => {
+    let now = NOW;
+    const registry = new InferenceConnectionRegistry(new InferenceProviderCatalog([CHUTES_PROVIDER]), () => now);
+    const grant = {
+      id: "local-chutes", label: "Chutes", providerId: "chutes", authMethodId: "chutes-local",
+      accessToken: "cak_fixture", expiresAt: CHECKED_AT, scopes: ["profile", "chutes:invoke"],
+    };
+    for (const missing of grant.scopes) {
+      expect(() => registry.connectOAuth({ ...grant, scopes: grant.scopes.filter(s => s !== missing) })).toThrow("scoped");
+    }
+    expect(() => registry.connectOAuth({ ...grant, refreshToken: "fixture" })).toThrow("scoped");
+    expect(() => registry.connectOAuth({ ...grant, scopes: [...grant.scopes, "admin"] })).toThrow("unregistered scope");
+    expect(() => registry.connectOAuth({ ...grant, expiresAt: new Date(NOW).toISOString() })).toThrow("expired");
+    expect(registry.get(grant.id)).toBeUndefined();
+    expect(registry.connectOAuth(grant)).toMatchObject({ authKind: "oauth-loopback-pkce", refreshable: false });
+    await expect(registry.useCredential(grant.id, {}, lease => lease.kind)).resolves.toBe("oauth-access-token");
+    expect(JSON.stringify(registry.snapshot())).not.toContain(grant.accessToken);
+    now = Date.parse(grant.expiresAt);
+    expect(registry.require(grant.id).health.state).toBe("expired");
+    await expect(registry.useCredential(grant.id, {}, () => "must-not-run")).rejects.toThrow("expired");
   });
 
   it("marks expiring OAuth unavailable without exporting or refreshing credentials", async () => {

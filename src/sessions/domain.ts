@@ -14,12 +14,13 @@ import {
   sessionInferenceProviderIdMatches,
 } from "../core/inference-binding";
 import { enforcedMemoryScope } from "../profiles/domain";
+import { endpointCheck } from "../core/conversation-receipt";
 import type { ConversationReceipt } from "../core/conversation-receipt";
 
 const CAPABILITY_TIERS = new Set(["web-baseline", "web-enhanced", "native", "remote-heavy"]);
 
 function isSecurityPosture(value: unknown): value is SecurityPosture {
-  return value === "local" || value === "plaintext-remote";
+  return value === "local" || value === "plaintext-remote" || value === "encrypted-unattested";
 }
 const DIGEST_PATTERN = /^sha256:[A-Za-z0-9_-]{43}$/u;
 const TERMINAL_TURN_TYPES = new Set(["turn.completed", "turn.cancelled", "turn.failed"]);
@@ -197,6 +198,7 @@ export type SessionListSort = "updated-desc" | "created-desc" | "title-asc";
 
 export type SessionListQuery = Readonly<{
   search?: string;
+  archived?: boolean;
   providerId?: string;
   model?: string;
   profileId?: string | "unbound";
@@ -208,6 +210,8 @@ export type SessionListQuery = Readonly<{
 export type SessionListItem = Readonly<{
   id: string;
   title: string;
+  archived?: boolean;
+  headIncarnation?: string;
   createdAt: string;
   updatedAt: string;
   headSequence: number;
@@ -464,6 +468,7 @@ function boundedConversationReceipt(value: unknown, event: DurableEvent): Conver
   // Historical v1 receipts predate explicit origin metadata. Treat their
   // locally stored trace as local and never infer attestation.
   const origin = receipt.origin === undefined ? "local" : receipt.origin;
+  const checked = origin === "local" ? endpointCheck(receipt.endpointCheck) : undefined;
   const attestation = receipt.attestation === undefined ? "none" : receipt.attestation;
   const receiptId = boundedText(receipt.receiptId, 2_048);
   const sessionId = safeIdentifier(receipt.sessionId);
@@ -507,6 +512,7 @@ function boundedConversationReceipt(value: unknown, event: DurableEvent): Conver
     version: 1,
     origin,
     attestation,
+    ...(checked ? { endpointCheck: checked } : {}),
     receiptId,
     sessionId,
     turnId,
@@ -614,7 +620,7 @@ export function assessSessionHistory(
     !["oauth-pkce", "api-key", "local-none"].includes(inferenceBinding.authMethod) ||
     !(inferenceBinding.version === 1
       ? ["e2ee-attestable", "provider-tls", "loopback-local"]
-      : ["provider-tls", "loopback-local"]
+      : ["provider-tls", "loopback-local", "loopback-proxy"]
     ).includes(inferenceBinding.transportBoundary) ||
     !boundedText(inferenceBinding.modelId, 512) ||
     inferenceBinding.modelId !== session.manifest.model ||
@@ -1104,6 +1110,7 @@ export function querySessionRecords(
     profiles: uniqueSorted(scoped.flatMap((item) => item.profileId ? [item.profileId] : [])),
   };
   const filtered = scoped.filter((item) => {
+    if (query.archived !== undefined && Boolean(item.archived) !== query.archived) return false;
     if (query.providerId && item.providerId !== query.providerId) return false;
     if (query.model && item.model !== query.model) return false;
     if (!search) return true;
@@ -1157,6 +1164,8 @@ function summarizeSession(session: SessionRecord): SessionListItem | undefined {
   return Object.freeze({
     id: session.id,
     title: truncateSafely(session.title.replace(UNSAFE_CONTROLS, "�"), 240),
+    ...(session.archived ? { archived: true } : {}),
+    ...(session.headIncarnation ? { headIncarnation: session.headIncarnation } : {}),
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
     headSequence: session.headSequence,

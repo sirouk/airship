@@ -51,6 +51,16 @@ export class WorkspaceRecoveryMaterial {
 }
 
 export async function importWorkspaceRecoveryKey(value: string): Promise<WorkspaceRootKey> {
+  const bytes = recoverySeed(value);
+  try {
+    return await WorkspaceRootKey.import(bytes);
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+/** Only for local import and passkey wrapping. The caller must clear the returned buffer. */
+export function recoverySeed(value: string): Uint8Array {
   const normalized = value.trim();
   if (!normalized.startsWith(RECOVERY_PREFIX)) throw new Error("Airship recovery key version is invalid.");
   const encoded = normalized.slice(RECOVERY_PREFIX.length);
@@ -65,9 +75,5 @@ export async function importWorkspaceRecoveryKey(value: string): Promise<Workspa
     bytes.fill(0);
     throw new Error("Airship recovery key encoding is invalid.");
   }
-  try {
-    return await WorkspaceRootKey.import(bytes);
-  } finally {
-    bytes.fill(0);
-  }
+  return bytes;
 }

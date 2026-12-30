@@ -7,6 +7,32 @@ import { GoogleDriveObjectStore } from "./google-drive-object-store";
 import { GoogleDriveWorkspaceManager } from "./google-drive-workspace";
 
 describe("Google Drive encrypted ObjectStore", () => {
+  it("does not initialize a missing encrypted index on recovery", async () => {
+    const { drive, provider, key, workspace } = await driveFixture();
+    const recovered = new GoogleDriveObjectStore({
+      tokenProvider: provider, workspace, workspaceKey: key,
+      requireExistingIndex: true, fetchImplementation: drive.fetch,
+    });
+    await expect(recovered.list("")).rejects.toThrow("encrypted index is missing");
+    expect(drive.liveFilesByRole("object-index-v1")).toHaveLength(0);
+  });
+
+  it.each([{ incompleteSearch: true }, { nextPageToken: "more" }])(
+    "does not turn a partial Drive listing into a new authority: %s", async (partial) => {
+      const { provider, key, workspace } = await driveFixture();
+      const methods: string[] = [];
+      const fetchImplementation: typeof fetch = async (_, options) => {
+        methods.push(options?.method ?? "GET");
+        return Response.json({ ...partial, files: [] });
+      };
+      const manager = new GoogleDriveWorkspaceManager(provider, key, fetchImplementation);
+      await expect(manager.connectOrCreate()).rejects.toThrow("folder search was incomplete");
+      const store = new GoogleDriveObjectStore({ tokenProvider: provider, workspace, workspaceKey: key, fetchImplementation });
+      await expect(store.list("")).rejects.toThrow("index search was incomplete");
+      expect(methods).toEqual(["GET", "GET"]);
+    },
+  );
+
   it("passes the strict object contract through a visible renameable workspace hierarchy", async () => {
     const drive = new FakeDrive();
     const provider = new MemoryOnlyGoogleAccessTokenProvider();

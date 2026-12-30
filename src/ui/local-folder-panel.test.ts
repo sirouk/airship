@@ -60,13 +60,13 @@ describe("the folder tier's wording", () => {
     expect(LOCAL_FOLDER_TIER.note).toContain("bundle");
     expect(LOCAL_FOLDER_TIER.facts.keep).toContain("in that conversation");
     expect(localFolderAttachedSummary("airship", "/workspace/local/airship"))
-      .toContain("Files the agent reads enter this conversation.");
+      .toContain("Files the agent reads enter that conversation.");
   });
 
   it("says that an agent write into a folder is still an approved write", () => {
     const summary = localFolderAttachedSummary("airship", "/workspace/local/airship");
     expect(summary).toContain("“airship” is open at /workspace/local/airship for this profile only.");
-    expect(summary).toContain("Folder writes always need approval");
+    expect(summary).toContain("Agent writes always need approval");
     // Wording matches behaviour: the mode fence and the Terminal fence are real.
     expect(summary).toContain("including Full Access");
     expect(summary).toContain("The Terminal cannot access it.");
@@ -121,32 +121,51 @@ describe("the folder tier's disclosure contract", () => {
     expect(render).not.toContain("<summary");
   });
 
-  it("renders exactly one live region, and it is the sentence on screen", () => {
+  it("renders one live region with the visible terms and its clipped empty-state announcement", () => {
     // The panel used to hold `const live = useRef<string>("")`, assign it on
     // attach and on forget, and render it nowhere — so both events were silent.
     expect(render).not.toContain("useRef");
     expect(code).not.toContain("live.current");
     expect(render.match(/role="status"/gu)).toHaveLength(1);
-    expect(render).toContain('<p class="local-folder__status" role="status" aria-live="polite">');
+    expect(render).toContain('<p class="local-folder__status" id={statusId} role="status" aria-live="polite">');
   });
 
-  it("prints the terms before a folder can be attached, not after", () => {
+  it("discloses the terms while letting the primary control open the picker directly", () => {
     /*
-     * The first press opens the shared disclosure. The picker remains on the
-     * second button inside it, so the storage promise, listing bound and six
-     * comparison rows are in front of the directory handle.
+     * The compact status is rendered before a handle exists and is the primary
+     * button's accessible description. Full comparison detail remains optional;
+     * it is not an interstitial that turns opening a folder into two gestures.
      */
-    expect(render).toContain('heading="BEFORE YOU OPEN A FOLDER"');
-    expect(render).toContain('trigger={<span>Open a folder…</span>}');
+    expect(render).toContain("This Profile reads opened folders in place; Airship stores no copy");
+    expect(render).toContain('<span class="sr-only">No folder open. </span>');
+    expect(render).toContain("writes need approval");
+    expect(render).toContain("Agent reads enter that conversation");
+    expect(render).toContain("aria-describedby={statusId}");
+    expect(render).toMatch(/data-local-folder-open\s+onClick=\{pick\}/u);
+    expect(render).toContain('heading="FOLDER TERMS"');
     expect(render).toContain("<LocalFolderDetails note={LOCAL_FOLDER_BOUNDS_NOTE} />");
-    expect(render).toContain("data-local-folder-open onClick={pick}>Choose a folder…</button>");
-    expect(render.indexOf("<LocalFolderDetails note={LOCAL_FOLDER_BOUNDS_NOTE} />"))
-      .toBeLessThan(render.indexOf("data-local-folder-open onClick={pick}"));
+    expect(render).not.toContain("Choose a folder…");
+  });
+
+  it("publishes attached UI only after the runtime adopts the folder authority", () => {
+    const restore = render.slice(render.indexOf('if (restored.state === "attached")'), render.indexOf('} else if (restored.state === "blocked")'));
+    expect(restore.indexOf("await onFolderChanged(restored.port)"))
+      .toBeLessThan(restore.indexOf('setState({ kind: "attached"'));
+    const attach = render.slice(render.indexOf("const attach ="), render.indexOf("const pick ="));
+    expect(attach.indexOf("await onFolderChanged(port)"))
+      .toBeLessThan(attach.indexOf('setState({ kind: "attached"'));
+  });
+
+  it("withdraws live folder authority before forgetting its stored handle", () => {
+    const forget = render.slice(render.indexOf('aria-label="Forget folder"'));
+    expect(forget.indexOf("await onFolderChanged(undefined)"))
+      .toBeLessThan(forget.indexOf("await forgetLocalFolder(profileId)"));
   });
 
   it("keeps the governing summary visible and moves comparison detail out of the workbench", () => {
     const css = readFileSync(new URL("./editor-view.css", import.meta.url), "utf8");
-    expect(render).toContain('<p class="local-folder__status" role="status" aria-live="polite">{status}</p>');
+    expect(render).toContain('<p class="local-folder__status" id={statusId} role="status" aria-live="polite">');
+    expect(render).toContain('state.kind === "absent" ? <span class="sr-only">No folder open. </span> : null}{status}');
     expect(render).toContain('heading="FOLDER DETAILS"');
     expect(render).toContain("<LocalFolderDetails note={LOCAL_FOLDER_FORGET_NOTE} />");
     expect(render).not.toContain("local-folder__terms");

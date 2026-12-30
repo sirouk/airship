@@ -4,9 +4,13 @@ import { dirname, resolve } from "node:path";
 import { build } from "esbuild";
 
 const root = resolve(".airship-lab/semantic-pack");
-const manifest = JSON.parse(await readFile(new URL("../src/indexing/semantic-artifact-manifest.json", import.meta.url), "utf8"));
-const modelPrefix = "models/mixedbread-ai/mxbai-embed-xsmall-v1/";
-const upstream = `https://huggingface.co/mixedbread-ai/mxbai-embed-xsmall-v1/resolve/${manifest.modelRevision}/`;
+const speech = process.argv.includes("--speech");
+const manifest = JSON.parse(await readFile(new URL(speech
+  ? "../src/indexing/speech-artifact-manifest.json"
+  : "../src/indexing/semantic-artifact-manifest.json", import.meta.url), "utf8"));
+const modelId = manifest.modelId ?? "mixedbread-ai/mxbai-embed-xsmall-v1";
+const modelPrefix = `models/${modelId}/`;
+const upstream = `https://huggingface.co/${modelId}/resolve/${manifest.modelRevision}/`;
 
 for (const [path, expected] of Object.entries(manifest.assets)) {
   const target = resolve(root, path);
@@ -14,7 +18,11 @@ for (const [path, expected] of Object.entries(manifest.assets)) {
   if (path.startsWith(modelPrefix)) {
     const response = await fetch(`${upstream}${path.slice(modelPrefix.length)}`, { redirect: "follow" });
     if (!response.ok) throw new Error(`Could not download ${path}: ${response.status}`);
-    await writeFile(target, new Uint8Array(await response.arrayBuffer()));
+    const data = new Uint8Array(await response.arrayBuffer());
+    if (data.byteLength !== expected.bytes || createHash("sha256").update(data).digest("hex") !== expected.sha256) {
+      throw new Error(`${path} did not match the pinned model.`);
+    }
+    await writeFile(target, data);
   } else if (path === "runtime/transformers.web.js") {
     const source = await readFile(resolve("node_modules/@huggingface/transformers/dist/transformers.web.js"), "utf8");
     const webgpuSpecifier = 'from "onnxruntime-web/webgpu"';
@@ -56,6 +64,7 @@ for (const [path, expected] of Object.entries(manifest.assets)) {
 // survived the rename while the pack shipped two files nothing ever loaded.
 // The `.mjs`/`.wasm` suffix filter excludes the literal `ort-wasm-proxy-worker`,
 // which is a Worker name rather than a fetched artifact.
+if (speech) process.exit(0);
 const ortBundle = await readFile(resolve(root, "runtime/ort.webgpu.bundle.min.mjs"), "utf8");
 const namedByBundle = [...new Set(
   [...ortBundle.matchAll(/ort-wasm[a-z0-9.-]*\.(?:mjs|wasm)/gu)].map((match) => `runtime/${match[0]}`),

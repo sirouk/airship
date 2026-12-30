@@ -318,7 +318,7 @@ describe("platform shell contracts", () => {
     const queries: unknown[] = [];
     const library = { async list(query: unknown) { queries.push(query); return { items: [{ id: "recent", title: "Recent" }] }; } };
     const result = await loadRecentSessionPaletteSources(library as never, () => {});
-    expect(queries).toEqual([{ sort: "updated-desc", limit: 12 }]);
+    expect(queries).toEqual([{ sort: "updated-desc", limit: 12, archived: false }]);
     expect(result.map((item) => item.id)).toEqual(["recent"]);
   });
 
@@ -326,7 +326,7 @@ describe("platform shell contracts", () => {
     const queries: unknown[] = [];
     const library = { async list(query: unknown) { queries.push(query); return { items: [] }; } };
     await loadRecentSessionPaletteSources(library as never, () => {}, undefined, "researcher");
-    expect(queries).toEqual([{ sort: "updated-desc", limit: 12, profileId: "researcher" }]);
+    expect(queries).toEqual([{ sort: "updated-desc", limit: 12, archived: false, profileId: "researcher" }]);
   });
 });
 

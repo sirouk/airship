@@ -3,9 +3,11 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../icons";
 import { densityAllows, usePresentationDensity } from "../density";
 import { MenuSelect } from "../menu-select";
+import type { ContextAction } from "../context-actions";
 import { Popover } from "../popover";
 import { RENAME_START_HINT, renameEditorKeyHandler, renameStartKeyHandler } from "../rename-interaction";
 import { SessionStatusChip, type SessionStatusFact } from "./session-status-chip";
+import { useNarrowComposer } from "./composer";
 import { TRANSCRIPT_INTRO_DEMO_LINE } from "./transcript-intro";
 
 /**
@@ -64,6 +66,7 @@ export type SwitchableConversation = Readonly<{
   title: string;
   preview: string;
   updatedAt: string;
+  actions?(): ContextAction[];
   open(): void;
 }>;
 
@@ -119,6 +122,8 @@ export function SessionBar({
   const renameInput = useRef<HTMLInputElement>(null);
   const renameInFlight = useRef(false);
   const coarsePointer = usePrimaryPointerIsCoarse();
+  const compactJournal = useNarrowComposer("(max-width: 600px)") && statusFacts.length > 0;
+  const record = <JournalChip journal={journal} durabilityLabel={durabilityLabel} onOpenSession={onOpenSession} />;
 
   useEffect(() => {
     if (renaming) renameInput.current?.select();
@@ -263,8 +268,12 @@ export function SessionBar({
           */}
         <div class="session-bar__instruments">
           {model}
-          <SessionStatusChip facts={statusFacts} durabilityLabel={durabilityLabel} />
-          <JournalChip journal={journal} durabilityLabel={durabilityLabel} onOpenSession={onOpenSession} />
+          <SessionStatusChip facts={statusFacts} durabilityLabel={durabilityLabel}>
+            {compactJournal && <div class="session-record">
+              <span>Conversation details</span>{record}
+            </div>}
+          </SessionStatusChip>
+          {!compactJournal && record}
         </div>
         {/*
           * The conversation switcher, in the primary chrome at every width.
@@ -286,10 +295,10 @@ export function SessionBar({
           compact
           placement="down"
           value={activeConversationId}
-          disabled={conversations.length === 0}
           options={[
             ...conversations.map((conversation) => ({
               value: conversation.id,
+              actions: conversation.actions,
               label: conversation.title,
               description: `${conversation.preview} · ${formatTime(conversation.updatedAt)}`,
             })),

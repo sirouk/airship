@@ -11,6 +11,7 @@
     "dev": "vite --host 127.0.0.1 --port 4173 --strictPort",
     "dev:lan": "vite --host 0.0.0.0 --port 4173 --strictPort",
     "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
+    "preview:chutes": "node scripts/chutes-preview.mjs",
     "preview:lan": "vite preview --host 0.0.0.0 --port 4173 --strictPort",
     "typecheck": "tsc --noEmit",
     "typecheck:extension": "tsc -p extension/tsconfig.json --noEmit",
@@ -39,25 +40,31 @@
     "build:static": "vite build",
     "build:extension": "npm run typecheck:extension && node extension/package.mjs",
     "semantic:prepare": "node scripts/prepare-semantic-pack.mjs",
-    "build": "npm run typecheck && npm run check:security && npm run build:extension && npm run build:static && npm run check:release",
-    "check": "npm run typecheck && npm run typecheck:extension && npm run check:security && npm run test && npm run test:stock && npm run build:extension && npm run build:static && npm run check:release && npm run check:browser"
+    "speech:prepare": "node scripts/prepare-semantic-pack.mjs --speech",
+    "build:release": "node scripts/release-gate.mjs --build",
+    "build": "npm run typecheck && npm run check:security && npm run build:extension && npm run build:release",
+    "check": "npm run typecheck && npm run typecheck:extension && npm run check:security && npm run test && npm run test:stock && npm run build:extension && npm run build:release && npm run check:browser"
   },
   "dependencies": {
     "@bjorn3/browser_wasi_shim": "0.4.2",
+    "@phala/dcap-qvl-web": "0.3.3",
     "@wasmer/sdk": "0.10.0",
     "@webcontainer/api": "1.6.4",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "buffer": "6.0.3",
     "isomorphic-git": "1.40.0",
+    "jose": "6.3.1",
     "preact": "^10.27.2",
-    "pyodide": "314.0.2"
+    "pyodide": "314.0.2",
+    "venice-e2ee": "0.5.7"
   },
   "overrides": {
     "adm-zip": "0.6.0"
   },
   "devDependencies": {
     "@huggingface/transformers": "4.0.0",
+    "@noble/post-quantum": "0.8.1",
     "@playwright/test": "^1.61.1",
     "@preact/preset-vite": "^2.10.2",
     "esbuild": "0.28.1",

@@ -120,6 +120,65 @@ test("a refused stock credential remains editable and clears only after successf
   expect(attempts()).toBe(2);
 });
 
+test("device recording stops before transcription and Cancel never uploads", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Exercise Chromium’s actual WebM encoder");
+  await stubOpenAiCatalog(page, () => ({
+    status: 200, body: { object: "list", data: [{ id: "gpt-audio-test", object: "model" }] },
+  }));
+  const uploads: Buffer[] = [];
+  await page.route("https://api.openai.com/v1/**", async route => {
+    if (route.request().url().endsWith("/models")) return route.fallback();
+    if (route.request().method() === "OPTIONS") return cors(route, 204, "");
+    if (!route.request().url().endsWith("/audio/transcriptions")) return route.abort();
+    uploads.push(route.request().postDataBuffer()!);
+    await cors(route, 200, JSON.stringify({ text: "An unsent transcript" }), "application/json");
+  });
+  await openProviders(page);
+  const card = page.locator("#provider-setup-openai");
+  await card.getByLabel("OpenAI API key · page memory only", { exact: true }).fill("sk-openai-current-product");
+  await card.getByRole("checkbox", { name: /I accept this browser-direct credential boundary/u }).check();
+  await card.getByRole("button", { name: "Connect OpenAI", exact: true }).click();
+  await expect(card.getByRole("button", { name: "Connected above" })).toBeVisible();
+  await page.evaluate(() => {
+    location.hash = "chat";
+    // Feed a generated tone through real browser audio nodes and MediaRecorder.
+    const context = new AudioContext();
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", { value: async () => {
+      await context.resume();
+      const tone = context.createOscillator();
+      const output = context.createMediaStreamDestination();
+      tone.connect(output);
+      tone.start();
+      tone.stop(context.currentTime + 0.4);
+      tone.onended = () => document.body.dataset.tone = "played";
+      const [track] = output.stream.getAudioTracks();
+      const stop = track.stop.bind(track);
+      track.stop = () => { stop(); document.body.dataset.mic = track.readyState; };
+      document.body.dataset.mic = track.readyState;
+      return output.stream;
+    } });
+  });
+  const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  await click("Dictate message");
+  await click("OpenAI");
+  await click("Speak");
+  await expect(page.locator("body")).toHaveAttribute("data-mic", "live");
+  await click("Cancel");
+  await expect(page.locator("body")).toHaveAttribute("data-mic", "ended");
+  expect(uploads).toHaveLength(0);
+  await click("Dictate message");
+  await click("OpenAI");
+  await page.evaluate(() => { delete document.body.dataset.tone; });
+  await click("Speak");
+  await expect(page.locator("body")).toHaveAttribute("data-tone", "played");
+  await click("Transcribe");
+  await expect(page.locator("body")).toHaveAttribute("data-mic", "ended");
+  await expect(page.getByRole("combobox", { name: "Message Airship" })).toHaveValue("An unsent transcript");
+  expect(uploads).toHaveLength(1);
+  expect(uploads[0].includes("audio/webm")).toBe(true);
+  expect(uploads[0].includes(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))).toBe(true);
+});
+
 async function cors(route: Route, status: number, body: string, contentType = "text/plain"): Promise<void> {
   await route.fulfill({
     status,
@@ -127,7 +186,7 @@ async function cors(route: Route, status: number, body: string, contentType = "t
     headers: {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Headers": "authorization,content-type",
-      "Access-Control-Allow-Methods": "GET,OPTIONS",
+      "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
       "Content-Type": contentType,
     },
   });

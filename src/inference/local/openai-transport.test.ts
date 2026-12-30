@@ -3,6 +3,20 @@ import type { InferenceEvent, InferenceRequest } from "../../core/contracts";
 import { LocalOpenAiTransport } from "./openai-transport";
 
 describe("LocalOpenAiTransport", () => {
+  it("distinguishes a stalled generation deadline from the user pressing Stop", async () => {
+    vi.useFakeTimers();
+    try {
+      const cancel = vi.fn(() => new Promise<void>(() => undefined));
+      const transport = new LocalOpenAiTransport({
+        id: "deadline", endpoint: new URL("http://localhost:11434"), totalTimeoutMs: 1000,
+        fetch: async () => new Response(new ReadableStream({ cancel }), { headers: { "content-type": "text/event-stream" } }),
+      });
+      const failed = expect(collect(transport)).rejects.toMatchObject({ diagnostic: { code: "timeout" } });
+      await vi.advanceTimersByTimeAsync(1000);
+      await failed;
+      expect(cancel).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
   it("streams text, usage, and bounded tool calls directly to loopback", async () => {
     const credential = "page-memory-token";
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

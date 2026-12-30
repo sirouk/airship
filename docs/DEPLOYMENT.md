@@ -39,9 +39,12 @@ worker response must receive the exact worker policy from the built `_headers`,
 Caddy's disjoint matcher, or the controlling service worker. Do not append that
 policy beside the page policy: browsers enforce both, so the page policy would
 still block the REPL. Do not add `unsafe-eval` to the document policy. A
-headerless host must let the service worker claim and reload the page before the
-kernel becomes available; the host preflight fails closed rather than starting
-an unrestricted worker.
+production build waits for a navigation controlled by its matching service
+worker before rendering the app, including on a headerless host. Serve the
+complete build, including `sw.js` and `release-manifest.json`, over HTTPS or
+loopback. The browser needs service workers and session storage to confirm
+the protected reload. The kernel preflight separately refuses to start an
+unrestricted worker.
 
 ## Values you should expect to configure
 
@@ -74,29 +77,18 @@ to carry it, and one of them cannot:
   Add base-prefixed copies of those four rules before deploying to a subpath on
   a host that reads this format. GitHub Pages and Caddy never read it.
 
-## What a fork's own name costs
+## Checking a fork's build size
 
-The Pages workflow derives the base path from the repository name, so a fork
-publishes at `/<repo>/` and every asset URL carries that prefix. Both that
-prefix and `VITE_GOOGLE_CLIENT_ID` are inlined, and both are measured against
-`entryJavaScript`, which is a Class 1 ceiling:
+The Pages workflow normally derives `/<repo>/` from the repository name.
+Vite inlines that base path and the optional public Google client ID. Both
+can change the entry script's raw and compressed sizes, so there is no
+fixed allowance in characters.
 
-| Input | Measured cost |
-| --- | --- |
-| One character of `AIRSHIP_PUBLIC_BASE_PATH` | about 2 raw bytes in the entry chunk |
-| One character of `VITE_GOOGLE_CLIENT_ID` | about 3 raw bytes in the entry chunk |
-
-Measured on this commit: `/airship/` with a 72-character client ID builds a
-386,020 B entry chunk. Under the 377 KiB ceiling that shipped in the release
-candidate this left 28 B, so a 22-character repository name (386,050 B) or an
-82-character client ID (386,050 B) failed `npm run check:release` — the fork
-had done nothing but be called something longer. The ceiling now takes the
-further whole-KiB step (378 KiB) with that arithmetic recorded beside it, which
-leaves 1,052 B: about 500 characters of repository name or 350 of client ID.
-
-If you fork and rename, run `npm run build` once with your own base path and
-client ID before you publish. The gate measures the artifact you will actually
-serve.
+Run `npm run build` with the deployment's actual base path and client ID
+before publishing. Compare the result with the [startup ceilings](RELEASE_GATE.md#executable-asset-ceilings).
+For the six reference configurations, `node scripts/release-gate.mjs --measure-variants`
+prints the measurements without replacing `dist`. Those reference builds use
+synthetic IDs; they do not certify a fork's own configuration.
 
 ## What a deployment must not add
 

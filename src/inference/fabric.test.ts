@@ -1,4 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { OpenAiCompatibleBrowserTransport } from "./providers/browser-cloud";
+import { EventJournal } from "../core/journal";
+import { MemoryJournalBackend } from "../core/memory-journal";
+import { createSessionManifest } from "../core/session-manifest";
+import { runTurn } from "../load-agent-runtime";
+import { nodecodeToolDefinitions } from "../nodecode/tool-surface";
+import { allowAllForTests, ToolRegistry } from "../tools/registry";
+import { MemoryWorkspace } from "../workspace/memory";
 import type {
   InferenceRequest,
   InferenceTransport,
@@ -65,6 +73,136 @@ describe("browser inference fabric transactions", () => {
     });
     expect(publicState).not.toContain("sk-openai-memory-only");
     expect(publicState).not.toContain("sk-anthropic-memory-only");
+  });
+
+  it.each(["nodecode", "airship-core", "prime"] as const)(
+    "reports setup to the %s foreground without blocking retry or journaling it", async (runtime) => {
+      const requests: InferenceRequest[] = [];
+      const fabric = new BrowserInferenceFabric({
+        cloudTransportFactory: (provider, options) => {
+          const fake = new FakeCloudTransport(provider.id, options);
+          return {
+            id: fake.id, posture: fake.posture, listModels: fake.listModels.bind(fake),
+            async *stream(request, _signal, onSetup) {
+              requests.push(structuredClone(request));
+              onSetup?.("Verifying endpoint");
+              if (requests.length === 1) throw Object.assign(new Error("Interrupted"), { code: "setup-interrupted" });
+              yield { type: "text-delta", text: "Ready" };
+              yield { type: "completed", finishReason: "stop" };
+            },
+          };
+        },
+      });
+      const { connection } = await fabric.connectCloud(cloudInput("chutes", "test"));
+      const model = "chutes-model";
+      const { transport } = await fabric.activate(connection.id, model);
+      const journal = new EventJournal(new MemoryJournalBackend());
+      const tools = new ToolRegistry();
+      const workspace = runtime === "nodecode" ? new MemoryWorkspace() : undefined;
+      const session = await journal.createSession("Setup", await createSessionManifest({
+        model, providerId: transport.id, securityPosture: transport.posture, systemPrompt: "Test",
+        workspaceId: "memory://setup",
+        tools: workspace ? nodecodeToolDefinitions({ workspace, airship: tools }) : tools.definitions(),
+      }));
+      const notified: string[] = [];
+      const result = await runTurn({
+        runtime, transport, tools, workspace, journal, sessionId: session.id, content: "Hello",
+        signal: new AbortController().signal, approvalPolicy: allowAllForTests,
+        retry: { maxAttempts: 2, baseDelayMs: 1, maxDelayMs: 1 },
+        onSignal(signal) {
+          if (signal.type === "status" && signal.status === "Verifying endpoint") notified.push(signal.turnId);
+        },
+      });
+      expect(result.content).toBe("Ready");
+      expect(notified).toEqual([result.turnId, result.turnId]);
+      expect(requests).toHaveLength(2);
+      expect(requests[1]).toEqual(requests[0]);
+      expect(JSON.stringify(await journal.readEvents(session.id))).not.toContain("Verifying endpoint");
+    },
+  );
+
+  it("promotes Chutes routes without another model lookup and replaces only valid refreshes", async () => {
+    const paths: string[] = [];
+    const id = "org/tee-model";
+    let routes = ["initial-route"];
+    const fabric = new BrowserInferenceFabric({
+      cloudTransportFactory: (provider, options) => new OpenAiCompatibleBrowserTransport(provider, {
+        ...options,
+        fetch: async (url) => {
+          const path = new URL(String(url)).pathname;
+          paths.push(path);
+          if (path === "/v1/models") return Response.json({ data: routes.map((chute_id) => ({ id, chute_id })) });
+          // Stop at discovery. The routing contract needs no live instance or prompt.
+          return new Response(null, { status: 404 });
+        },
+      }),
+    });
+    const { connection } = await fabric.connectCloud(cloudInput("chutes", "test-secret"));
+    const { transport } = await fabric.activate(connection.id, id);
+    const send = () => expect(collect(transport.stream(inferenceRequest(id), new AbortController().signal)))
+      .rejects.toMatchObject({ status: 404 });
+    await send();
+    expect(paths.splice(0)).toEqual(["/v1/models", "/e2e/instances/initial-route"]);
+    expect(JSON.stringify(fabric.list())).not.toMatch(/test-secret|initial-route/u);
+    routes = ["invalid-one", "invalid-two"];
+    await expect(fabric.refreshModels(connection.id)).rejects.toThrow("unique");
+    await send();
+    expect(paths.splice(0)).toEqual(["/v1/models", "/e2e/instances/initial-route"]);
+    routes = ["replacement"];
+    await fabric.refreshModels(connection.id);
+    await send();
+    expect(paths).toEqual(["/v1/models", "/e2e/instances/replacement"]);
+  });
+
+  it("replaces a refreshed catalog atomically, never moving a pin to a different model", async () => {
+    let ids = ["original"];
+    const fabric = new BrowserInferenceFabric({
+      cloudTransportFactory: (provider, options) => {
+        const transport = new FakeCloudTransport(provider.id, options);
+        const read = transport.listModels.bind(transport);
+        transport.listModels = async (signal) => {
+          const [base] = await read(signal);
+          return ids.map((id) => ({ ...base!, id, label: id }));
+        };
+        return transport;
+      },
+    });
+    const { connection } = await fabric.connectCloud(cloudInput("openai", "test"));
+    const route = await fabric.activate(connection.id, "original");
+    for (const invalid of [[], ["duplicate", "duplicate"]]) {
+      ids = invalid;
+      await expect(fabric.refreshModels(connection.id)).rejects.toThrow();
+      expect(fabric.preflight(route.pin).transport).toBe(route.transport);
+    }
+    ids = ["replacement"];
+    expect((await fabric.refreshModels(connection.id)).models.map((entry) => entry.id)).toEqual(ids);
+    expect(() => fabric.preflight(route.pin)).toThrow("Inference route preflight failed");
+    await expect(fabric.activate(connection.id, "replacement")).resolves.toBeDefined();
+  });
+
+  it("cancels an outstanding refresh on disconnect without reviving its models", async () => {
+    const release = deferred<void>();
+    let pending = false;
+    const fabric = new BrowserInferenceFabric({
+      cloudTransportFactory: (provider, options) => {
+        const transport = new FakeCloudTransport(provider.id, options);
+        const read = transport.listModels.bind(transport);
+        transport.listModels = async (signal) => {
+          const roster = await read(signal);
+          if (pending) await release.promise;
+          return roster;
+        };
+        return transport;
+      },
+    });
+    const { connection } = await fabric.connectCloud(cloudInput("openai", "test"));
+    pending = true;
+    const refresh = fabric.refreshModels(connection.id);
+    await expect(fabric.refreshModels(connection.id)).rejects.toThrow("already running");
+    fabric.disconnect(connection.id);
+    release.resolve();
+    await expect(refresh).rejects.toThrow();
+    expect(fabric.list()).toEqual([]);
   });
 
   it("snapshots every connectCloud accessor once before discovery and promotion", async () => {

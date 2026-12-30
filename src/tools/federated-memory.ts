@@ -6,7 +6,7 @@ import type { ClientContextRuntime } from "../retrieval/client-context-runtime";
 import type { ClientContextSearchHit } from "../indexing/client-context-engine";
 import type { WorkspacePort } from "../workspace/contracts";
 import { memoryLineage } from "../retrieval/federated-turn-context";
-import { rankProfileMemories } from "../retrieval/memory-ranking";
+import { rankScopedMemories } from "../retrieval/memory-ranking";
 import { toolLineage, workspaceGenerationLineage } from "../retrieval/tool-lineage";
 import { MEMORY_PATH, effectiveMemoryScope, parseMemoryDocument, scopedMemories } from "./memory-tools";
 import type { ToolRegistry } from "./registry";
@@ -39,7 +39,7 @@ type ThreadGroup = Readonly<{
 type ProfileGroup = Readonly<{
   corpus: "active-profile-memory";
   priority: 2;
-  ranking: "bounded BM25 relevance, recency-tiebroken; within this corpus only";
+  ranking: "bounded BM25 relevance, recency-tiebroken; within this corpus only" | "BM25 + local semantic relevance, recency-tiebroken; within this corpus only";
   legacyQuarantined: number;
   lineage?: JsonValue;
   hits: readonly Readonly<Record<string, JsonValue>>[];
@@ -52,7 +52,7 @@ type FederatedWorkspaceHit = Readonly<ClientContextSearchHit & {
 type WorkspaceGroup = Readonly<{
   corpus: "shared-workspace-index";
   priority: 3;
-  ranking: "hybrid score within this corpus only; never comparable across groups";
+  ranking: "hybrid score within this corpus only; never comparable across groups" | "BM25 within this corpus only; never comparable across groups";
   generationDigest: string;
   workspaceSnapshotDigest: string;
   durationMs: number;
@@ -83,11 +83,13 @@ export function registerFederatedMemoryTool(
         additionalProperties: false,
       },
     },
-    async execute(value, context) {
+    async execute(value, context: ToolContext & { memoryRanking?: "bm25" | "hybrid" }) {
       const args = argumentsObject(value);
       const query = requiredString(args.query, "query");
       const limit = typeof args.limitPerGroup === "number" ? args.limitPerGroup : 6;
-      const result = await searchFederatedMemory({ query, limit, context, workspace, journal, runtime });
+      // The private UI can request BM25 before top-k. The agent tool schema
+      // and its pinned digest are unchanged; provider callers keep hybrid.
+      const result = await searchFederatedMemory({ query, limit, context, workspace, journal, runtime, ranking: context.memoryRanking });
       return {
         content: JSON.stringify(result, null, 2),
         metadata: {
@@ -111,6 +113,7 @@ export async function searchFederatedMemory(args: Readonly<{
   workspace: WorkspacePort;
   journal: EventJournal;
   runtime: ClientContextRuntime;
+  ranking?: "bm25" | "hybrid";
 }>): Promise<FederatedMemoryResult> {
   const session = await args.journal.getSession(args.context.sessionId, args.context.signal);
   if (!session?.manifest.profile) throw new Error("Federated memory requires an accountable session with a pinned profile.");
@@ -125,8 +128,10 @@ export async function searchFederatedMemory(args: Readonly<{
     memoryScope: effectiveMemoryScope(profile),
     sessionId: session.id,
   });
+  const { ranked, embedding } = await rankScopedMemories(profileScoped, args.query, args.context.signal,
+    args.ranking === "bm25" ? undefined : args.runtime, args.limit);
   const profileHits = await Promise.all(
-    rankProfileMemories(profileScoped, args.query, { limit: args.limit })
+    ranked
     .map(({ record: memory }) => memory)
     .map(async (memory) => Object.freeze({
       id: memory.id,
@@ -149,13 +154,13 @@ export async function searchFederatedMemory(args: Readonly<{
         profileId: profile.profileId,
         profileRevision: profile.profileRevision,
       },
-      [await memoryLineage(file.revision, file.content)],
+      [await memoryLineage(file.revision, file.content, embedding)],
     )
     : undefined;
 
   // search() refreshes and revision-checks the workspace before and after the
   // query. Failure is propagated; stale results are never silently substituted.
-  const workspaceResult = await args.runtime.search(args.query, { limit: args.limit, signal: args.context.signal });
+  const workspaceResult = await args.runtime.search(args.query, { limit: args.limit, signal: args.context.signal, ranking: args.ranking });
   const workspaceGeneration = args.runtime.getState().generation;
   const workspaceLineage = workspaceGeneration
     ? toolLineage(
@@ -195,7 +200,7 @@ export async function searchFederatedMemory(args: Readonly<{
       Object.freeze({
         corpus: "active-profile-memory",
         priority: 2,
-        ranking: "bounded BM25 relevance, recency-tiebroken; within this corpus only",
+        ranking: embedding ? "BM25 + local semantic relevance, recency-tiebroken; within this corpus only" : "bounded BM25 relevance, recency-tiebroken; within this corpus only",
         legacyQuarantined: document?.legacyCount ?? 0,
         ...(profileLineage ? { lineage: profileLineage as unknown as JsonValue } : {}),
         hits: Object.freeze(profileHits),
@@ -203,7 +208,7 @@ export async function searchFederatedMemory(args: Readonly<{
       Object.freeze({
         corpus: "shared-workspace-index",
         priority: 3,
-        ranking: "hybrid score within this corpus only; never comparable across groups",
+        ranking: args.ranking === "bm25" ? "BM25 within this corpus only; never comparable across groups" : "hybrid score within this corpus only; never comparable across groups",
         generationDigest: workspaceResult.generationDigest,
         workspaceSnapshotDigest: workspaceResult.workspaceSnapshotDigest,
         durationMs: workspaceResult.durationMs,

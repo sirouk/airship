@@ -1,4 +1,5 @@
 import { deepFreeze } from "../../core/freeze";
+import { LOOPBACK_PROXY } from "./loopback-proxy";
 import {
   CONNECTION_CAPABILITIES,
   type InferenceAuthMethod,
@@ -84,6 +85,11 @@ export function normalizeProvider(raw: InferenceProviderDescriptor): InferencePr
   const id = identifier(raw.id, "Provider ID");
   const label = boundedText(raw.label, "Provider label", 128);
   const boundary = raw.transportBoundary;
+  // Only the shipped, immutable wire may use the HTTP gateway exception.
+  if (id === LOOPBACK_PROXY.id || boundary === "loopback-proxy") {
+    if (raw !== LOOPBACK_PROXY) throw new TypeError("Use the fixed CCS / CLIProxy gateway.");
+    return LOOPBACK_PROXY;
+  }
   if (boundary !== "provider-tls" && boundary !== "loopback-local") {
     throw new TypeError("The inference transport boundary is invalid.");
   }
@@ -98,7 +104,20 @@ export function normalizeProvider(raw: InferenceProviderDescriptor): InferencePr
   const modelsUrl = raw.modelsUrl
     ? providerBaseUrl(raw.modelsUrl, "Provider models URL", boundary)
     : undefined;
-  const authMethods = normalizeAuthMethods(raw.authMethods, boundary);
+  if (id === "chutes" || raw.contentEncryption === "chutes-e2ee-v1") {
+    if (raw.contentEncryption !== "chutes-e2ee-v1" || raw.protocol !== "openai-compatible"
+      || id !== "chutes" || baseUrl !== "https://llm.chutes.ai/v1/"
+      || modelsUrl !== "https://llm.chutes.ai/v1/models") {
+      throw new TypeError("Chutes E2EE requires the exact encrypted provider contract.");
+    }
+  } else if (raw.contentEncryption !== undefined || id === "venice") {
+    if (raw.contentEncryption !== "venice-e2ee-v1" || raw.protocol !== "openai-compatible"
+      || id !== "venice" || baseUrl !== "https://api.venice.ai/api/v1/"
+      || modelsUrl !== "https://api.venice.ai/api/v1/models?type=text") {
+      throw new TypeError("Venice E2EE requires the exact encrypted provider contract.");
+    }
+  }
+  const authMethods = normalizeAuthMethods(raw.authMethods, boundary, id);
   const oauth = normalizeOAuthAvailability(raw.oauth, authMethods);
   const capabilitySet = new Set<string>();
   for (const capability of raw.capabilities) {
@@ -114,6 +133,7 @@ export function normalizeProvider(raw: InferenceProviderDescriptor): InferencePr
     label,
     protocol: raw.protocol,
     transportBoundary: boundary,
+    ...(raw.contentEncryption ? { contentEncryption: raw.contentEncryption } : {}),
     baseUrl,
     ...(modelsUrl ? { modelsUrl } : {}),
     oauth,
@@ -128,6 +148,7 @@ export function normalizeProvider(raw: InferenceProviderDescriptor): InferencePr
 function normalizeAuthMethods(
   methods: readonly InferenceAuthMethod[],
   boundary: InferenceProviderDescriptor["transportBoundary"],
+  providerId: string,
 ): readonly InferenceAuthMethod[] {
   if (!Array.isArray(methods) || methods.length > 8) {
     throw new TypeError("Provider authentication methods are invalid.");
@@ -168,6 +189,16 @@ function normalizeAuthMethods(
     }
     if (method.kind === "oauth-public-pkce") {
       normalized.push(normalizePublicPkce(method, id, label));
+      continue;
+    }
+    if (method.kind === "oauth-loopback-pkce") {
+      rejectOAuthSecrets(method);
+      if (providerId !== "chutes" || boundary !== "provider-tls" || id !== "chutes-local"
+        || method.browserUse !== "loopback-only"
+        || scopes(method.scopes, "Chutes scopes").join(" ") !== "profile chutes:invoke") {
+        throw new TypeError("The local sign-in method is restricted to the Chutes encrypted route.");
+      }
+      normalized.push(deepFreeze({ id, kind: method.kind, label, browserUse: method.browserUse, scopes: [...method.scopes] }));
       continue;
     }
     if (method.kind === "local-none") {

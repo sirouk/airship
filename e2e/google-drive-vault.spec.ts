@@ -1,7 +1,20 @@
 import { expect, test, type BrowserContext, type Page, type Route } from "@playwright/test";
+import { linkPasskey, preparePasskey } from "./support/vault-passkey";
+import { isolateDriveRun } from "../scripts/google-drive-live-scope.mjs";
 
 const TOKEN = "google-browser-acceptance-token";
 const REQUIRED_SCOPES = ["openid", "email", "profile", "https://www.googleapis.com/auth/drive.file"];
+
+async function expectVerifiedDrive(page: Page): Promise<void> {
+  const outcomes = page.getByRole("list", { name: "Vault outcomes" });
+  await expect(outcomes.getByRole("listitem").filter({ hasText: "Storage contract" })).toContainText("Checks passed");
+  await expect(outcomes.getByRole("listitem").filter({ hasText: "Runtime adoption" }).getByRole("strong")).toHaveText("Adopted");
+  const readiness = page.getByRole("list", { name: "Vault capability checks" });
+  for (const label of ["Conditional create", "Compare and swap", "Exact ranges", "Encrypted journal", "Encrypted workspace"]) {
+    await expect(readiness.getByRole("listitem").filter({ hasText: label })).toContainText("Passed");
+  }
+  await expect(readiness.getByRole("listitem").filter({ hasText: "Data synchronization" })).toContainText("Not evaluated");
+}
 
 test("Google Identity Services loads through the reviewed Trusted Types boundary", async ({ page }) => {
   const pageErrors: string[] = [];
@@ -22,20 +35,50 @@ test("Google Identity Services loads through the reviewed Trusted Types boundary
   expect(pageErrors.filter((message) => message.includes("TrustedScriptURL"))).toEqual([]);
 });
 
+test("failed sign-in preparation replaces the spinner and retries without losing a recovery entry", async ({ page }) => {
+  let loads = 0;
+  await page.route("https://accounts.google.com/gsi/client", async route => {
+    if (++loads === 1) return route.abort();
+    await route.fulfill({ contentType: "application/javascript",
+      body: "globalThis.google={accounts:{oauth2:{initTokenClient(){return {}}}}};" });
+  });
+  await page.goto("/#vault");
+  const issue = page.getByText(/Google sign-in could not be prepared/);
+  const retry = page.getByRole("button", { name: "Retry Google sign-in preparation" });
+  await expect(issue).toBeVisible();
+  await expect(page.getByRole("button", { name: /Preparing Google sign-in/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Create a new workspace" }).click();
+  await page.getByRole("button", { name: "Recover existing instead" }).click();
+  const field = page.getByRole("textbox", { name: "Existing Airship recovery key" });
+  await field.fill("unfinished-entry");
+  await retry.click();
+  await expect(page.getByRole("button", { name: "Recover with Google Drive" })).toBeEnabled();
+  await expect(issue).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  await expect(field).toHaveValue("unfinished-entry");
+  expect(loads).toBe(2);
+});
+
 test("real browser UI adopts and recovers the encrypted Google Drive vault through GIS and Drive HTTP boundaries", async ({ browser, page }) => {
   test.setTimeout(90_000);
   const drive = new BrowserDriveService();
+  const marker = "Drive round trip " + crypto.randomUUID();
+  const permitted = isolateDriveRun("Airship Browser Acceptance", marker);
   await installGoogleIdentityBoundary(page);
+  let account = "google-browser-user-123";
   await page.route("https://openidconnect.googleapis.com/**", async (route) => {
     drive.observeAuthorization(route);
     await route.fulfill({
       status: 200,
       contentType: "application/json",
       headers: googleHeaders(),
-      body: JSON.stringify({ sub: "google-browser-user-123", email: "pilot@airship.test", email_verified: true, name: "Airship Pilot" }),
+      body: JSON.stringify({ sub: account, email: "pilot@airship.test", email_verified: true, name: "Airship Pilot" }),
     });
   });
-  await page.route("https://www.googleapis.com/**", (route) => drive.handle(route));
+  await page.route("https://www.googleapis.com/**", async (route) => {
+    expect(await permitted(route.request(), false)).toBe(true);
+    await drive.handle(route);
+  });
 
   await page.goto("/#vault");
   await expect(page.getByRole("heading", { name: "Connect your Google Drive" })).toBeVisible();
@@ -50,28 +93,42 @@ test("real browser UI adopts and recovers the encrypted Google Drive vault throu
 
   await expect(page.getByText("Encrypted runtime active", { exact: true })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText("Google Drive · encrypted", { exact: true })).toBeVisible();
-  await expect(page.getByText("Provider contract verified", { exact: true })).toBeVisible();
+  await expectVerifiedDrive(page);
   await expect(page.locator(".vault-view__configuration")).toContainText("Google Drive");
   await expect(page.locator(".vault-view__configuration")).toContainText("Airship Browser Acceptance");
-  const readiness = page.getByRole("list", { name: "Verified vault capabilities" });
-  await expect(readiness.getByRole("listitem").filter({ hasText: "Conditional create" })).toContainText("Verified");
-  await expect(readiness.getByRole("listitem").filter({ hasText: "Compare and swap" })).toContainText("Verified");
-  await expect(readiness.getByRole("listitem").filter({ hasText: "Exact ranges" })).toContainText("Verified");
 
-  await page.getByRole("button", { name: "Renew Google access" }).click();
   const approval = page.getByRole("dialog", { name: /Allow vault_live_conformance once/ });
+  // Same display email, different subject. Do not probe with this account.
+  account = "different-account";
+  await page.getByRole("button", { name: "Renew Google access" }).click();
+  await expect(page.locator(".runtime-line__text").filter({ visible: true }).first()).toContainText("different Google account");
+  await expect(approval).not.toBeVisible();
+  account = "google-browser-user-123";
+  await page.getByRole("button", { name: "Renew Google access" }).click();
   await expect(approval).toBeVisible();
   await approval.getByRole("button", { name: "Allow once" }).click();
   await expect(page.getByRole("button", { name: "Renew Google access" })).toBeEnabled({ timeout: 60_000 });
-  await expect(page.getByText("Provider contract verified", { exact: true })).toBeVisible();
+  await expectVerifiedDrive(page);
 
   const gis = await page.evaluate(() => (window as typeof window & { __airshipGoogleAcceptance: {
     scopes: string[];
     prompts: string[];
   } }).__airshipGoogleAcceptance);
-  expect(gis.scopes).toHaveLength(1);
-  expect(gis.scopes[0]!.split(/\s+/u).sort()).toEqual([...REQUIRED_SCOPES].sort());
-  expect(gis.prompts).toEqual(["select_account", ""]);
+  // Initial authorization and renewal use separate token clients.
+  expect(gis.scopes).toHaveLength(3);
+  for (const scope of gis.scopes) expect(scope.split(/\s+/u).sort()).toEqual([...REQUIRED_SCOPES].sort());
+  expect(gis.prompts).toEqual(["select_account", "", ""]);
+
+  await page.goto("/#chat");
+  await page.getByRole("combobox", { name: "Message Airship" }).fill(marker);
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect(page.locator(".message.assistant").filter({ hasText: "deterministic demo provider" }).last())
+    .toBeVisible({ timeout: 60_000 });
+  await expect(page.locator(".message.user").filter({ hasText: marker })).toBeVisible();
+  const address = page.url();
+  expect(address).toMatch(/#chat\/[0-9a-f-]{36}$/u);
+  expect(drive.filesByRole("encrypted-segment-v1").some((file) => file.text().includes(marker))).toBe(false);
+  await page.goto("/#vault");
 
   // A second, storage-empty browser context imports only the one-time recovery
   // value and obtains its own expiring Google grant. It must rediscover the
@@ -93,22 +150,38 @@ test("real browser UI adopts and recovers the encrypted Google Drive vault throu
         body: JSON.stringify({ sub: "google-browser-user-123", email: "pilot@airship.test", email_verified: true, name: "Airship Pilot" }),
       });
     });
-    await recoveredPage.route("https://www.googleapis.com/**", (route) => drive.handle(route));
+    let wrongKey = true;
+    await recoveredPage.route("https://www.googleapis.com/**", async (route) => {
+      // This deterministic substitute can safely serve an empty list for the
+      // negative case; the opt-in live runner must block it before dispatch.
+      expect(await permitted(route.request(), true)).toBe(!wrongKey);
+      await drive.handle(route);
+    });
 
     await recoveredPage.goto("/#vault");
     await expect(recoveredPage.getByRole("heading", { name: "Connect your Google Drive" })).toBeVisible();
     const workspaceFoldersBeforeRecovery = drive.filesByRole("workspace").length;
+    await recoveredPage.getByLabel("Existing Airship recovery key").fill("incomplete");
+    await recoveredPage.getByRole("button", { name: "Recover with Google Drive" }).click();
+    await expect(recoveredPage.locator(".google-drive-setup__status")).toContainText("recovery key version is invalid");
+    const prompts = await recoveredPage.evaluate(() =>
+      (window as typeof window & { __airshipGoogleAcceptance: { prompts: string[] } }).__airshipGoogleAcceptance.prompts);
+    expect(prompts).toHaveLength(0);
     await recoveredPage.getByLabel("Existing Airship recovery key").fill(`airship-wrk-v1.${"A".repeat(43)}`);
     await recoveredPage.getByRole("button", { name: "Recover with Google Drive" }).click();
     await expect(recoveredPage.locator(".google-drive-setup__status")).toContainText("No Airship workspace matching this recovery key exists", { timeout: 30_000 });
     expect(drive.filesByRole("workspace")).toHaveLength(workspaceFoldersBeforeRecovery);
 
+    wrongKey = false;
     await recoveredPage.getByLabel("Existing Airship recovery key").fill(recoveryValue ?? "");
     await recoveredPage.getByRole("button", { name: "Recover with Google Drive" }).click();
     await expect(recoveredPage.getByText("Encrypted runtime active", { exact: true })).toBeVisible({ timeout: 60_000 });
     await expect(recoveredPage.getByText("Google Drive · encrypted", { exact: true })).toBeVisible();
     await expect(recoveredPage.locator(".vault-view__configuration")).toContainText("Airship Browser Acceptance");
-    await expect(recoveredPage.getByText("Provider contract verified", { exact: true })).toBeVisible();
+    await expectVerifiedDrive(recoveredPage);
+    await recoveredPage.goto(address);
+    await expect(recoveredPage.locator(".message.user").filter({ hasText: marker })).toBeVisible({ timeout: 60_000 });
+    await expect(recoveredPage).toHaveURL(address);
 
     const recoveredPersisted = await persistedBrowserText(recoveredPage);
     expect(recoveredPersisted).not.toContain(TOKEN);
@@ -133,9 +206,12 @@ test("real browser UI adopts and recovers the encrypted Google Drive vault throu
     "Vault disconnected · active workspace continues in page memory",
     { timeout: 60_000 },
   );
-  await expect(page.getByText("Ephemeral · page memory only", { exact: true })).toBeVisible();
+  await expect(page.locator(".vault-view__state-copy")).toContainText("Temporary workspace");
   await expect(page.getByRole("button", { name: "Choose a durable provider" })).toBeVisible();
-  await expect(page.getByText("No endpoint, credential authority, or workspace key is attached.")).toBeVisible();
+  await expect(page.getByText("No cloud or device Vault is attached.")).toBeVisible();
+  await expect(page.getByText("What's attached (0 of 3)")).toBeVisible();
+  await expect(page.getByText("Last Vault on this browser: Google Drive.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Return to Google Drive" })).toBeVisible();
 
   expect(drive.authorizationHeaders.length).toBeGreaterThan(20);
   expect(new Set(drive.authorizationHeaders)).toEqual(new Set([`Bearer ${TOKEN}`]));
@@ -153,10 +229,43 @@ test("real browser UI adopts and recovers the encrypted Google Drive vault throu
   expect(persisted).not.toContain(recoveryValue ?? "unavailable-recovery-value");
 });
 
+test.describe("passkey return", () => {
+  test("Drive still asks for Google consent and reopens the original folder after passkey unlock", async ({ page, baseURL }) => {
+    test.setTimeout(90_000);
+    const drive = new BrowserDriveService();
+    await installGoogleIdentityBoundary(page);
+    await page.route("https://openidconnect.googleapis.com/**", async (route) => {
+      drive.observeAuthorization(route);
+      await route.fulfill({ status: 200, contentType: "application/json", headers: googleHeaders(),
+        body: JSON.stringify({ sub: "google-browser-user-123", email: "pilot@airship.test", email_verified: true }),
+      });
+    });
+    await page.route("https://www.googleapis.com/**", (route) => drive.handle(route));
+    await preparePasskey(page, baseURL!);
+    await page.getByRole("button", { name: "Create a new workspace" }).click();
+    const recovery = await page.locator(".google-drive-setup output").textContent();
+    await page.getByLabel("I saved this recovery key").check();
+    await page.getByRole("button", { name: "Create with Google Drive" }).click();
+    const active = page.getByText("Encrypted runtime active", { exact: true });
+    await expect(active).toBeVisible({ timeout: 40_000 });
+    await linkPasskey(page, recovery!);
+    const persisted = await persistedBrowserText(page);
+    expect(persisted.includes(TOKEN) || persisted.includes(recovery!)).toBe(false);
+    const before = drive.filesByRole("workspace").map((file) => file.id);
+    await page.reload();
+    await expect(page.getByText("Last Vault on this browser: Google Drive.")).toBeVisible();
+    await page.getByRole("button", { name: "Unlock with passkey" }).click();
+    const consent = page.getByRole("button", { name: "Continue with Google" });
+    await expect(consent).toBeEnabled();
+    await expect(active).not.toBeVisible();
+    await consent.click();
+    await expect(active).toBeVisible({ timeout: 40_000 });
+    expect(drive.filesByRole("workspace").map((file) => file.id)).toEqual(before);
+  });
+});
+
 async function installGoogleIdentityBoundary(target: Page | BrowserContext): Promise<void> {
   await target.addInitScript(({ token, scopes }) => {
-    localStorage.clear();
-    sessionStorage.clear();
     const state = { scopes: [] as string[], prompts: [] as string[] };
     Object.defineProperty(window, "__airshipGoogleAcceptance", { value: state, configurable: false });
     Object.defineProperty(window, "google", {
@@ -166,7 +275,9 @@ async function installGoogleIdentityBoundary(target: Page | BrowserContext): Pro
           state.scopes.push(options.scope);
           return { requestAccessToken(request: { prompt?: string } = {}) {
             state.prompts.push(request.prompt ?? "");
-            queueMicrotask(() => options.callback({ access_token: token, expires_in: 3_600, scope: scopes.join(" ") }));
+            const granted = scopes.map((value) => ["email", "profile"].includes(value)
+              ? "https://www.googleapis.com/auth/userinfo." + value : value);
+            queueMicrotask(() => options.callback({ access_token: token, expires_in: 3_600, scope: granted.join(" ") }));
           } };
         } } },
       },

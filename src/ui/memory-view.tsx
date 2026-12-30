@@ -24,12 +24,14 @@ import type { ProfileCatalog } from "../profiles/catalog";
 import type { ProfileRevision } from "../profiles/domain";
 import type { ClientEncryptedWorkspacePort, WorkspaceEntry, WorkspacePort } from "../workspace/contracts";
 import type { FederatedMemoryResult, FederatedMemorySearchState } from "../tools/federated-memory";
+import { contextActions, type ContextAction } from "./context-actions";
 import { ContextView } from "./context-route";
 import { durabilityLabel, durabilityStatusMark, type DurabilityState } from "./durability-indicator";
 import { Icon } from "./icons";
 import { MemoryKindLegend } from "./memory-controls";
 import { densityAllows, usePresentationDensity } from "./density";
 import { groupMemoryRelationships } from "./memory-relationships";
+import { hitLocation, type EditorLocation } from "./editor-location";
 import { messagePlainText, type MessagePart } from "./chat/message-parts";
 import { useShellIsPhone } from "./phone-viewport";
 import { RouteHeader } from "./route-header";
@@ -77,7 +79,7 @@ export type MemoryViewMessage = Readonly<{
 export type MemorySourceTarget =
   | Readonly<{ kind: "message"; sessionId: string }>
   | Readonly<{ kind: "memory"; recordId: string; path: string }>
-  | Readonly<{ kind: "file"; path: string }>;
+  | Readonly<{ kind: "file"; path: string; location?: EditorLocation }>;
 
 /** Where this profile's remembered records actually live, and for how long. */
 export type MemoryDurability = Readonly<{ state: DurabilityState; label?: string; detail: string }>;
@@ -131,7 +133,7 @@ export type MemoryViewProps = Readonly<{
   catalog: ProfileCatalog;
   activeProfile: ProfileRevision;
   workspace?: WorkspacePort;
-  searchMemory: (query: string, signal: AbortSignal) => Promise<FederatedMemoryResult>;
+  searchMemory: (query: string, signal: AbortSignal, ranking?: "bm25" | "hybrid") => Promise<FederatedMemoryResult>;
   initialTab: "search" | "index";
   /** Opens a hit's source. Unwired hosts get no button rather than a dead one. */
   onOpenSource?: (target: MemorySourceTarget) => void;
@@ -157,6 +159,7 @@ export type MemoryViewProps = Readonly<{
 
 export type MemoryPresentationState = Readonly<{
   query: string;
+  ranking?: "hybrid" | "bm25";
   relationshipsExpanded: boolean;
   indexExpanded: boolean;
   indexMounted: boolean;
@@ -491,7 +494,7 @@ export function MemoryView({
   catalog,
   activeProfile,
   workspace,
-  searchMemory,
+  searchMemory: runSearch,
   initialTab,
   onOpenSource,
   durability,
@@ -518,7 +521,10 @@ export function MemoryView({
      data-loss reading. */
   const density = usePresentationDensity();
   const [query, setQuery] = useState(restoredPresentation?.query ?? "");
+  const [ranking, setRanking] = useState<"bm25" | "hybrid">(restoredPresentation?.ranking ?? "hybrid");
+  const searchMemory = useMemo(() => (text: string, signal: AbortSignal) => runSearch(text, signal, ranking), [runSearch, ranking]);
   const [selectedNodeId, setSelectedNodeId] = useState<string>();
+  const [focusedChunk, setFocusedChunk] = useState<string>();
   const [hiddenMemoryKinds, setHiddenMemoryKinds] = useState<ReadonlySet<MemoryNodeKind>>(() => new Set(DEFAULT_HIDDEN_KINDS));
   const [hiddenMemoryNodeIds, setHiddenMemoryNodeIds] = useState<ReadonlySet<string>>(() => new Set());
   const [relationshipLimit, setRelationshipLimit] = useState(18);
@@ -580,7 +586,7 @@ export function MemoryView({
     indexMounted,
   });
   const priorInitialTab = useRef(initialTab);
-  presentationRef.current = { query, relationshipsExpanded, indexExpanded, indexMounted };
+  presentationRef.current = { query, ranking, relationshipsExpanded, indexExpanded, indexMounted };
   /*
    * A deep link has to land somewhere a person can see it landed — and it must
    * still land at the top of its own route, which is where this stopped doing.
@@ -642,7 +648,7 @@ export function MemoryView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [messageSignature],
   );
-  const memoryAuthority = useMemo(() => ({}), [activeProfile, catalog, settledMessages, sessionId, workspaceAuthority]);
+  const memoryAuthority = useMemo(() => ({}), [activeProfile, catalog, settledMessages, sessionId, workspaceAuthority, ranking]);
   const memorySearch = useFederatedMemorySearch(query, searchMemory, memoryAuthority, !indexMounted || Boolean(contextGeneration), searchAttempt);
   const graph = useMemo(() => {
     return deriveMemoryRelationshipGraph({
@@ -787,9 +793,42 @@ export function MemoryView({
     () => memoryStarters(files, recordPage?.records ?? [], graph),
     [files, graph, recordPage],
   );
-  const graphResults = normalizedQuery ? graph.search(normalizedQuery, { limit: 12 }) : [];
+  const fileNodes = useMemo(() => {
+    const rows = new Map<string, MemoryGraphNode>();
+    for (const node of graph.nodes) {
+      if (node.kind === "workspace-file" && typeof node.metadata.path === "string") rows.set(node.metadata.path, node);
+    }
+    return rows;
+  }, [graph]);
+  const chunkLocations = useMemo(() => {
+    const rows = new Map<string, EditorLocation>();
+    for (const hit of memorySearch.result?.groups[2].hits ?? []) {
+      const location = hitLocation(hit, normalizedQuery);
+      if (location) rows.set(hit.chunkId, location);
+    }
+    return rows;
+  }, [memorySearch.result, normalizedQuery]);
+  const locations = useMemo(() => {
+    const rows = new Map<string, EditorLocation>();
+    for (const hit of memorySearch.result?.groups[2].hits ?? []) {
+      if (hit.confidence === "weak" || (rows.has(hit.path) && hit.chunkId !== focusedChunk)) continue;
+      const location = chunkLocations.get(hit.chunkId);
+      if (location) rows.set(hit.path, location);
+    }
+    return rows;
+  }, [memorySearch.result, chunkLocations, focusedChunk]);
+  const graphResults = useMemo(() => {
+    if (!normalizedQuery) return [];
+    const rows = new Map<string, { node: MemoryGraphNode }>();
+    for (const path of locations.keys()) {
+      const node = fileNodes.get(path);
+      if (node) rows.set(node.id, { node });
+    }
+    for (const result of graph.search(normalizedQuery, { limit: 12 })) rows.set(result.node.id, result);
+    return [...rows.values()].slice(0, 12);
+  }, [graph, normalizedQuery, locations, fileNodes]);
   const selectedNode = selectedNodeId ? graph.getNode(selectedNodeId) : undefined;
-  const selectedNodeDestination = selectedNode ? memoryNodeDestination(selectedNode, onOpenSource) : undefined;
+  const selectedNodeDestination = selectedNode ? memoryNodeDestination(selectedNode, onOpenSource, locations) : undefined;
   const selectedEdges = selectedNodeId ? graph.getIncidentEdges(selectedNodeId) : [];
   const relationshipGroups = groupMemoryRelationships(selectedEdges, relationshipLimit);
   const truncationCount = Object.values(graph.stats.truncated).reduce((total, value) => total + value, 0);
@@ -837,6 +876,27 @@ export function MemoryView({
     window.requestAnimationFrame(() => {
       scrollToMemorySection("memory-relationships");
       if (graphResults[0]) selectMemoryNode(graphResults[0].node.id);
+    });
+  };
+  const browseFile = (hit: WorkspaceMemoryHit) => {
+    const node = fileNodes.get(hit.path);
+    if (!node) return;
+    const origin = document.activeElement;
+    setFocusedChunk(hit.chunkId);
+    setRelationshipsExpanded(true);
+    setHiddenMemoryKinds((current) => {
+      const next = new Set(current);
+      next.delete("workspace-file");
+      return next;
+    });
+    selectMemoryNode(node.id);
+    requestAnimationFrame(() => {
+      // The inspector renders before this frame. Don't steal focus (and
+      // the next Enter) from a user who already moved to its file action.
+      if (document.activeElement !== origin) return;
+      const heading = document.getElementById("memory-inspector-title");
+      heading?.focus({ preventScroll: true });
+      heading?.scrollIntoView({ block: "center" });
     });
   };
 
@@ -917,7 +977,7 @@ export function MemoryView({
               spellcheck={false}
               aria-describedby="memory-query-help"
               aria-controls="memory-results memory-relationships memory-index"
-              placeholder="Search memory"
+              placeholder="Search messages, notes and files"
               onInput={(event) => setQuery(event.currentTarget.value)}
             />
             {query ? <button class="search-field__clear" type="button" aria-label="Clear memory query" onClick={() => setQuery("")}><span aria-hidden="true">✕</span></button> : null}
@@ -940,8 +1000,22 @@ export function MemoryView({
         * Index disclosure reports its workspace sources.
         */}
 
+      <div class="memory-ranking">
+        <div role="group" aria-label="Memory ranking">
+          <button type="button" aria-pressed={ranking === "hybrid"} onClick={() => setRanking("hybrid")}>Hybrid</button>
+          <button type="button" aria-pressed={ranking === "bm25"} onClick={() => setRanking("bm25")}>BM25</button>
+        </div>
+        <span>{ranking === "bm25" ? "Keywords and identifiers" : "Keywords + local vectors"}</span>
+        <button type="button" class="memory-ranking__graph" onClick={revealGraphMatches} aria-controls="memory-relationships" aria-label="Relationships graph">Graph{normalizedQuery ? ` · ${graphResults.length}` : ""}</button>
+        <button type="button" aria-controls="memory-index" onClick={() => {
+          openIndex(true);
+          window.requestAnimationFrame(() => scrollToMemorySection("memory-index"));
+        }}>Index</button>
+      </div>
       <FederatedMemorySearch
         state={memorySearch}
+        chunkLocations={chunkLocations}
+        browseFile={(hit) => fileNodes.has(hit.path) ? () => browseFile(hit) : undefined}
         graphMatchCount={graphResults.length}
         onShowGraphMatches={revealGraphMatches}
         onOpenSource={onOpenSource}
@@ -967,7 +1041,7 @@ export function MemoryView({
         * bottom" means when the stats are also operable.
         */}
       <section class="memory-stats" aria-labelledby="memory-stats-title">
-        <h2 id="memory-stats-title" class="eyebrow">Statistics</h2>
+        <h2 id="memory-stats-title" class="sr-only">Privacy and storage</h2>
         {/*
           * Two claims, because they are two claims. "Private · on-device" is
           * where recall *runs*; a reader takes it for where memory *lives*, and
@@ -1013,7 +1087,6 @@ export function MemoryView({
         */}
       {recallRecords ? (
         <MemoryRecords
-          expanded={!phone}
           page={recordPage}
           error={recordsError}
           commit={commitMemory}
@@ -1030,7 +1103,7 @@ export function MemoryView({
         />
       ) : null}
 
-      {workspace ? <AmbientRecallPanel workspace={workspace} expanded={!phone} /> : null}
+      {workspace ? <AmbientRecallPanel workspace={workspace} /> : null}
 
       <details
         id="memory-relationships"
@@ -1039,30 +1112,23 @@ export function MemoryView({
         onToggle={(event) => setRelationshipsExpanded(event.currentTarget.open)}
       >
         <summary>
-          <span><Icon name="memory" size={18} /><span><small>Typed relationship graph</small><strong>Explore remembered relationships</strong></span></span>
+          <span><Icon name="memory" size={18} /><span><small>Graph</small><strong>Explore relationships</strong></span></span>
           {/* Number and unit are separate elements so the phone can shed the
               unit into the accessibility tree instead of deleting the fact —
               `font-size: 0` used to remove both below 620px. */}
           <span class="memory-summary-meta"><b>{normalizedQuery ? graphResults.length : graph.stats.edgeCount}</b><small>{normalizedQuery ? `graph match${graphResults.length === 1 ? "" : "es"}` : "relationships"}</small><i aria-hidden="true" /></span>
         </summary>
         <div class="memory-disclosure-body">
-          {/*
-            * The sole rendering of these four counts on the route. The top
-            * strip that stated "152 nodes" beside a bottom strip stating
-            * "Relationships 647" is gone, so the contradiction the two strips
-            * produced cannot recur, and each caption is the cell's own
-            * provenance, verbatim.
-            *
-            * These remain local `.metric` cells so
-            * `memory-graph/kind-visual` stays in its named deferred chunk. The
-            * release gate checks that chunk boundary.
-            */}
-          <div class="memory-metrics" role="group" aria-label="Relationship graph statistics">
-            <div class="metric"><span>Nodes</span><strong>{graph.stats.nodeCount}</strong><small>real page inputs + derived terms</small></div>
-            <div class="metric"><span>Relationships</span><strong>{graph.stats.edgeCount}</strong><small>typed, bounded edges</small></div>
-            <div class="metric"><span>Components</span><strong>{graph.stats.componentCount}</strong><small>current relationship islands</small></div>
-            <div class="metric"><span>Density</span><strong>{formatGraphDensity(graph)}</strong><small>not vector similarity</small></div>
-          </div>
+          <details class="memory-graph-stats">
+            <summary>Graph statistics · {graph.stats.nodeCount} nodes</summary>
+            <div class="memory-metrics" role="group" aria-label="Relationship graph statistics">
+              <div class="metric"><span>Nodes</span><strong>{graph.stats.nodeCount}</strong><small>real page inputs + derived terms</small></div>
+              <div class="metric"><span>Relationships</span><strong>{graph.stats.edgeCount}</strong><small>typed, bounded edges</small></div>
+              <div class="metric"><span>Components</span><strong>{graph.stats.componentCount}</strong><small>current relationship islands</small></div>
+              <div class="metric"><span>Density</span><strong>{formatGraphDensity(graph)}</strong><small>not vector similarity</small></div>
+            </div>
+            <p>{graph.stats.isolatedNodeCount} isolated · max degree {graph.stats.maxDegree} · {hiddenMemoryNodeIds.size} hidden · rev {graph.revision.slice(-9)}</p>
+          </details>
           {/*
             * Neutral by default. Bounding is how this view is *designed* to
             * work, so amber on an untouched screen reads as a failure where
@@ -1071,8 +1137,7 @@ export function MemoryView({
             * warning colour tells them something they did not choose.
             */}
           <div class={hiddenMemoryNodeIds.size ? "memory-boundary attention" : "memory-boundary"} role="status">
-            <strong>{hiddenMemoryNodeIds.size ? "Bounded view · you hid nodes" : "Bounded relationship view"}</strong>
-            <span>{truncationCount ? `Showing ${graph.stats.nodeCount} of ${graph.stats.nodeCount + truncationCount} items — this view is bounded on purpose (${truncationCount} source/derived items exceeded bounds). ` : "Within derivation bounds. "}{graph.stats.isolatedNodeCount} isolated · max degree {graph.stats.maxDegree} · {hiddenMemoryNodeIds.size} hidden · rev {graph.revision.slice(-9)}.</span>
+            <span>{truncationCount ? `Graph limited to ${graph.stats.nodeCount} of ${graph.stats.nodeCount + truncationCount} items.` : "All items within graph limits."}{hiddenMemoryNodeIds.size ? ` You hid ${hiddenMemoryNodeIds.size}.` : ""}</span>
           </div>
           {/*
             * Hiding was a one-way door: the count was reported in a status
@@ -1128,7 +1193,7 @@ export function MemoryView({
                 * looks for what is currently true, and it was still there
                 * while the panel below already offered five nodes to press.
                 */}
-              <div class="panel-heading"><span id="memory-inspector-title">Relationship inspector</span><span>{selectedNode ? selectedNode.kind : "nothing selected"}</span></div>
+              <div class="panel-heading"><span id="memory-inspector-title" tabIndex={-1}>Relationship inspector</span><span>{selectedNode ? selectedNode.kind : "nothing selected"}</span></div>
               {selectedNode ? (
                 <div class="memory-node-detail">
                   <span class="eyebrow">{selectedNode.kind}</span>
@@ -1191,7 +1256,7 @@ export function MemoryView({
         onToggle={(event) => openIndex(event.currentTarget.open)}
       >
         <summary>
-          <span><Icon name="context" size={18} /><span><small>Revision-bound local materialization</small><strong>Index health, candidates, hits, and lineage</strong></span></span>
+          <span><Icon name="context" size={18} /><span><small>Workspace index</small><strong>Sources and index health</strong></span></span>
           <span class="memory-summary-meta">{workspace ? <><b>{files.length}</b><small>workspace source{files.length === 1 ? "" : "s"}</small></> : <small>Workspace unavailable</small>}<i aria-hidden="true" /></span>
         </summary>
         <div class="memory-disclosure-body">
@@ -1203,7 +1268,7 @@ export function MemoryView({
             <p class="memory-index-arrival" role="status">Opened from the Memory index destination. Search, this profile's records and the relationship graph are on this same page, above.</p>
           ) : null}
           {indexMounted ? workspace
-            ? <ContextView workspace={workspace} entries={files} embedded searchQuery={query} sharedSearch={memorySearch} renderProvenance={(subject, rows) => <ProvenanceChip subject={subject} rows={rows} />} onGenerationChange={setContextGeneration} detailExpanded={initialTab === "index"} onOpenFile={onOpenSource ? (path) => onOpenSource({ kind: "file", path }) : undefined} />
+            ? <ContextView workspace={workspace} entries={files} embedded searchQuery={query} sharedSearch={memorySearch} renderProvenance={(subject, rows) => <ProvenanceChip subject={subject} rows={rows} />} onGenerationChange={setContextGeneration} detailExpanded={initialTab === "index"} onOpenFile={onOpenSource ? (path, hit) => onOpenSource({ kind: "file", path, location: hit ? chunkLocations.get(hit.chunkId) : undefined }) : undefined} />
             : <section class="empty-state"><Icon name="context" /><h2>Index unavailable</h2><p>The browser workspace is not ready, so indexing did not start.</p></section>
             : <p class="memory-deferred-note" role="status">Open to load on-device indexing. Source files remain unchanged.</p>}
         </div>
@@ -1336,8 +1401,10 @@ type MemoryLaneView = Readonly<{
   closest?: string;
 }>;
 
-function FederatedMemorySearch({ state, graphMatchCount, onShowGraphMatches, onOpenSource, starters, onStart, onRetry, durability, recent, onForgetSearches }: Readonly<{
+function FederatedMemorySearch({ state, graphMatchCount, onShowGraphMatches, onOpenSource, starters, onStart, onRetry, durability, recent, onForgetSearches, browseFile, chunkLocations }: Readonly<{
   state: FederatedMemorySearchState;
+  browseFile: (hit: WorkspaceMemoryHit) => (() => void) | undefined;
+  chunkLocations: ReadonlyMap<string, EditorLocation>;
   graphMatchCount: number;
   onShowGraphMatches: () => void;
   onOpenSource?: MemoryViewProps["onOpenSource"];
@@ -1352,13 +1419,16 @@ function FederatedMemorySearch({ state, graphMatchCount, onShowGraphMatches, onO
 }>) {
   const result = state.result;
   const sessionId = result?.authority.sessionId;
-  const lanes: readonly MemoryLaneView[] = [
+  const lanes: MemoryLaneView[] = [
     conversationLane(result, sessionId, onOpenSource),
     profileLane(result, onOpenSource, durability),
-    workspaceLane(result, onOpenSource),
+    workspaceLane(result, onOpenSource, browseFile, chunkLocations),
   ];
   const total = lanes.reduce((sum, lane) => sum + lane.count, 0);
   const settled = Boolean(state.query) && !state.searching && Boolean(result);
+  // Preserve source priority among matches. In a single column two empty
+  // scopes could otherwise put the only actual hit below the first screen.
+  if (settled && total) lanes.sort((a, b) => Number(!a.count) - Number(!b.count));
   const failed = memorySearchFailed(state);
   return <section id="memory-results" class="memory-federated" aria-labelledby="memory-search-title">
     {/*
@@ -1388,14 +1458,16 @@ function FederatedMemorySearch({ state, graphMatchCount, onShowGraphMatches, onO
       * dead end below them becomes the one thing there is to do, built from
       * terms this page can already prove it holds.
       */}
+    {!state.query ? <div class="memory-scopes">{lanes.map((lane) =>
+      <span key={lane.id} title={lane.scope}>{lane.title}</span>)}</div> : null}
     {!state.query && (starters.length || recent.length)
       ? <MemoryStarters starters={starters} onStart={onStart} recent={recent} onForgetSearches={onForgetSearches} />
       : null}
     {settled && total === 0
       ? <MemoryNoMatchPanel query={state.query} lanes={lanes} graphMatchCount={graphMatchCount} onShowGraphMatches={onShowGraphMatches} />
-      : <div class="memory-result-lanes">
+      : state.query ? <div class="memory-result-lanes">
         {lanes.map((lane) => <MemorySearchLane key={lane.id} lane={lane} query={state.query} searching={state.searching} failed={failed} />)}
-      </div>}
+      </div> : null}
   </section>;
 }
 
@@ -1491,15 +1563,16 @@ function MemoryStarters({ starters, onStart, recent, onForgetSearches }: Readonl
         <>
           {/* Each chip still names the surface it was read from, on the chip
               itself, so the sentence no longer has to say it for all four. */}
-          <p>{recent.length ? "Or start from a term this page holds." : "Terms this page holds."}</p>
           <div>
+            <span>Try</span>
             {starters.map((starter) => (
               <button
                 key={starter.term}
                 type="button"
+                title={starter.origin}
                 aria-label={`Search memory for ${starter.term}, from this page's ${starter.origin}`}
                 onClick={() => onStart(starter.term)}
-              ><strong>{starter.term}</strong><small>{starter.origin}</small></button>
+              ><strong>{starter.term}</strong></button>
             ))}
           </div>
         </>
@@ -1548,11 +1621,10 @@ export function memoryOutcomeSentence(
  * Switching it off empties the corpus in the same write. "Off" that left the
  * excerpts sitting in storage would be a claim the file contradicts.
  */
-function AmbientRecallPanel({ workspace, expanded: initiallyExpanded }: Readonly<{
+function AmbientRecallPanel({ workspace }: Readonly<{
   workspace: WorkspacePort;
-  expanded: boolean;
 }>) {
-  const [expanded, setExpanded] = useState(initiallyExpanded);
+  const [expanded, setExpanded] = useState(false);
   const [document, setDocument] = useState<RecallDocument>();
   const [notice, setNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -1595,7 +1667,7 @@ function AmbientRecallPanel({ workspace, expanded: initiallyExpanded }: Readonly
   return (
     <details id="memory-ambient-recall" class="memory-disclosure" open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary>
-        <span><Icon name="memory" size={18} /><span><small>Ambient recall</small><strong>What your conversations can recall</strong></span></span>
+        <span><Icon name="memory" size={18} /><span><small>Ambient recall</small><strong>Conversation excerpts</strong></span></span>
         <span class="memory-summary-meta"><b>{document ? excerpts.length : "—"}</b><small>excerpt{excerpts.length === 1 ? "" : "s"}</small><i aria-hidden="true" /></span>
       </summary>
       <div class="memory-disclosure-body memory-records">
@@ -1647,9 +1719,7 @@ const AMBIENT_RECALL_LISTED = 12;
  * journal, the profile silo and the approval dock see exactly what the slash
  * command produced. What changes is only that a person can find them.
  */
-function MemoryRecords({ expanded: initiallyExpanded, page, error, commit, durability, profileName, onCommitted, onSearch }: Readonly<{
-  /** What the panel starts as. A phone gets the summary row and its count. */
-  expanded: boolean;
+function MemoryRecords({ page, error, commit, durability, profileName, onCommitted, onSearch }: Readonly<{
   page?: MemoryRecordPage;
   error?: string;
   commit?: MemoryViewProps["commitMemory"];
@@ -1659,7 +1729,7 @@ function MemoryRecords({ expanded: initiallyExpanded, page, error, commit, durab
   onCommitted: (change: MemoryChange) => void;
   onSearch: (query: string) => void;
 }>) {
-  const [expanded, setExpanded] = useState(initiallyExpanded);
+  const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState("");
   const [source, setSource] = useState(MEMORY_MANUAL_SOURCE);
   /** The change in flight, so exactly one control reports itself busy. */
@@ -1718,8 +1788,8 @@ function MemoryRecords({ expanded: initiallyExpanded, page, error, commit, durab
   return (
     <details id="memory-records" class="memory-disclosure" open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary>
-        <span><Icon name="memory" size={18} /><span><small>Explicit profile memory</small><strong>What {profileName} remembers</strong></span></span>
-        <span class="memory-summary-meta"><b>{page ? total : "—"}</b><small>record{total === 1 ? "" : "s"}</small><i aria-hidden="true" /></span>
+        <span><Icon name="memory" size={18} /><span><small>Profile notes</small><strong>What {profileName} remembers</strong></span></span>
+        <span class="memory-summary-meta"><b>{error ? "Unavailable" : page ? total : "—"}</b><small>record{total === 1 ? "" : "s"}</small><i aria-hidden="true" /></span>
       </summary>
       <div class="memory-disclosure-body memory-records">
         {commit ? (
@@ -1737,7 +1807,7 @@ function MemoryRecords({ expanded: initiallyExpanded, page, error, commit, durab
               id="memory-remember-content"
               rows={3}
               value={draft}
-              placeholder="Kyoto trial: DCAP quote freshness window was 300 seconds per the 2019 spec note."
+              placeholder="A decision, preference or fact to recall later…"
               aria-describedby="memory-remember-note"
               onInput={(event) => setDraft(event.currentTarget.value)}
             />
@@ -1746,7 +1816,7 @@ function MemoryRecords({ expanded: initiallyExpanded, page, error, commit, durab
               <input id="memory-remember-source" value={source} maxLength={120} onInput={(event) => setSource(event.currentTarget.value)} />
               <button class="small-button" type="submit" disabled={!draft.trim() || Boolean(busy)}>{busy === "remember" ? "Awaiting your decision…" : "Remember"}</button>
             </div>
-            <p id="memory-remember-note">Writes one record through the same approval-gated <code>update_memory</code> tool the slash command uses, into {profileName} only. {durability.detail}</p>
+            <p id="memory-remember-note">Only {profileName} can recall this note. {durability.detail}</p>
           </form>
         ) : null}
         <MemoryDuplicates
@@ -1771,7 +1841,7 @@ function MemoryRecords({ expanded: initiallyExpanded, page, error, commit, durab
         {notice ? <p class={notice.tone === "ok" ? "memory-records__notice" : "memory-records__notice attention"} role="status">{notice.text}</p> : null}
         {error ? <p class="memory-records__notice attention" role="alert">{error}</p> : null}
         {!error && page && records.length === 0
-          ? <p class="memory-records__empty">{profileName} has remembered nothing yet. Records written here are searched by the Active profile memory lane above and by the agent's own recall, and they are never visible to another profile.</p>
+          ? <p class="memory-records__empty">{profileName} has remembered nothing yet. Add a note to find it here and in search.</p>
           : null}
         {records.length ? (
           <>
@@ -1972,7 +2042,8 @@ function profileLane(result: FederatedMemoryResult | undefined, onOpenSource: Me
   });
 }
 
-function workspaceLane(result: FederatedMemoryResult | undefined, onOpenSource: MemoryViewProps["onOpenSource"]): MemoryLaneView {
+function workspaceLane(result: FederatedMemoryResult | undefined, onOpenSource: MemoryViewProps["onOpenSource"],
+  browseFile: (hit: WorkspaceMemoryHit) => (() => void) | undefined, chunkLocations: ReadonlyMap<string, EditorLocation>): MemoryLaneView {
   const group = result?.groups[2];
   const allHits = group?.hits ?? [];
   /*
@@ -1990,11 +2061,15 @@ function workspaceLane(result: FederatedMemoryResult | undefined, onOpenSource: 
   const weak = allHits.filter((hit) => hit.confidence === "weak");
   const generation = group?.generationDigest ?? "";
   const suppressed = group?.duplicatesSuppressed ?? 0;
+  const bm25 = group?.ranking.startsWith("BM25");
+  const source = (hit: WorkspaceMemoryHit) => ({
+    label: "Open in editor", target: { kind: "file" as const, path: hit.path, location: chunkLocations.get(hit.chunkId) },
+  });
   return Object.freeze({
     id: "workspace",
     title: "Workspace & sources",
     count: hits.length,
-    scope: "The on-device workspace index.",
+    scope: bm25 ? "BM25 · exact terms in the workspace." : "Hybrid · BM25 and local vectors.",
     closest: weak[0] ? `${workspaceBaseName(weak[0].path)} (${weak[0].score.toFixed(3)})` : undefined,
     belowFloor: weak.length ? <MemoryBelowFloor count={weak.length}>{weak.map((hit) => (
       <MemoryHit
@@ -2003,14 +2078,14 @@ function workspaceLane(result: FederatedMemoryResult | undefined, onOpenSource: 
         text={hit.text}
         subject={workspaceBaseName(hit.path)}
         caution={`Dense ${hit.denseScore.toFixed(3)} · Lexical ${hit.lexicalScore.toFixed(3)} · Combined ${hit.score.toFixed(3)}. ${hit.weakBecause ?? ""}`}
-        open={{ label: "Open in editor", target: { kind: "file", path: hit.path } }}
+        open={source(hit)}
         onOpenSource={onOpenSource}
-        citation={workspaceCitation(hit)}
+        citation={workspaceCitation(hit, chunkLocations.get(hit.chunkId))}
         provenance={workspaceHitProvenance(hit, generation)}
       />
     ))}</MemoryBelowFloor> : undefined,
     searched: group
-      ? `searched the hybrid workspace index at generation ${provenanceTail(generation)}, completed in ${group.durationMs.toFixed(2)} ms.`
+      ? `searched the ${bm25 ? "BM25" : "hybrid"} workspace index at generation ${provenanceTail(generation)}, completed in ${group.durationMs.toFixed(2)} ms.`
       : "searched the hybrid workspace index for this generation.",
     provenance: Object.freeze([
       provenanceNote(group?.ranking ?? "hybrid score within this corpus only; never comparable across groups"),
@@ -2029,9 +2104,10 @@ function workspaceLane(result: FederatedMemoryResult | undefined, onOpenSource: 
       title={hit.path}
       text={hit.text}
       subject={workspaceBaseName(hit.path)}
-      open={{ label: "Open in editor", target: { kind: "file", path: hit.path } }}
+      open={source(hit)}
+      browse={browseFile(hit)}
       onOpenSource={onOpenSource}
-      citation={workspaceCitation(hit)}
+      citation={workspaceCitation(hit, chunkLocations.get(hit.chunkId))}
       provenance={workspaceHitProvenance(hit, generation)}
     />),
   });
@@ -2046,8 +2122,8 @@ function workspaceHitProvenance(hit: WorkspaceMemoryHit, generation: string): re
     // the chip points at it instead of printing it a second time.
     provenanceInherited("Path", hit.path, "this result's title"),
     provenanceFact("Chunk index", String(hit.chunkIndex)),
-    provenanceFact("Scores", `Dense ${hit.denseScore.toFixed(3)} · Lexical ${hit.lexicalScore.toFixed(3)} · Combined ${hit.score.toFixed(3)}`),
-    provenanceNote("72% deterministic dense score · 28% lexical overlap. Scores are comparable inside this corpus only."),
+    provenanceFact("Scores", hit.ranking === "bm25" ? "BM25 " + hit.score.toFixed(3) : `Dense ${hit.denseScore.toFixed(3)} · Lexical ${hit.lexicalScore.toFixed(3)} · Combined ${hit.score.toFixed(3)}`),
+    provenanceNote(hit.ranking === "bm25" ? "BM25 only. Dense vectors were not scored." : "72% dense score · 28% BM25. Scores are comparable inside this corpus only."),
     ...(hit.confidence === "weak" ? [provenanceNote(hit.weakBecause ?? "This row ranked below the confidence floor.", "caution")] : []),
     provenanceDigest("Revision", hit.revision),
     provenanceDigest("Content digest", hit.contentDigest),
@@ -2096,9 +2172,11 @@ export function formatMemoryCitation(text: string, source: readonly string[]): s
   return `> ${quote.replaceAll("\n", "\n> ")}\n— ${[...parts, ...bound].join(" · ")}`;
 }
 
-function workspaceCitation(hit: WorkspaceMemoryHit): string {
-  return formatMemoryCitation(hit.text, [
-    hit.path,
+function workspaceCitation(hit: WorkspaceMemoryHit, location?: EditorLocation): string {
+  // Cite from the matching line, not an unrelated opening of a long chunk.
+  const quote = location ? hit.text.slice(hit.text.lastIndexOf("\n", location.matchOffset - 1) + 1) : hit.text;
+  return formatMemoryCitation(quote, [
+    location ? hit.path + ":" + location.line : hit.path,
     `chunk ${hit.chunkIndex}`,
     `revision ${hit.revision}`,
     hit.contentDigest,
@@ -2114,7 +2192,7 @@ function workspaceCitation(hit: WorkspaceMemoryHit): string {
  * reader could neither see nor undo. Here the whole record is in the DOM, the
  * clamp is visual, and the expander states the length it is hiding.
  */
-function MemoryHit({ title, recordedAt, text, subject, open, onOpenSource, provenance, caution, citation, actions }: Readonly<{
+function MemoryHit({ title, recordedAt, text, subject, open, onOpenSource, provenance, caution, citation, actions, browse }: Readonly<{
   title: string;
   recordedAt?: string;
   text: string;
@@ -2126,14 +2204,46 @@ function MemoryHit({ title, recordedAt, text, subject, open, onOpenSource, prove
   caution?: string;
   /** The pasteable quote-plus-lineage this row is worth citing as. */
   citation?: string;
+  browse?: () => void;
   /** Verbs only the owning surface has — the record list's Forget lives here. */
   actions?: ComponentChildren;
 }>) {
   const [expanded, setExpanded] = useState(false);
-  const bounded = text.length > MEMORY_HIT_PREVIEW_CHARACTERS;
+  const location = open?.target.kind === "file" ? open.target.location : undefined;
+  const start = location ? Math.max(text.lastIndexOf("\n", location.matchOffset - 1) + 1, location.matchOffset - 48) : 0;
+  const end = location ? Math.min(text.length, location.matchOffset + location.length + 140) : text.length;
+  const bounded = text.length > MEMORY_HIT_PREVIEW_CHARACTERS || start > 0 || end < text.length;
   const destination = open && (onOpenSource || open.target.kind === "message") ? open : undefined;
+  const [copyNotice, setCopyNotice] = useState("");
+  useEffect(() => {
+    if (!copyNotice) return;
+    const timer = window.setTimeout(() => setCopyNotice(""), 2_000);
+    return () => window.clearTimeout(timer);
+  }, [copyNotice]);
+  const visit = () => {
+    if (destination && onOpenSource) onOpenSource(destination.target);
+    else if (destination?.target.kind === "message") window.location.hash = "#chat";
+  };
+  const write = memoryClipboard(setCopyNotice);
+  const copy = citation && write ? () => write(citation, "Citation") : undefined;
+  const copied = copyNotice === "Citation copied";
+  const toggle = () => setExpanded((value) => !value);
+  const menu = (): ContextAction[] => {
+    const items: ContextAction[] = [];
+    if (destination) items.push({ label: destination.label + (location ? " · line " + location.line : ""), run: visit });
+    if (browse) items.push({ label: "Browse relationships", run: browse });
+    if (write && text) items.push({ label: bounded ? "Copy full text" : "Copy text", run: () => write(text, "Text") });
+    if (copy) items.push({ label: "Copy citation", run: copy });
+    if (write && open?.target.kind === "file") {
+      const path = open.target.path;
+      items.push({ label: location ? "Copy path and line" : "Copy path",
+        run: () => write(location ? `${path}:${location.line}` : path, "Path") });
+    }
+    if (bounded) items.push({ label: expanded ? "Show less" : "Show the full record", run: toggle });
+    return items;
+  };
   return (
-    <article class="memory-hit">
+    <article class="memory-hit" data-source-line={location?.line} {...contextActions(menu, citation)}>
       <header>
         <strong>{title}</strong>
         {recordedAt ? <time dateTime={recordedAt}>{formatRecordedAt(recordedAt)}</time> : null}
@@ -2141,22 +2251,24 @@ function MemoryHit({ title, recordedAt, text, subject, open, onOpenSource, prove
           <button
             class="memory-hit__open"
             type="button"
-            onClick={() => {
-              if (onOpenSource) { onOpenSource(destination.target); return; }
-              // The searched journal *is* the live conversation, so this
-              // destination is reachable from this file. Every other kind
-              // needs the workspace reader the shell owns.
-              if (destination.target.kind === "message") window.location.hash = "#chat";
-            }}
+            {...contextActions(menu, citation)}
+            onClick={visit}
           >{destination.label}</button>
         ) : null}
-        {citation ? <MemoryCitationButton citation={citation} subject={subject} /> : null}
+        {copy ? <button class="memory-hit__cite" type="button"
+          aria-label={copied ? `Citation for ${subject} copied` : `Copy a citation for ${subject}: the quoted text with its source, revision and digest`}
+          onClick={copy}>{copied ? "Citation copied" : "Copy citation"}</button> : null}
+        {browse ? <button class="memory-hit__related" type="button" onClick={browse}>Browse relationships</button> : null}
         {actions}
       </header>
+      {copyNotice && !copied ? <small role="status">{copyNotice}</small> : null}
       {caution ? <p class="memory-hit__caution">{caution}</p> : null}
-      <p class="memory-hit__text" data-expanded={expanded ? "true" : "false"}>{text}</p>
+      {location ? <small class="memory-hit__line">{location.kind === "passage" ? "Passage starts at line " : "Line "}{location.line}</small> : null}
+      <p class="memory-hit__text" data-expanded={expanded ? "true" : "false"}>{location && !expanded
+        ? <>{start ? "…" : ""}{text.slice(start, location.matchOffset)}<mark>{text.slice(location.matchOffset, location.matchOffset + location.length)}</mark>{text.slice(location.matchOffset + location.length, end)}{end < text.length ? "…" : ""}</>
+        : text}</p>
       {bounded ? (
-        <button class="memory-hit__more" type="button" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
+        <button class="memory-hit__more" type="button" aria-expanded={expanded} onClick={toggle}>
           {expanded ? "Show less" : `Show the full record (${text.length.toLocaleString()} chars)`}
         </button>
       ) : null}
@@ -2165,32 +2277,18 @@ function MemoryHit({ title, recordedAt, text, subject, open, onOpenSource, prove
   );
 }
 
-/**
- * Copy, or nothing — the same rule `provenance-chip`'s field copier follows.
- *
- * Not imported from it: that component's copier is private to the chip, and a
- * control that silently fails where the Clipboard API is absent is worse than
- * no control at all, so the rule is what travels rather than the code.
- */
-function MemoryCitationButton({ citation, subject }: Readonly<{ citation: string; subject: string }>) {
-  const [copied, setCopied] = useState(false);
+// Both the button and context menu must disappear without a writable clipboard.
+function memoryClipboard(notify: (message: string) => void) {
   if (typeof navigator === "undefined" || !navigator.clipboard) return null;
-  return (
-    <button
-      class="memory-hit__cite"
-      type="button"
-      aria-label={copied ? `Citation for ${subject} copied` : `Copy a citation for ${subject}: the quoted text with its source, revision and digest`}
-      onClick={() => {
-        void navigator.clipboard.writeText(citation).then(
-          () => {
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1_600);
-          },
-          () => setCopied(false),
-        );
-      }}
-    >{copied ? "Citation copied" : "Copy citation"}</button>
-  );
+  if (typeof navigator.clipboard.writeText !== "function") return null;
+  return async (value: string, kind: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      notify(kind + " copied");
+    } catch {
+      notify("Could not copy to the clipboard.");
+    }
+  };
 }
 
 /**
@@ -2296,6 +2394,7 @@ function effectiveSkillIds(profile: ProfileRevision, catalog: ProfileCatalog): s
 export function memoryNodeDestination(
   node: MemoryGraphNode,
   onOpenSource: MemoryViewProps["onOpenSource"],
+  locations?: ReadonlyMap<string, EditorLocation>,
 ): Readonly<{ label: string; target: MemorySourceTarget }> | undefined {
   if (!onOpenSource) return undefined;
   if (node.kind === "message" || node.kind === "session") {
@@ -2306,6 +2405,8 @@ export function memoryNodeDestination(
   }
   if (node.kind === "workspace-file") {
     const path = node.metadata.path;
+    const location = typeof path === "string" ? locations?.get(path) : undefined;
+    if (location) return { label: "Open in editor · line " + location.line, target: { kind: "file", path: location.path, location } };
     return typeof path === "string" && path
       ? Object.freeze({ label: "Open in editor", target: Object.freeze({ kind: "file" as const, path }) })
       : undefined;
@@ -2349,7 +2450,9 @@ function formatGraphDensity(graph: MemoryRelationshipGraph): string {
 }
 
 function scrollToMemorySection(id: string): void {
-  document.getElementById(id)?.scrollIntoView({ block: "start" });
+  const section = document.getElementById(id);
+  section?.querySelector("summary")?.focus({ preventScroll: true });
+  section?.scrollIntoView({ block: "start" });
 }
 
 /**

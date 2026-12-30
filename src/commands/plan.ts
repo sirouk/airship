@@ -10,7 +10,9 @@ import type { SlashCommandPlan } from "./types";
 export function planSlashCommand(input: string, registry: SlashCommandRegistry): SlashCommandPlan {
   let lexed;
   try {
-    lexed = tokenizeSlashInput(input);
+    // The demo owns unregistered /eval. A Lisp quote is syntax, not a
+    // shell delimiter. Keep unknown-command routing and size/control checks.
+    lexed = tokenizeSlashInput(input, input.startsWith("/eval ") && !registry.resolve("eval") ? "eval" : undefined);
   } catch (error) {
     return syntaxFailure(error);
   }

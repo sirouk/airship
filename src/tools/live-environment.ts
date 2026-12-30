@@ -19,19 +19,16 @@ const PROVIDER_DIRECTORY_LABEL = "Inference provider directory";
 const STORAGE_AUTHORITY_ID = "storage-authority";
 const STORAGE_AUTHORITY_LABEL = "Durability authority";
 
-export type LiveEnvironmentSupplement = Readonly<{
-  providers?: readonly LiveEnvironmentEntry[];
-  storage?: readonly LiveEnvironmentEntry[];
-  extension?: readonly LiveEnvironmentEntry[];
-  limitations?: readonly string[];
-}>;
+type CapturedSupplement = Pick<LiveEnvironmentObservation, "agent" | "providers" | "storage" | "extension" | "limitations">;
+export type LiveEnvironmentSupplement = Partial<CapturedSupplement>;
 
 /** Credential-free App seam for authorities the standard tool bundle does not own. */
 export type LiveEnvironmentSupplementSource = (
   request: LiveEnvironmentCaptureRequest,
 ) => LiveEnvironmentSupplement | Promise<LiveEnvironmentSupplement>;
 
-type LiveEnvironmentContextRuntime = Pick<ClientContextRuntime, "refreshNow" | "getState">;
+type LiveEnvironmentContextRuntime = Pick<ClientContextRuntime, "refreshNow" | "getState">
+  & Partial<Pick<ClientContextRuntime, "getSemanticState">>;
 
 export function createToolLiveEnvironmentProvider(options: Readonly<{
   contextRuntime: LiveEnvironmentContextRuntime;
@@ -77,6 +74,7 @@ export function createToolLiveEnvironmentProvider(options: Readonly<{
       }
       return Object.freeze({
         capturedAt: (options.now?.() ?? new Date()).toISOString(),
+        agent: supplementResult.agent,
         browser: Object.freeze(browser),
         execution: executionEntries(options.execution?.()),
         providers: supplementResult.providers,
@@ -92,7 +90,7 @@ export function createToolLiveEnvironmentProvider(options: Readonly<{
 async function captureSupplement(
   source: LiveEnvironmentSupplementSource | undefined,
   request: LiveEnvironmentCaptureRequest,
-): Promise<Required<LiveEnvironmentSupplement>> {
+): Promise<CapturedSupplement> {
   if (!source) {
     return Object.freeze({
       providers: Object.freeze([notObservedEntry(
@@ -123,6 +121,7 @@ async function captureSupplement(
     if (supplement.storage === undefined) unobserved.push("storage authority");
     if (supplement.extension === undefined) unobserved.push("extension bridge");
     return Object.freeze({
+      agent: supplement.agent,
       providers: Object.freeze(supplement.providers === undefined
         ? [notObservedEntry(PROVIDER_DIRECTORY_ID, PROVIDER_DIRECTORY_LABEL, "The App source did not observe provider-directory state for this turn.")]
         : [...supplement.providers]),
@@ -236,6 +235,10 @@ async function observeWorkspaceIndex(
     signal.throwIfAborted();
     const generation = await runtime.refreshNow();
     signal.throwIfAborted();
+    const semantic = runtime.getSemanticState?.();
+    const backend = generation.lineage.embeddingPosture !== "local-semantic" ? "BM25 + bootstrap hashing; no semantic acceleration"
+      : semantic?.phase === "ready" && semantic.backend ? "BM25 + local semantic on " + semantic.backend
+      : "BM25 + local semantic; backend not observed";
     return Object.freeze({
       state: "ready",
       generationDigest: generation.lineage.generationDigest,
@@ -244,7 +247,7 @@ async function observeWorkspaceIndex(
       embeddingPosture: generation.lineage.embeddingPosture,
       indexedFiles: generation.candidateStats.byStatus.indexed,
       chunks: generation.chunkStats.total,
-      detail: `The client refreshed generation ${generation.lineage.generationDigest}; ${String(generation.candidateStats.byStatus.indexed)} files produced ${String(generation.chunkStats.total)} searchable chunks.`,
+      detail: `The client refreshed generation ${generation.lineage.generationDigest}; ${String(generation.candidateStats.byStatus.indexed)} files produced ${String(generation.chunkStats.total)} searchable chunks. ${backend}.`,
     });
   } catch (error) {
     signal.throwIfAborted();

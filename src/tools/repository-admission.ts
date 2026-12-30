@@ -18,6 +18,7 @@ import {
  */
 export async function importAndAdmitGithubRepository(options: Readonly<{
   repository: string;
+  githubRepositoryId?: number;
   ref?: string;
   destination?: string;
   maxFiles?: number;

@@ -97,7 +97,7 @@ test("a second conversation starts, answers and settles while the first still ho
   await expect(approvalDialog(page)).toBeVisible({ timeout: 20_000 });
   const alphaUrl = page.url();
   // The conversation on screen still interrupts, and now says which one it is.
-  await expect(approvalDialog(page).locator(".eyebrow")).toHaveText(/General conversation/u);
+  await expect(approvalDialog(page).locator(".eyebrow")).toHaveText(/Echo conversation/u);
 
   // Rename used to throw "Wait for the current turn to finish"; a rename is a
   // journal record about the conversation, never a claim on its turn.

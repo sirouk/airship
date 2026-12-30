@@ -2,6 +2,7 @@ import { capabilityTierDetail, capabilityTierLabel, type CapabilityTier } from "
 import type { SessionPresentationMarker } from "./session-message-presentation";
 import { densityAllows, usePresentationDensity } from "../density";
 import { DeferredRunDetails } from "./deferred-run-details";
+import { Icon } from "../icons";
 
 /**
  * What an empty conversation says, in one place.
@@ -21,11 +22,9 @@ import { DeferredRunDetails } from "./deferred-run-details";
  */
 
 /** Verbatim from `.chat-live-guidance`, line 1. */
-export const TRANSCRIPT_INTRO_CAPABILITY_LINE = "Workspace, editor, terminal and Git work right now.";
+export const TRANSCRIPT_INTRO_CAPABILITY_LINE = "Use the editor and Git without a model.";
 /** Verbatim from `.chat-live-guidance`, line 2. Rendered only while it is true. */
-export const TRANSCRIPT_INTRO_DEMO_LINE = "Chat needs a model provider; this composer is a deterministic demo.";
-/** The welcome message's residue after deduplication against the two lines above. */
-export const TRANSCRIPT_INTRO_RUNTIME_LINE = "The edge runtime is ready in this tab, with no account.";
+export const TRANSCRIPT_INTRO_DEMO_LINE = "Demo replies · Connect a model for live chat.";
 
 /**
  * What Airship is, before a person types anything.
@@ -44,7 +43,7 @@ export const TRANSCRIPT_INTRO_RUNTIME_LINE = "The edge runtime is ready in this 
  * the same class of answer as "what will persist".
  */
 export const TRANSCRIPT_INTRO_WHAT_LINE =
-  "Airship runs in your browser. There is no Airship server and no account to create.";
+  "Airship runs in your browser. No Airship server, no account required.";
 
 /**
  * The seed message's body, which the three lines above now say between them.
@@ -91,7 +90,7 @@ export function transcriptIntroNote(
  * decision, it was simply only ever reachable after the loss.
  */
 export const TRANSCRIPT_INTRO_UNSAVED_LINE =
-  "This conversation is not being saved. It lives in this tab's memory, and closing or reloading the page releases it.";
+  "This chat clears on reload.";
 
 export type TranscriptIntroProps = Readonly<{
   /**
@@ -106,6 +105,8 @@ export type TranscriptIntroProps = Readonly<{
   unsaved?: boolean;
   /** Present with `unsaved`; the one gesture from the fact to the remedy. */
   onKeepConversations?(): void;
+  onWorkspace(): void;
+  onTerminal(): void;
   tier?: CapabilityTier;
   onOpenCapabilities(): void;
 }>;
@@ -115,6 +116,8 @@ export function TranscriptIntro({
   demo,
   unsaved = false,
   onKeepConversations,
+  onWorkspace,
+  onTerminal,
   tier,
   onOpenCapabilities,
 }: TranscriptIntroProps) {
@@ -128,10 +131,11 @@ export function TranscriptIntro({
    */
   const density = usePresentationDensity();
   const full = densityAllows("commentary", density);
-  if (!full && !note && !unsaved && !demo) return null;
   return (
     <section class="transcript-intro" aria-label="About this conversation">
       <div class="transcript-intro__copy">
+        <div class="launch-mark" aria-hidden="true"><Icon name="airship" size={50} /></div>
+        <h2>What are we building?</h2>
         {/* First, because it is the question a newcomer asks first. Held to the
             same two states that already decide whether this component says
             anything at minimal density: nothing kept yet, or no provider yet.
@@ -141,6 +145,18 @@ export function TranscriptIntro({
             that asserts what the lead mounts stays unambiguous. */}
         {unsaved || demo ? <p class="transcript-intro__what">{TRANSCRIPT_INTRO_WHAT_LINE}</p> : null}
         {note ? <p class="transcript-intro__note">{note}</p> : null}
+        {full ? (
+          <p class="transcript-intro__lead">
+            <strong>{TRANSCRIPT_INTRO_CAPABILITY_LINE}</strong>
+            {demo ? ` ${TRANSCRIPT_INTRO_DEMO_LINE}` : null}
+          </p>
+        ) : demo ? (
+          <p class="transcript-intro__lead">{TRANSCRIPT_INTRO_DEMO_LINE}</p>
+        ) : null}
+        <div class="launch-tools">
+          <button type="button" onClick={onWorkspace}><Icon name="workspace" />Open workspace</button>
+          <button type="button" onClick={onTerminal}><Icon name="terminal" />Terminal</button>
+        </div>
         {unsaved ? (
           <p class="transcript-intro__unsaved">
             {TRANSCRIPT_INTRO_UNSAVED_LINE}
@@ -151,15 +167,6 @@ export function TranscriptIntro({
             ) : null}
           </p>
         ) : null}
-        {full ? (
-          <p class="transcript-intro__lead">
-            <strong>{TRANSCRIPT_INTRO_CAPABILITY_LINE}</strong>
-            {demo ? ` ${TRANSCRIPT_INTRO_DEMO_LINE}` : null}
-          </p>
-        ) : demo ? (
-          <p class="transcript-intro__lead">{TRANSCRIPT_INTRO_DEMO_LINE}</p>
-        ) : null}
-        {full ? <p class="transcript-intro__runtime">{TRANSCRIPT_INTRO_RUNTIME_LINE}</p> : null}
       </div>
       {full && tier ? (
         <button

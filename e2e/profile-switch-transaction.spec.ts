@@ -75,12 +75,12 @@ test("A → B → A publishes authority and identity together and never reports 
   await expect(page.locator(".app-shell")).toHaveAttribute("data-active-profile", "general");
   expect(await expectCoherentCockpit(page)).toBe("general");
 
-  await switchProfile(page, /Research/u);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(/Research profile/u);
+  await switchProfile(page, /^Trace$/u);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(/Trace profile/u);
   expect(await expectCoherentCockpit(page)).toBe("research");
 
-  await switchProfile(page, /General/u);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(/General profile/u);
+  await switchProfile(page, /^Echo$/u);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(/Echo profile/u);
   expect(await expectCoherentCockpit(page)).toBe("general");
 
   // The status line is the only place a switch can report itself, so a clean
@@ -111,7 +111,7 @@ test("a switch asked for during a switch is handled, not dropped", async ({ page
    * The two options are resolved as role locators and only then handed to one
    * `evaluate`. `MenuSelect` used to put `aria-label` on each option; options
    * are now named from their own contents, with the description moved to
-   * `aria-describedby` so a reader hears "Research" and not a whole sentence.
+   * `aria-describedby` so a reader hears "Trace" and not a whole sentence.
    * Reading `aria-label` off the DOM therefore matched nothing, both clicks
    * were silently skipped by an `?.`, and the journey asserted on a cockpit no
    * switch had ever been asked of — it "passed" the coherence check with
@@ -122,15 +122,15 @@ test("a switch asked for during a switch is handled, not dropped", async ({ page
    * concurrency assertion into a no-op.
    */
   const [research, developer] = await Promise.all([
-    listbox.getByRole("option", { name: /^Research/u }).elementHandle(),
-    listbox.getByRole("option", { name: /^Developer/u }).elementHandle(),
+    listbox.getByRole("option", { name: "Trace", exact: true }).elementHandle(),
+    listbox.getByRole("option", { name: "Forge", exact: true }).elementHandle(),
   ]);
   await page.evaluate(([first, second]) => {
     first.click();
     second.click();
   }, [research!, developer!] as const);
 
-  // `builder-systems` is Developer's shipped id — the name changed, the id was
+  // `builder-systems` is Forge's shipped id — the name changed, the id was
   // kept so pinned sessions and persisted profile history still resolve.
   const settled = await expectCoherentCockpit(page);
   expect(["research", "builder-systems"]).toContain(settled);

@@ -14,12 +14,10 @@ test("disconnected Chat keeps local commands live and offers one clear inference
      this is the journey that reads them. */
   await setProfilePresentationDensity(page, "Balanced");
   await page.goto("/#chat");
-  // The 42px band is deleted; both of its sentences render verbatim in the
-  // transcript intro, which is where an empty conversation says what it
-  // can and cannot do. Same strings, same test.
   const guidance = page.locator(".transcript-intro");
-  await expect(guidance).toContainText("Workspace, editor, terminal and Git work right now");
-  await expect(guidance).toContainText("needs a model provider");
+  await expect(guidance.getByRole("button", { name: "Open workspace" })).toBeVisible();
+  await expect(guidance.getByRole("button", { name: "Terminal" })).toBeVisible();
+  await expect(guidance).toContainText(/demo.*connect a model/iu);
 
   await page.getByRole("combobox", { name: "Message Airship" }).fill("/help");
   await page.getByRole("button", { name: "Send message" }).click();
@@ -55,8 +53,19 @@ test("Capabilities states that runtime activation is provider-independent", asyn
   const about = page.getByRole("button", { name: /^About Capabilities\./u });
   await expect(about).toHaveAccessibleName(/what this view does/u);
   await about.click();
+  // Escape in the first animation frame. A passive-effect listener installs
+  // too late for this lifecycle edge; the layout-effect listener does not.
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      resolve();
+    });
+  }));
+  await expect(about).toHaveAttribute("aria-expanded", "false");
+  await about.click();
   await expect(page.getByText("No inference provider is required for local activation.", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
+  await expect(about).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByText(/Every effect still follows the active approval policy/u)).toBeVisible();
   await page.getByRole("button", { name: "Browse slash tools" }).click();
   await expect(page).toHaveURL(/#chat\/[^/?#]+$/);

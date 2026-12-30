@@ -6,6 +6,7 @@ import type {
 } from "../../core/contracts";
 import { buildOpenAiPayload, OpenAiStreamAssembler } from "../openai-wire/chat";
 import { BoundedSseParser, type SseMessage } from "../openai-wire/sse";
+import { abortable } from "../abortable";
 import type { MemoryCredential } from "./contracts";
 import {
   LocalProviderError,
@@ -84,7 +85,7 @@ export class LocalOpenAiTransport implements InferenceTransport {
     const lifetime = timeoutSignal(
       externalSignal,
       this.totalTimeoutMs,
-      `The local model did not finish this answer within its ${describeBudget(this.totalTimeoutMs)} limit.`
+      `The local model timed out after its ${describeBudget(this.totalTimeoutMs)} limit.`
       + " Anything already shown is what arrived; nothing was cancelled by you.",
     );
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -111,7 +112,7 @@ export class LocalOpenAiTransport implements InferenceTransport {
         ));
       }
 
-      const response = await this.fetchImpl(url, {
+      const response = await abortable(lifetime.signal, () => this.fetchImpl(url, {
         method: "POST",
         headers,
         body: serialized,
@@ -121,7 +122,7 @@ export class LocalOpenAiTransport implements InferenceTransport {
         redirect: "error",
         referrerPolicy: "no-referrer",
         signal: lifetime.signal,
-      });
+      }));
       if (!response.ok) {
         throw new LocalProviderError(providerDiagnostic(
           "http",
@@ -154,7 +155,7 @@ export class LocalOpenAiTransport implements InferenceTransport {
 
       for (;;) {
         if (lifetime.signal.aborted) throw lifetime.signal.reason;
-        const { value, done } = await readChunk(streamReader);
+        const { value, done } = await abortable(lifetime.signal, () => readChunk(streamReader));
         if (done) break;
         totalBytes += value.byteLength;
         if (totalBytes > this.maxStreamBytes) {
@@ -171,6 +172,7 @@ export class LocalOpenAiTransport implements InferenceTransport {
           if (event === DONE) sawDone = true;
           else yield event;
         }
+        if (sawDone) break;
       }
       for (const event of consumeSse(
         parser.push(decoder.decode(), true),
@@ -180,7 +182,7 @@ export class LocalOpenAiTransport implements InferenceTransport {
         if (event === DONE) sawDone = true;
         else yield event;
       }
-      if (!sawDone && !assembler.hasFinishReason) {
+      if (!assembler.hasFinishReason) {
         throw invalidStream("The local inference stream ended before a completion marker.");
       }
       const final = assembler.finalize();
@@ -192,6 +194,11 @@ export class LocalOpenAiTransport implements InferenceTransport {
       }
       if (error instanceof LocalProviderError) throw error;
       if (isWireParserError(error)) {
+        if (error.code === "sse-truncated") {
+          throw new LocalProviderError(providerDiagnostic(
+            "stream-interrupted", "The local reply ended early. Check the model server and review prior work before retrying.",
+          ));
+        }
         const code = error.code === "sse-limit" ? "response-too-large" : "invalid-payload";
         throw new LocalProviderError(providerDiagnostic(
           code,
@@ -208,7 +215,10 @@ export class LocalOpenAiTransport implements InferenceTransport {
       }
       throw new LocalProviderError(directFetchDiagnostic(error), { cause: error });
     } finally {
-      await reader?.cancel().catch(() => undefined);
+      if (reader) {
+        void reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+      }
       lifetime.dispose();
     }
   }

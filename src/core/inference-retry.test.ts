@@ -9,6 +9,7 @@ import {
   parseRetryAfterMs,
   retryWaitMs,
   withInferenceRetry,
+  waitForNetwork,
   type InferenceRetryPolicy,
 } from "./inference-retry";
 
@@ -16,6 +17,17 @@ import {
 const IMMEDIATE: InferenceRetryPolicy = { maxAttempts: 3, baseDelayMs: 0, maxDelayMs: 0 };
 
 describe("withInferenceRetry", () => {
+  it("resumes a stalled connection on network return and allows Stop while offline", async () => {
+    const controller = new AbortController();
+    const network = new EventTarget();
+    const waiting = waitForNetwork(network, controller.signal);
+    network.dispatchEvent(new Event("online"));
+    await expect(waiting).resolves.toBeUndefined();
+    const cancelled = waitForNetwork(network, controller.signal);
+    controller.abort();
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    await expect(waitForNetwork(network, new AbortController().signal, 1)).resolves.toBeUndefined();
+  });
   it("redelivers a rate-limited request until the provider answers", async () => {
     const delegate = scriptedTransport([
       httpFailure(429),
@@ -147,19 +159,17 @@ describe("retry classification", () => {
     expect(namedTransportFailure("not an error")).toBeUndefined();
   });
 
-  it("retries carriage failures and refuses content verdicts", () => {
-    // `cors-or-private-network-access` is the local lane's spelling of
-    // `network-or-cors`; a local model server that drops the connection is the
-    // same carriage failure as a cloud one that does.
+  it("retries setup interruptions and explicit refusals, never ambiguous delivery", () => {
+    expect(isRetryableTransportFailure({ code: "setup-interrupted" })).toBe(true);
     for (const code of [
+      "offline", // Can be observed only after the local POST lost its reply.
       "network-or-cors",
       "cors-or-private-network-access",
-      "offline",
       "timeout",
       "stream-truncated",
       "stream-interrupted",
     ]) {
-      expect(isRetryableTransportFailure({ code })).toBe(true);
+      expect(isRetryableTransportFailure({ code })).toBe(false);
     }
     for (const code of ["invalid-response", "tool-call-invalid", "cancelled", "bridge-unavailable"]) {
       expect(isRetryableTransportFailure({ code })).toBe(false);
@@ -167,7 +177,9 @@ describe("retry classification", () => {
     expect(isRetryableTransportFailure({ code: "http" })).toBe(false);
     expect(isRetryableTransportFailure({ code: "http", status: 408 })).toBe(true);
     expect(isRetryableTransportFailure({ code: "http", status: 404 })).toBe(false);
-    expect(isRetryableTransportFailure({ code: "http", status: 500 })).toBe(true);
+    for (const status of [500, 502, 504]) {
+      expect(isRetryableTransportFailure({ code: "http", status })).toBe(false);
+    }
     expect(isRetryableTransportFailure({ code: "http", status: 600 })).toBe(false);
   });
 });

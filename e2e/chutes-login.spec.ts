@@ -1,0 +1,122 @@
+import { createServer, get } from "node:http";
+import { once } from "node:events";
+import { chromium, expect, test, type Browser } from "@playwright/test";
+import { chutesLogin } from "../scripts/chutes-preview.mjs";
+
+const origin = "http://localhost:4173";
+const callback = origin + "/auth/chutes/callback";
+const client = "cid_airship_test_only";
+const access = "cak_fixture_grant";
+
+test("local Chutes sign-in cancels, handles denied consent and pins the authorized model", async ({ baseURL, viewport, isMobile, hasTouch }) => {
+  const calls: string[] = [];
+  let grants = 0;
+  let catalogs = 0;
+  const login = chutesLogin("csc_" + "x".repeat(32), client, async (url: string, init: RequestInit) => {
+    expect(url).toBe("https://api.chutes.ai/idp/token");
+    const form = init.body as URLSearchParams;
+    expect(form.get("code")).toBe("fixture-approved");
+    grants++;
+    return Response.json({
+      access_token: access, refresh_token: "fixture-refresh", expires_in: 3600,
+      scope: "chutes:invoke profile", token_type: "bearer",
+    });
+  });
+  // Serve the real login middleware separately so the normal preview needs
+  // no registration. Forward the browser's own Host, Origin and Fetch Metadata.
+  const server = createServer((req, res) => {
+    const path = new URL(req.url!, origin).pathname;
+    if (path.startsWith("/auth/chutes/")) res.on("finish", () => calls.push(path.split("/").at(-1) + ":" + res.statusCode));
+    return login(req, res, () => get(baseURL! + req.url!, response => {
+      res.writeHead(response.statusCode!, response.headers);
+      response.pipe(res);
+    }).on("error", () => res.writeHead(502).end()));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  let browser: Browser | undefined;
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Expected loopback port");
+    browser = await chromium.launch({
+      args: ["--host-resolver-rules=MAP localhost:4173 127.0.0.1:" + address.port],
+    });
+    // The installed shell needs its navigation worker. Only the provider is simulated.
+    const context = await browser.newContext({ viewport, isMobile, hasTouch });
+    const page = await context.newPage();
+    await context.route(/^https:\/\/(api|llm)\.chutes\.ai\//u, async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.pathname === "/idp/authorize") {
+        expect(url.searchParams.get("client_id")).toBe(client);
+        expect(url.searchParams.get("redirect_uri")).toBe(callback);
+        const state = url.searchParams.get("state");
+        expect(state).toMatch(/^[\w-]{43}$/u);
+        return route.fulfill({ contentType: "text/html", body:
+          `<a href="${callback}?state=${state}&error=access_denied">Deny fixture</a>
+           <a href="${callback}?state=${state}&code=fixture-approved">Approve fixture</a>` });
+      }
+      if (url.href !== "https://llm.chutes.ai/v1/models") return route.abort();
+      const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization" };
+      if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+      expect(request.headers().authorization).toBe("Bearer " + access);
+      catalogs++;
+      return route.fulfill({ headers, json: { data: [{ id: "org/fixture", chute_id: "fixture" }] } });
+    });
+    await page.goto(origin + "/#connection");
+    expect(new URL(page.url()).origin).toBe(origin);
+    await expect.poll(() => calls[0]).toBe("available:204");
+    const card = page.locator("#provider-setup-chutes");
+    const signIn = card.getByRole("button", { name: "Sign in to Chutes" });
+    await expect(signIn).toBeEnabled();
+    await card.getByRole("button", { name: "Use an API key instead" }).click();
+    await expect(card.locator("input[type=password]")).toBeVisible();
+    await card.getByRole("button", { name: "Use Chutes sign-in" }).click();
+    const open = async () => {
+      const popup = context.waitForEvent("page");
+      await signIn.click();
+      const tab = await popup;
+      await expect(tab.getByText("Approve fixture")).toBeVisible();
+      return tab;
+    };
+    const cancelled = await open();
+    await card.getByRole("button", { name: "Cancel sign-in" }).click();
+    await expect.poll(() => calls).toContain("cancel:204");
+    await expect(signIn).toBeEnabled();
+    await expect(card.getByRole("status")).toContainText("Close the Chutes window");
+    // COOP can leave the cross-origin popup outside Airship's control.
+    // Even if the user then completes it, its flow is no longer valid.
+    if (!cancelled.isClosed()) {
+      await cancelled.getByText("Approve fixture").click();
+      await expect.poll(() => calls).toContain("callback:400");
+      await expect(cancelled).toHaveURL(callback);
+      await expect(cancelled.getByRole("heading")).toHaveText("Sign-in expired or cancelled");
+      await cancelled.close();
+    }
+    const denied = await open();
+    await expect(card.getByRole("status")).toHaveCount(0);
+    await denied.getByText("Deny fixture").click();
+    await expect(card.getByRole("alert")).toContainText(/Chutes sign-in/u);
+    await expect.poll(() => denied.isClosed()).toBe(true);
+    expect(grants).toBe(0);
+    expect(catalogs).toBe(0);
+    const approved = await open();
+    await approved.getByText("Approve fixture").click();
+    await expect.poll(() => approved.isClosed()).toBe(true);
+    const connected = page.locator("article.provider-connection", { hasText: "Chutes" });
+    await connected.getByRole("button", { name: "Chutes model for a new pinned conversation" }).click();
+    await page.getByRole("option", { name: "org/fixture", exact: true }).click();
+    await connected.getByRole("button", { name: "Use in new conversation" }).click();
+    await expect(page.getByRole("button", { name: /Chutes conversation model/u })).toContainText("org/fixture");
+    expect(grants).toBe(1);
+    expect(catalogs).toBe(1);
+    expect(calls.filter(call => call === "callback:200")).toHaveLength(2);
+    expect(calls.filter(call => call.startsWith("finish:"))).toEqual(["finish:400", "finish:200"]);
+    const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
+    expect(storage).not.toMatch(/cak_fixture_grant|fixture-approved|fixture-refresh/u);
+  } finally {
+    await browser?.close();
+    server.closeAllConnections();
+    server.close();
+  }
+});

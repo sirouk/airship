@@ -19,6 +19,53 @@ async function openIsolatedWorkspace(page: Page): Promise<void> {
   await expect(page.getByRole("tree", { name: "Workspace files" })).toBeVisible();
 }
 
+test("typing during a save survives with the new revision and saves again", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-chromium", "desktop workbench contract");
+  await openIsolatedWorkspace(page);
+  await page.getByRole("treeitem", { name: /README\.md/ }).click();
+  const editor = page.getByRole("textbox", { name: "Edit README.md" });
+  await editor.fill("submitted");
+  // Dispatch the edit in the same browser task: even a fast memory workspace
+  // cannot finish the asynchronous write before the next input lands.
+  await editor.evaluate((field: HTMLTextAreaElement) => {
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true }));
+    field.value += " and newer edits";
+    field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  });
+  await expect(page.locator(".workbench-notice")).toContainText("Saved README.md");
+  await expect(editor).toHaveValue("submitted and newer edits");
+  await expect(page.getByRole("tab", { name: /README\.md/ })).toHaveAccessibleName(/Unsaved/u);
+  await editor.press("Control+s");
+  await expect(page.locator(".editor-strip")).toContainText("Saved");
+  await page.getByRole("button", { name: "Close README.md" }).click();
+  await page.getByRole("treeitem", { name: /README\.md/ }).click();
+  await expect(editor).toHaveValue("submitted and newer edits");
+});
+
+test("removing a file from the shell leaves its unsaved draft recoverable until explicit discard", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-chromium", "desktop workbench contract");
+  await page.addInitScript(() => { Object.defineProperty(globalThis, "SharedArrayBuffer", { value: undefined, configurable: true }); });
+  await openIsolatedWorkspace(page);
+  await page.getByRole("treeitem", { name: /README\.md/ }).click();
+  const editor = page.getByRole("textbox", { name: "Edit README.md" });
+  await editor.fill("my only copy");
+  await editor.press("Control+Backquote");
+  const command = page.getByRole("textbox", { name: "Workspace command" });
+  await command.fill("rm README.md");
+  await command.press("Enter");
+  await expect(page.getByRole("treeitem", { name: /README\.md/ })).toHaveCount(0);
+  await expect(editor).toHaveValue("my only copy");
+  await expect(page.getByText(/File removed outside the editor/)).toBeVisible();
+  await page.getByRole("button", { name: "Close README.md" }).click();
+  const dialog = page.getByRole("dialog", { name: "Unsaved changes" });
+  await expect(dialog.getByRole("button", { name: "Save and close" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(editor).toHaveValue("my only copy");
+  await page.getByRole("button", { name: "Close README.md" }).click();
+  await dialog.getByRole("button", { name: "Discard and close" }).click();
+  await expect(editor).toHaveCount(0);
+});
+
 test("desktop workbench edits with CAS, keeps tabs, and surfaces the real Git change", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "desktop workbench contract");
   await openIsolatedWorkspace(page);

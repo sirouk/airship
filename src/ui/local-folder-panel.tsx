@@ -63,8 +63,8 @@ export const LOCAL_FOLDER_FACT_ROWS: readonly (readonly [keyof typeof LOCAL_FOLD
 
 /** What Airship does with an attached folder, in the words the route uses. */
 export function localFolderAttachedSummary(name: string, mountPath: string): string {
-  return `“${name}” is open at ${mountPath} for this profile only. Folder writes always need approval, including Full `
-    + "Access. The Terminal cannot access it. Files the agent reads enter this conversation.";
+  return `“${name}” is open at ${mountPath} for this profile only. Agent writes always need approval, including Full `
+    + "Access. The Terminal cannot access it. Files the agent reads enter that conversation.";
 }
 
 export const LOCAL_FOLDER_FORGET_NOTE =
@@ -114,6 +114,7 @@ export function LocalFolderPanel({ profileId, onFolderChanged }: LocalFolderPane
   const [notice, setNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
   const headingId = useId();
+  const statusId = useId();
 
   useEffect(() => {
     if (!localFolderPickerAvailable() || !localFolderAttachmentRecorded(profileId)) return;
@@ -125,8 +126,9 @@ export function LocalFolderPanel({ profileId, onFolderChanged }: LocalFolderPane
         if (restored.state === "attached") {
           await restored.port.list();
           if (!current) return;
-          setState({ kind: "attached", name: restored.record.name, mountPath: restored.record.mountPath });
           await onFolderChanged(restored.port);
+          if (!current) return;
+          setState({ kind: "attached", name: restored.record.name, mountPath: restored.record.mountPath });
         } else if (restored.state === "blocked") {
           setState({
             kind: "blocked",
@@ -165,8 +167,8 @@ export function LocalFolderPanel({ profileId, onFolderChanged }: LocalFolderPane
      * workspace files that have nothing to do with the folder.
      */
     await port.list();
-    setState({ kind: "attached", name: port.folderName, mountPath: port.mountPath });
     await onFolderChanged(port);
+    setState({ kind: "attached", name: port.folderName, mountPath: port.mountPath });
   };
 
   const pick = () => run(async () => {
@@ -185,12 +187,14 @@ export function LocalFolderPanel({ profileId, onFolderChanged }: LocalFolderPane
    * The attachment is route chrome, not the route itself.
    *
    * The mount and the three authority facts that change how a person should
-   * work stay visible at all times: folder writes require approval even in
+   * work stay visible at all times: agent writes require approval even in
    * Full Access, the Terminal cannot reach the folder, and a file the agent
-   * reads enters the conversation. The storage comparison and revocation
-   * detail remain one explicit gesture away in the shared disclosure
-   * primitive. Before attachment, that disclosure is the required first press;
-   * the native picker is reachable only from the terms it opens.
+   * reads enters that conversation. The storage comparison and revocation
+   * detail remain one explicit gesture away in the shared disclosure.
+   *
+   * Before attachment, the compact status discloses those terms in the panel
+   * and describes the primary control. The primary control can therefore open
+   * the native picker directly instead of hiding it behind an interstitial.
    */
   const stateLabel = state.kind === "attached"
     ? state.name
@@ -199,27 +203,34 @@ export function LocalFolderPanel({ profileId, onFolderChanged }: LocalFolderPane
     ? localFolderAttachedSummary(state.name, state.mountPath)
     : state.kind === "blocked"
       ? state.reason
-      : "No folder is open. Nothing on this device is readable by Airship until you open one.";
+      : "This Profile reads opened folders in place; Airship stores no copy. Agent reads enter that conversation; writes need approval; Terminal stays blocked.";
 
   return <section class="local-folder" aria-labelledby={headingId}>
     <div class="local-folder__head">
       <h3 class="local-folder__title" id={headingId}>{LOCAL_FOLDER_TIER.title}</h3>
       <span class="local-folder__state">{stateLabel}</span>
       <span class="local-folder__actions">
-        {state.kind === "absent" ? <Popover
-          key="open-folder"
-          class="local-folder__popover"
-          triggerClass="local-folder__button primary"
-          label="Open a folder…"
-          heading="BEFORE YOU OPEN A FOLDER"
-          width={560}
-          trigger={<span>Open a folder…</span>}
-        >
-          <LocalFolderDetails note={LOCAL_FOLDER_BOUNDS_NOTE} />
-          <div class="local-folder__detail-actions">
-            <button type="button" class="primary" disabled={busy} data-local-folder-open onClick={pick}>Choose a folder…</button>
-          </div>
-        </Popover> : null}
+        {state.kind === "absent" ? <>
+          <button
+            type="button"
+            class="primary"
+            disabled={busy}
+            aria-describedby={statusId}
+            data-local-folder-open
+            onClick={pick}
+          >Open a folder…</button>
+          <Popover
+            key="folder-terms"
+            class="local-folder__popover"
+            triggerClass="local-folder__button"
+            label="Folder terms"
+            heading="FOLDER TERMS"
+            width={560}
+            trigger={<span>Terms</span>}
+          >
+            <LocalFolderDetails note={LOCAL_FOLDER_BOUNDS_NOTE} />
+          </Popover>
+        </> : null}
         {state.kind === "blocked" ? <button
           type="button"
           class="primary"
@@ -254,14 +265,16 @@ export function LocalFolderPanel({ profileId, onFolderChanged }: LocalFolderPane
           disabled={busy}
           data-local-folder-forget
           onClick={() => run(async () => {
+            await onFolderChanged(undefined);
             await forgetLocalFolder(profileId);
             setState({ kind: "absent" });
-            await onFolderChanged(undefined);
           })}
         >Forget</button>}
       </span>
     </div>
-    <p class="local-folder__status" role="status" aria-live="polite">{status}</p>
+    <p class="local-folder__status" id={statusId} role="status" aria-live="polite">
+      {state.kind === "absent" ? <span class="sr-only">No folder open. </span> : null}{status}
+    </p>
     {notice ? <p class="local-folder__notice" role="alert">{notice}</p> : null}
   </section>;
 }

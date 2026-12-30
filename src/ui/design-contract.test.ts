@@ -89,9 +89,10 @@ describe("Airship Instrument design contract", () => {
     expect(menuStyles).toContain(".menu-select.placement-down .menu-select-popover");
   });
 
-  it("carries each profile theme into its muted initials badge", () => {
+  it("carries each profile theme into its muted initials badge", async () => {
+    const swatch = await readFile(new URL("./profile-theme-swatch.tsx", import.meta.url), "utf8");
     expect(appSource).toContain("profileThemeFor(catalog, option.value)");
-    expect(appSource).toContain('"--profile-accent": theme.colors.accent');
+    expect(swatch).toContain('"--profile-accent": theme.colors.accent');
     expect(styles).toContain("--profile-accent: var(--accent)");
     expect(styles).toContain("color-mix(in srgb, var(--profile-accent) 10%, var(--profile-surface))");
   });

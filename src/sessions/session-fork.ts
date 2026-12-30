@@ -8,6 +8,7 @@ import {
 } from "../core/fork-context";
 import {
   projectedSessionApprovalMode,
+  projectedArchive,
   projectedSessionContextPolicy,
   projectedSessionModel,
   type DurableEvent,
@@ -278,6 +279,7 @@ function sessionAtBoundary(source: SessionRecord, prefix: readonly DurableEvent[
   const approvalMode = projectedSessionApprovalMode(prefix, undefined);
   return {
     ...structuredClone(source),
+    archived: projectedArchive(prefix).archived,
     title,
     ...(model && model !== source.manifest.model ? { modelOverride: model } : { modelOverride: undefined }),
     ...(contextPolicy !== source.manifest.contextPolicy

@@ -399,6 +399,7 @@ export class MountedLocalFolderWorkspace implements WorkspacePort {
    * words at the moment the folder is opened.
    */
   readonly encryptionBoundary?: ClientEncryptedWorkspacePort["encryptionBoundary"];
+  private folderAuthorityRevoked = false;
 
   constructor(
     /** The Profile workspace this folder was composed onto, so the shell can recompose. */
@@ -410,18 +411,24 @@ export class MountedLocalFolderWorkspace implements WorkspacePort {
     }
   }
 
-  read(path: string): Promise<WorkspaceFile | undefined> {
-    return this.route(path).read(path);
+  /** Permanently withdraw this composed view's attached-folder authority. */
+  revokeLocalFolderAuthority(): void {
+    this.folderAuthorityRevoked = true;
   }
 
-  readBounded(path: string, maxBytes: number): Promise<WorkspaceFile | undefined> {
+  async read(path: string): Promise<WorkspaceFile | undefined> {
+    return await this.route(path).read(path);
+  }
+
+  async readBounded(path: string, maxBytes: number): Promise<WorkspaceFile | undefined> {
     const port = this.route(path);
-    return port.readBounded ? port.readBounded(path, maxBytes) : port.read(path);
+    return await (port.readBounded ? port.readBounded(path, maxBytes) : port.read(path));
   }
 
   async list(path = "/workspace"): Promise<WorkspaceEntry[]> {
     const normalized = normalizeWorkspacePath(path);
-    if (isLocalFolderMountPath(normalized)) return this.folder.list(normalized);
+    if (isLocalFolderMountPath(normalized)) return this.route(normalized).list(normalized);
+    if (this.folderAuthorityRevoked) return await this.backing.list(normalized);
     const [backing, mounted] = await Promise.all([
       this.backing.list(normalized),
       normalized === "/workspace" ? this.folder.list() : Promise.resolve([] as WorkspaceEntry[]),
@@ -429,19 +436,25 @@ export class MountedLocalFolderWorkspace implements WorkspacePort {
     return [...backing, ...mounted].sort((left, right) => left.path.localeCompare(right.path));
   }
 
-  write(
+  async write(
     path: string,
     content: string,
     options?: Readonly<{ expectedRevision?: string | null }>,
   ): Promise<WorkspaceFile> {
-    return this.route(path).write(path, content, options);
+    return await this.route(path).write(path, content, options);
   }
 
-  remove(path: string, options?: Readonly<{ expectedRevision?: string }>): Promise<void> {
-    return this.route(path).remove(path, options);
+  async remove(path: string, options?: Readonly<{ expectedRevision?: string }>): Promise<void> {
+    await this.route(path).remove(path, options);
   }
 
   private route(path: string): WorkspacePort {
+    if (isLocalFolderMountPath(path) && this.folderAuthorityRevoked) {
+      throw new LocalFolderAccessError(
+        "permission-denied",
+        "Access to this attached folder was removed. Open it again before using its files.",
+      );
+    }
     return isLocalFolderMountPath(path) ? this.folder : this.backing;
   }
 }

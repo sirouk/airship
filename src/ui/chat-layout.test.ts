@@ -56,7 +56,7 @@ describe("chat role layout", () => {
   });
 
   it("reserves a stable message-action rail across hover and keyboard focus", () => {
-    const actions = styles.match(/\.message-actions\s*\{([^}]+)\}/u)?.[1] ?? "";
+    const actions = styles.match(/^\.message-actions\s*\{([^}]+)\}/mu)?.[1] ?? "";
     const revealed = styles.match(/\.message:hover \.message-actions, \.message:focus-within \.message-actions\s*\{([^}]+)\}/u)?.[1] ?? "";
 
     expect(actions).toContain("height: var(--message-action-height)");

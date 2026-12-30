@@ -1,4 +1,5 @@
 import type { WorkspaceFile } from "../workspace/contracts";
+import type { EditorLocation } from "./editor-location";
 
 /**
  * The document the editor holds, and the profile that is allowed to see it.
@@ -9,6 +10,7 @@ import type { WorkspaceFile } from "../workspace/contracts";
 export type EditorSelection = Readonly<{
   profileId: string;
   file: WorkspaceFile;
+  location?: EditorLocation;
 }>;
 
 /**
@@ -32,9 +34,13 @@ export type EditorSelection = Readonly<{
  */
 export function nextEditorSelection(
   current: EditorSelection | undefined,
-  request: Readonly<{ path: string; ownerProfileId: string; file: WorkspaceFile | undefined }>,
+  request: Readonly<{ path: string; ownerProfileId: string; file: WorkspaceFile | undefined; location?: EditorLocation }>,
 ): EditorSelection | undefined {
-  if (request.file) return Object.freeze({ profileId: request.ownerProfileId, file: request.file });
+  if (request.file) return Object.freeze({
+    profileId: request.ownerProfileId,
+    file: request.file,
+    ...(request.location?.path === request.file.path ? { location: request.location } : {}),
+  });
   if (current?.profileId !== request.ownerProfileId) return current;
   return current.file.path === request.path ? undefined : current;
 }

@@ -1,4 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { EditorFind, revealEditorRange, type EditorSearchMode } from "./editor-find";
+import { resolveEditorLocation, type EditorLocation } from "./editor-location";
 // The Explorer's own B/KiB/MiB copy stopped at MiB, so a 2 GB imported file
 // read "1907.3 MiB" here while #vault printed "1.9 GiB" for the same bytes.
 // One vocabulary, one rounding rule, one module — nothing left here to drift.
@@ -41,6 +43,7 @@ import { StatusMark } from "./status-mark";
 // one click away on the same route, numbered and classified every line.
 import { deltaLetter, isConflicted, UnifiedPatch } from "./sources-view";
 import { middleTruncate, Tabs, type TabItem } from "./tabs";
+import { bindContextActions, bindContextTrigger, contextActions, type ContextAction } from "./context-actions";
 import { WorkspaceFileIcon } from "./workspace-file-icon";
 import {
   activateWorkbenchDocument,
@@ -150,7 +153,22 @@ export const WORKBENCH_DIVERGENCE_DEPTH = WORKBENCH_HISTORY_DEPTH;
 /** The dialogs whose subject is the path itself, so an empty field is fine. */
 const DIALOG_KINDS_WITHOUT_VALUE: readonly string[] = Object.freeze(["delete", "delete-folder", "discard"]);
 type Review = (operation: GitOperation, descriptor: GitOperationDescriptor) => Promise<"allow" | "deny">;
-type Buffer = WorkspaceFile & { draft: string; truncated: boolean; binary: boolean };
+// This mutable ref travels with PAGE_DRAFTS, never with persisted tab IDs.
+// Keeping it on the buffer also makes close, delete and profile changes
+// release the position without a second path-indexed store to reconcile.
+type EditorViewRef = { current?: {
+  start: number; end: number; direction: HTMLTextAreaElement["selectionDirection"]; top: number; left: number;
+} };
+type Buffer = WorkspaceFile & { draft: string; truncated: boolean; binary: boolean; view: EditorViewRef };
+
+function rememberEditorView(field: HTMLTextAreaElement, view: EditorViewRef): void {
+  // A hidden mobile pane or a detached element reports zero scroll offsets.
+  if (!field.clientHeight) return;
+  view.current = {
+    start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection,
+    top: field.scrollTop, left: field.scrollLeft,
+  };
+}
 type DiffBuffer = Readonly<{
   document: WorkbenchStatusDiffDocument | WorkbenchHistoryDiffDocument;
   content: string;
@@ -230,6 +248,7 @@ export type WorkspaceViewProps = Readonly<{
   profileId: string;
   files: readonly WorkspaceEntry[];
   selected?: WorkspaceFile;
+  sourceLocation?: EditorLocation;
   onOpen: (path: string) => void | Promise<void>;
   workspace: WorkspacePort;
   git?: BrowserGitClient;
@@ -285,6 +304,7 @@ function ProfileScopedWorkspaceView({
   profileId,
   files,
   selected,
+  sourceLocation,
   onOpen,
   workspace,
   git,
@@ -536,6 +556,12 @@ function ProfileScopedWorkspaceView({
   const highlightLayer = useRef<HTMLPreElement>(null);
   const wrapMeasure = useRef<HTMLPreElement>(null);
   const editorArea = useRef<HTMLTextAreaElement>(null);
+  const [pendingLocation, setPendingLocation] = useState<EditorLocation>();
+  const [findMode, setFindMode] = useState<EditorSearchMode>();
+  const closeFind = () => {
+    setFindMode(undefined);
+    editorArea.current?.focus();
+  };
   const shell = useRef<HTMLDivElement>(null);
   const dialogBox = useRef<HTMLDivElement>(null);
   const dialogOpener = useRef<HTMLElement>();
@@ -597,12 +623,14 @@ function ProfileScopedWorkspaceView({
   useEffect(() => {
     if (!selected || CONSUMED_SELECTIONS.has(selected)) return;
     CONSUMED_SELECTIONS.add(selected);
+    setPendingLocation(sourceLocation?.path === selected.path ? sourceLocation : undefined);
     openDocumentState(workbenchDocumentId({ kind: "file", path: selected.path }), "preview");
     setBuffers((current) => {
       const prior = current[selected.path];
       if (prior && prior.draft !== prior.content) return current;
       const projection = workspaceEditorProjection(selected);
-      const next = { ...current, [selected.path]: { ...selected, content: projection.content, draft: projection.content, truncated: projection.truncated, binary: projection.binary } };
+      const view = prior?.revision === selected.revision ? prior.view : {};
+      const next = { ...current, [selected.path]: { ...selected, content: projection.content, draft: projection.content, truncated: projection.truncated, binary: projection.binary, view } };
       buffersRef.current = next;
       return next;
     });
@@ -654,22 +682,13 @@ function ProfileScopedWorkspaceView({
   useEffect(() => {
     if (files.length === 0) return;
     const filePaths = new Set(files.map((entry) => entry.path));
-    const retained = new Set(documentsRef.current.tabs.filter((id) => {
-      const document = parseWorkbenchDocumentId(id);
-      return document?.kind === "diff" || (document?.kind === "file" && filePaths.has(document.path));
-    }));
-    const next = retainWorkbenchDocuments(documentsRef.current, retained);
-    // Read the pre-retain tabs: `publishDocuments` swaps the ref synchronously,
-    // so the evicted set is gone one statement later.
-    const vanished = workbenchVanishedFilePaths(documentsRef.current.tabs, filePaths);
-    if (next !== documentsRef.current) publishDocuments(next);
-    // An externally deleted file's tab is gone with it, and its draft can
-    // never be saved back to a path that no longer exists — an invisible dirty
-    // buffer would keep the beforeunload guard armed forever and resurrect as
-    // a stale draft if the path were created again. Discard follows the same
-    // rule everywhere else in this view, so the buffer goes with the tab.
+    const currentTabs = documentsRef.current.tabs;
+    const vanished = workbenchVanishedFilePaths(currentTabs, filePaths, buffersRef.current);
+    // Keep the tab and draft together. A shell or checkout can remove a file
+    // but cannot consent to discard an in-progress edit.
     if (vanished.length > 0) {
       const gone = new Set(vanished);
+      publishDocuments(retainWorkbenchDocuments(documentsRef.current, new Set(currentTabs.filter(id => !gone.has(id)))));
       setBuffers((current) => {
         const nextBuffers = Object.fromEntries(Object.entries(current).filter(([path]) => !gone.has(path)));
         buffersRef.current = nextBuffers;
@@ -863,8 +882,44 @@ function ProfileScopedWorkspaceView({
   const activeDocument = activeId ? parseWorkbenchDocumentId(activeId) : undefined;
   const treeSelectedPath = activeDocument?.kind === "file" ? activeDocument.path : revealedPath;
   const buffer = activeDocument?.kind === "file" ? buffers[activeDocument.path] : undefined;
+  useLayoutEffect(() => setFindMode(undefined), [activeId]);
   const diffBuffer = activeDocument?.kind === "diff" ? diffs[activeId] : undefined;
   const dirty = Boolean(buffer && buffer.draft !== buffer.content);
+  const missingDraft = dirty && !files.some(file => file.path === buffer?.path);
+  const missingDialogFile = dialog?.kind === "discard" && !files.some(file => file.path === dialog.path);
+  const documentView = buffer?.view;
+  // Restore before resolving a new Memory jump: the explicit target wins.
+  // Never focus on return; tab navigation and the mobile keyboard stay put.
+  useLayoutEffect(() => {
+    const field = editorArea.current;
+    if (!documentView || !field || !field.clientHeight) return;
+    // Assigning textarea.value parks its caret at EOF even when showing the
+    // first line. A newly opened or externally replaced document starts at 0.
+    const saved = documentView.current;
+    field.setSelectionRange(saved?.start ?? 0, saved?.end ?? 0, saved?.direction ?? "none");
+    field.scrollTop = saved?.top ?? 0;
+    field.scrollLeft = saved?.left ?? 0;
+    syncCodeScroll(field);
+    return () => rememberEditorView(field, documentView);
+  }, [documentView, buffer?.path, mobilePane]);
+  useLayoutEffect(() => {
+    if (!pendingLocation || !buffer || buffer.path !== pendingLocation.path) return;
+    setPendingLocation(undefined);
+    const editor = editorArea.current;
+    const layer = highlightLayer.current;
+    const position = editor && !buffer.truncated && !buffer.binary
+      ? resolveEditorLocation(pendingLocation, editor.value, !dirty && buffer.revision === pendingLocation.revision)
+      : undefined;
+    if (!position || !editor || !layer) {
+      setNotice(workbenchNotice("error", "This Memory passage is no longer unique or available in the open buffer. No line was selected. Search again to refresh."));
+      return;
+    }
+    editor.focus({ preventScroll: true });
+    revealEditorRange(editor, layer, position.start, position.end);
+    syncCodeScroll(editor);
+    setNotice(workbenchNotice("done", "Memory · " + buffer.path.replace("/workspace/", "") + ":" + position.line
+      + (dirty ? " · Unsaved edits preserved" : buffer.revision !== pendingLocation.revision ? " · Located in newer revision" : "")));
+  }, [pendingLocation, buffer, dirty]);
   const gutterLines = buffer && !buffer.binary ? workspaceGutterLines(buffer.draft) : undefined;
   /**
    * One scroll position, three boxes.
@@ -940,8 +995,55 @@ function ProfileScopedWorkspaceView({
     ? workbenchBufferState({ binary: buffer.binary, truncated: buffer.truncated, dirty })
     : undefined;
 
+  const canCopy = typeof navigator !== "undefined" && typeof navigator.clipboard?.writeText === "function";
+  async function copyReference(value: string, kind: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setNotice(workbenchNotice("done", `${kind} copied.`));
+    } catch {
+      setNotice(workbenchNotice("error", "Clipboard access denied. Nothing was copied."));
+    }
+  }
+
+  function diffActions(document: WorkbenchStatusDiffDocument | WorkbenchHistoryDiffDocument): ContextAction[] {
+    if (document.source === "history") {
+      return canCopy ? [{ label: "Copy commit ID", run: () => copyReference(document.revision, "Commit ID") }] : [];
+    }
+    const items: ContextAction[] = [];
+    const file = resolveWorkspacePathFromGit(repositories, document.repositoryId, document.worktreeId, document.path);
+    if (file.state === "resolved" && files.some(entry => entry.path === file.path)) {
+      items.push({ label: "Open working file", disabled: busy, run: () => openPinnedTab(file.path) });
+    }
+    if (canCopy) items.push({ label: "Copy repository path", run: () => copyReference(document.path, "Repository path") });
+    return items;
+  }
+
+  function rootActions(): ContextAction[] {
+    return [
+      { label: "New file…", run: () => openDialog("create", "/workspace") },
+      { label: "New folder…", run: () => openDialog("create-folder", "/workspace") },
+      ...(onOpenTerminalAt ? [{ label: "Open terminal here", run: () => onOpenTerminalAt("/workspace") }] : []),
+    ];
+  }
+
   const documentTabs: readonly TabItem[] = tabs.map((id) => {
     const document = parseWorkbenchDocumentId(id)!;
+    const contextRef = (el: HTMLButtonElement | null) => bindContextActions(el, () => {
+      const items: ContextAction[] = [];
+      if (id !== activeId) items.push({ label: "Select tab", run: () => activateTab(id) });
+      if (id === previewId) items.push({ label: "Keep open", run: () => pinTab(id) });
+      if (document.kind === "file") {
+        if (id === activeId && dirty) items.push({ label: "Save", disabled: busy || missingDraft, run: saveActive });
+        items.push({ label: "Reveal in Explorer", run: () => revealWorkspacePath(document.path) });
+        if (onOpenTerminalAt) items.push({ label: "Open terminal here", run: () => onOpenTerminalAt(workspaceParentPath(document.path)) });
+        if (canCopy) items.push({ label: "Copy path", run: () => copyReference(document.path, "Path") });
+      } else {
+        items.push(...diffActions(document));
+        if (document.source === "status") items.push({ label: "Reveal in Explorer", run: () => revealGitPath(document, document.path) });
+      }
+      items.push({ label: "Close", run: () => closeTab(id) });
+      return items;
+    }, id);
     if (document.kind === "file") {
       const name = workspaceBaseName(document.path);
       const candidate = buffers[document.path];
@@ -949,6 +1051,7 @@ function ProfileScopedWorkspaceView({
       return {
         id,
         leading: <WorkspaceFileIcon path={document.path} />,
+        contextRef,
         label: middleTruncate(name),
         detail: document.path.replace("/workspace/", ""),
         hint: tabQualifiers[document.path] || undefined,
@@ -979,6 +1082,7 @@ function ProfileScopedWorkspaceView({
     return {
       id,
       leading: status ? <WorkspaceFileIcon path={document.path} /> : <Icon name="source" size={16} />,
+      contextRef,
       label: middleTruncate(name),
       detail,
       hint: status ? workbenchStatusDiffHint(document.scope, document.worktreeVersion, worktree?.version) : "Commit diff",
@@ -1244,30 +1348,31 @@ function ProfileScopedWorkspaceView({
   }
 
   async function saveActive(): Promise<void> {
-    if (!buffer || buffer.truncated || buffer.binary || !dirty || busy) return;
-    await transact("Saving file", async () => {
-      const saved = await writeWorkspaceAndGit(buffer.path, buffer.draft, buffer.revision);
-      setBuffers((current) => ({
-        ...current,
-        [saved.path]: { ...saved, draft: saved.content, truncated: false, binary: false },
-      }));
-      await refreshAll(buffer.path);
-      setNotice(workbenchNotice("done", `Saved ${workspaceBaseName(buffer.path)} with revision compare-and-swap.`));
-    });
+    if (buffer && !missingDraft) await saveDraft(buffer, false);
   }
 
-  async function saveAndClose(path: string): Promise<void> {
-    const candidate = buffers[path];
+  async function saveDraft(candidate: Buffer, close: boolean): Promise<void> {
     if (!candidate || candidate.truncated || candidate.binary || candidate.draft === candidate.content || busy) return;
     await transact("Saving file", async () => {
       const saved = await writeWorkspaceAndGit(candidate.path, candidate.draft, candidate.revision);
-      setBuffers((current) => ({ ...current, [saved.path]: { ...saved, draft: saved.content, truncated: false, binary: false } }));
+      // The write acknowledges its submitted bytes, not later keystrokes.
+      // A closed/reopened document gets a new view and owns its own revision.
+      setBuffers(current => {
+        const latest = current[saved.path];
+        if (latest?.view !== candidate.view || latest.revision !== candidate.revision) return current;
+        const next = { ...current, [saved.path]: { ...latest, ...saved } };
+        buffersRef.current = next;
+        return next;
+      });
+      // Never re-open the submitted path: the user may now be in another tab.
       await onWorkspaceChanged();
       const binding = await gitBinding(saved.path);
       await refreshSourceControl(binding?.repository.id ?? repositoryId, binding?.worktree.id ?? worktree?.id);
-      closeTab(saved.path, true);
-      closeDialog();
-      setNotice(workbenchNotice("done", `Saved and closed ${workspaceBaseName(saved.path)}.`));
+      const latest = buffersRef.current[saved.path];
+      const canClose = close && latest?.view === candidate.view && latest.revision === saved.revision && latest.draft === saved.content;
+      if (canClose) closeTab(saved.path, true);
+      if (close) closeDialog();
+      setNotice(workbenchNotice("done", `Saved ${canClose ? "and closed " : ""}${workspaceBaseName(saved.path)}.`));
     });
   }
 
@@ -1409,7 +1514,7 @@ function ProfileScopedWorkspaceView({
     setBuffers((current) => {
       const adopted = workbenchExternalRevisionBuffer(current[path], expectedRevision, file);
       if (!adopted) return current;
-      const next = { ...current, [path]: adopted };
+      const next = { ...current, [path]: { ...adopted, view: {} } };
       buffersRef.current = next;
       return next;
     });
@@ -1431,7 +1536,7 @@ function ProfileScopedWorkspaceView({
       publishDocuments(remapWorkbenchDocuments(documentsRef.current, new Map([[source, target]])));
       setBuffers((current) => {
         const next = Object.fromEntries(Object.entries(current).filter(([path]) => path !== source));
-        next[target] = { ...moved, draft: pending?.draft ?? moved.content, truncated: pending?.truncated ?? false, binary: pending?.binary ?? isWorkspaceBinaryEnvelope(moved.content) };
+        next[target] = { ...moved, draft: pending?.draft ?? moved.content, truncated: pending?.truncated ?? false, binary: pending?.binary ?? isWorkspaceBinaryEnvelope(moved.content), view: pending?.view ?? {} };
         buffersRef.current = next;
         return next;
       });
@@ -1615,7 +1720,18 @@ function ProfileScopedWorkspaceView({
       // The clear is a consequence of the adapter *accepting* the commit, never
       // of the click: a throw propagates out of `runSourceMutation` and the
       // typed message survives, which is the user's only copy of it.
-      if (await runSourceMutation(git, operation)) {
+      let committed: boolean;
+      try {
+        committed = await runSourceMutation(git, operation);
+      } catch (cause) {
+        if (!(cause instanceof Error) || !("code" in cause) || cause.code !== "version-conflict") throw cause;
+        // Refresh the review, never replay a destructive action on a newer version.
+        await onWorkspaceChanged();
+        await refreshSourceControl();
+        setNotice(workbenchNotice("error", "The worktree changed. Review the latest changes before trying again."));
+        return;
+      }
+      if (committed) {
         // Recorded on acceptance for the same reason, and by subject rather
         // than by oid: after the reload the oid names nothing, and the subject
         // is what the person typed and will look for.
@@ -1987,7 +2103,7 @@ function ProfileScopedWorkspaceView({
                   clearFilter();
                 }}
               />
-              <button class="workspace-new" type="button" aria-label="New file" title="New file in this workspace" onClick={() => openDialog("create", "/workspace")}>
+              <button class="workspace-new" type="button" {...contextActions(rootActions, "root")} aria-label="New file" title="New file in this workspace" onClick={() => openDialog("create", "/workspace")}>
                 <CreationGlyph name="file" />
               </button>
               <button class="workspace-new" type="button" aria-label="New folder" title="New folder in this workspace" onClick={() => openDialog("create-folder", "/workspace")}>
@@ -2020,7 +2136,8 @@ function ProfileScopedWorkspaceView({
                 virtualization window is measured from, and remounting it on
                 every empty filter would strand the ResizeObserver on a detached
                 node and reset the reader's place in a 40,000-row tree. */}
-            <div ref={treeViewport} class="workspace-tree" hidden={treeHidden} role="tree" aria-label="Workspace files" onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) clearHoverExpansion(); }}>
+            <div ref={(el) => { treeViewport.current = el; bindContextActions(el, rootActions, "root"); }}
+              class="workspace-tree" hidden={treeHidden} role="tree" aria-label="Workspace files" onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) clearHoverExpansion(); }}>
               {/* Presentational, all three of them: a `role="tree"` owns
                   `role="treeitem"` children, and the virtualization scaffolding
                   put two generic boxes and a row wrapper in between. */}
@@ -2059,6 +2176,7 @@ function ProfileScopedWorkspaceView({
                       aria-label={`Line ${String(row.match?.line ?? 0)} in ${workspaceBaseName(row.path)}: ${workspaceHitLabel(row.match?.snippet ?? "")}`}
                       title={`${row.path}:${String(row.match?.line ?? 0)}:${String(row.match?.column ?? 0)} — ${(row.match?.snippet ?? "").trim()}`}
                       data-workspace-tree-index={index}
+                      ref={(el) => bindContextTrigger(el, (x, y) => openContextMenu(row.path, x, y, el), row.id)}
                       tabIndex={treeFocusPath === row.id ? 0 : -1}
                       onFocus={() => setTreeFocusPath(row.id)}
                       onKeyDown={(event) => handleTreeKey(event, row.id)}
@@ -2119,7 +2237,7 @@ function ProfileScopedWorkspaceView({
                     onDragEnter={() => scheduleHoverExpansion(node.kind === "directory" ? node.path : workspaceParentPath(node.path))}
                     onDragOver={(event) => { event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = "move"; }}
                     onDrop={(event) => { event.preventDefault(); const source = event.dataTransfer?.getData("text/x-airship-workspace-path"); const destination = node.kind === "directory" ? node.path : workspaceParentPath(node.path); clearHoverExpansion(); if (source) void moveFile(source, destination); }}
-                    onContextMenu={(event) => { event.preventDefault(); openContextMenu(node.path, event.clientX, event.clientY, event.currentTarget); }}
+                    ref={(el) => bindContextTrigger(el, (x, y) => openContextMenu(node.path, x, y, el), row.id)}
                     onClick={() => node.kind === "directory" ? toggleDirectory(node.path) : void openPreviewTab(node.path)}
                     onDblClick={() => { if (node.kind === "file") void openPinnedTab(node.path); }}
                   ><span class="tree-chevron">{node.kind === "directory" ? node.expanded ? "⌄" : "›" : ""}</span>{node.kind === "directory" ? <Icon name="workspace" size={15} /> : <WorkspaceFileIcon path={node.path} />}<span id={nameId}>{node.name}{/* The folder the flattened result came from. It rides inside the
@@ -2154,7 +2272,7 @@ function ProfileScopedWorkspaceView({
               rail on a short viewport can afford. The distinct layout is a
               measured space decision rather than a second component API.
             */}
-            {emptyFilterCopy ? <div class="workbench-empty">
+            {emptyFilterCopy ? <div class="workbench-empty" {...contextActions(rootActions, "root")}>
               <Icon name="workspace" size={28} />
               <strong>{emptyFilterCopy.title}</strong>
               <span>{emptyFilterCopy.detail}</span>
@@ -2165,6 +2283,7 @@ function ProfileScopedWorkspaceView({
               </div>
             </div> : null}
           </> : <SourceControlRail
+            diffActions={diffActions}
             repositories={repositories}
             repositoryId={repositoryId}
             selectRepository={(id) => { const target = repositories.find((item) => item.id === id)?.worktrees[0]; void refreshSourceControl(id, target?.id); }}
@@ -2226,6 +2345,11 @@ function ProfileScopedWorkspaceView({
             reveal={(path) => revealGitPath(activeDocument, path)}
           /> : buffer && verdict ? <>
             {buffer.binary ? <div class="workspace-binary-preview" role="status"><WorkspaceFileIcon path={buffer.path} /><strong>Binary file · read-only</strong><span>Airship preserves the original bytes for Git and browser execution. The internal storage envelope is never exposed as editable text.</span></div> : <>
+              {findMode ? <EditorFind key={findMode} editor={editorArea} layer={highlightLayer} draft={buffer.draft}
+                mode={findMode} close={closeFind} switchMode={setFindMode} /> : null}
+              {missingDraft ? <div class="workspace-boundary attention" role="status">File removed outside the editor. Copy your draft before closing.
+                {canCopy ? <button type="button" onClick={() => void copyReference(buffer.draft, "Draft")}>Copy draft</button> : null}
+              </div> : null}
               {buffer.truncated ? <div class="workspace-boundary attention" role="status">{buffer.content ? "Bounded preview only." : "Encrypted file not downloaded."} Files above {formatBytes(WORKSPACE_EDITOR_BYTE_LIMIT)} are read-only; full-object AES-GCM verification is never mislabeled as a range stream.</div> : null}
               {/* The gutter is presentational and scroll-synced from the
                   textarea, so the editable surface remains one real control. */}
@@ -2242,6 +2366,7 @@ function ProfileScopedWorkspaceView({
                   {wrap ? <pre class="code-wrap-measure" data-wrap="on" aria-hidden="true" ref={wrapMeasure}>{buffer.draft.endsWith("\n") ? `${buffer.draft} ` : buffer.draft || " "}</pre> : null}
                   <CodeHighlightLayer text={buffer.draft} path={buffer.path} wrap={wrap} layer={highlightLayer} />
                   <textarea
+                    key={buffer.path}
                     class="code-editor"
                     ref={editorArea}
                     data-wrap={wrap ? "on" : "off"}
@@ -2249,7 +2374,12 @@ function ProfileScopedWorkspaceView({
                     value={buffer.draft}
                     readOnly={buffer.truncated}
                     spellcheck={false}
-                    onScroll={(event) => syncCodeScroll(event.currentTarget)}
+                    onBlur={(event) => rememberEditorView(event.currentTarget, buffer.view)}
+                    onSelect={(event) => rememberEditorView(event.currentTarget, buffer.view)}
+                    onScroll={(event) => {
+                      rememberEditorView(event.currentTarget, buffer.view);
+                      syncCodeScroll(event.currentTarget);
+                    }}
                     onInput={(event) => {
                       // The first edit promotes a replaceable preview before its
                       // draft changes, so a subsequent file activation cannot
@@ -2261,7 +2391,20 @@ function ProfileScopedWorkspaceView({
                         return next;
                       });
                     }}
-                    onKeyDown={(event) => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") { event.preventDefault(); void saveActive(); } }}
+                    aria-keyshortcuts="Control+f Meta+f Control+g Meta+g Control+s Meta+s"
+                    onKeyDown={(event) => {
+                      if (event.isComposing) return;
+                      if (event.key === "Escape" && findMode) { event.preventDefault(); closeFind(); return; }
+                      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+                      const key = event.key.toLowerCase();
+                      if (key === "s") { event.preventDefault(); void saveActive(); }
+                      else if (key === "f" || key === "g") {
+                        event.preventDefault();
+                        const next = key === "f" ? "find" : "line";
+                        if (next === findMode) event.currentTarget.closest(".workbench-panel")?.querySelector<HTMLInputElement>(".editor-find input")?.select();
+                        else setFindMode(next);
+                      }
+                    }}
                   />
                 </div>
               </div>
@@ -2295,6 +2438,9 @@ function ProfileScopedWorkspaceView({
                   wraps: a Save button on a line of its own reads as belonging
                   to whatever ends up beside it. */}
               <span class="editor-strip__controls">
+              {!buffer.binary ? <button class="editor-strip__find" type="button" aria-label="Find in file"
+                title="Find in file (⌘F or Ctrl+F) · Go to line (Ctrl+G)" aria-expanded={Boolean(findMode)}
+                onClick={() => findMode ? closeFind() : setFindMode("find")}>Find</button> : null}
               {/*
                 The editor theme lives here, beside Wrap, because both are
                 answers to "how do I want to read this file" and neither is a
@@ -2346,7 +2492,7 @@ function ProfileScopedWorkspaceView({
                 onClick={() => setWrap((current) => !current)}
               >Wrap</button>
               <span class="editor-strip__save">
-                <button class="primary" type="button" title="Save this file — ⌘S or Ctrl+S" disabled={!dirty || busy || buffer.truncated || buffer.binary} onClick={() => void saveActive()}>Save</button>
+                <button class="primary" type="button" title="Save this file — ⌘S or Ctrl+S" disabled={!dirty || missingDraft || busy || buffer.truncated || buffer.binary} onClick={() => void saveActive()}>Save</button>
                 <kbd aria-hidden="true">⌘S</kbd>
               </span>
               </span>
@@ -2395,6 +2541,10 @@ function ProfileScopedWorkspaceView({
         <button role="menuitem" tabIndex={-1} onClick={() => { if (contextIsFile) void openPreviewTab(context.path); else { toggleDirectory(context.path); closeContextMenu(); } }}>{contextIsFile ? "Open preview" : expanded.has(context.path) ? "Collapse" : "Expand"}</button>
         {contextIsFile ? <button role="menuitem" tabIndex={-1} onClick={() => void openPinnedTab(context.path)}>Open and keep</button> : null}
         {contextIsFile ? <button role="menuitem" tabIndex={-1} onClick={() => void downloadFile(context.path)}>Download</button> : null}
+        {canCopy ? <button role="menuitem" tabIndex={-1} onClick={() => {
+          closeContextMenu();
+          void copyReference(context.path, "Path");
+        }}>Copy path</button> : null}
         {onOpenTerminalAt ? <button role="menuitem" tabIndex={-1} onClick={() => {
           onOpenTerminalAt(contextIsFile ? workspaceParentPath(context.path) : context.path);
           setContext(undefined);
@@ -2434,7 +2584,7 @@ function ProfileScopedWorkspaceView({
         confirmLabel={dialogCopy.confirm}
         destructive={dialogCopy.destructive}
         confirmDisabled={busy || Boolean(dialogNameError) || (!DIALOG_KINDS_WITHOUT_VALUE.includes(dialog.kind) && !dialogValue.trim())}
-        extraActions={dialog.kind === "discard" && !buffers[dialog.path]?.truncated ? <button class="primary" type="button" disabled={busy} onClick={() => void saveAndClose(dialog.path)}>Save and close</button> : undefined}
+        extraActions={dialog.kind === "discard" && !missingDialogFile && !buffers[dialog.path]?.truncated ? <button class="primary" type="button" disabled={busy} onClick={() => void saveDraft(buffers[dialog.path], true)}>Save and close</button> : undefined}
         onCancel={closeDialog}
         onConfirm={() => void runDialog()}
       >
@@ -2454,7 +2604,8 @@ function ProfileScopedWorkspaceView({
                 onClick={() => setDialogValue(directory.path)}
               >{directory.depth === 0 ? "workspace" : directory.name}</button>;
             })}</div>
-          </> : dialog.kind === "discard" ? <p>Save <strong>{workspaceBaseName(dialog.path)}</strong> before closing, keep editing, or permanently discard its unsaved in-browser draft.</p>
+          </> : missingDialogFile ? <p>This file was removed. Cancel to copy your draft, or permanently discard it.</p>
+            : dialog.kind === "discard" ? <p>Save <strong>{workspaceBaseName(dialog.path)}</strong> before closing, keep editing, or permanently discard its unsaved in-browser draft.</p>
             : dialog.kind === "delete" ? <p>Delete <strong>{dialog.path.replace("/workspace/", "")}</strong>? The exact revision is checked before removal.{buffers[dialog.path]?.draft !== buffers[dialog.path]?.content ? " Its unsaved draft will also be discarded." : ""}</p>
             : dialog.kind === "delete-folder" ? <>
               {/* The count is the headline: a folder row hides how much a
@@ -2689,19 +2840,16 @@ export function workbenchDiffRevealPaths(
 }
 
 /**
- * File-document tabs the freshly listed tree no longer contains.
- *
- * The refresh effect evicts these from the document strip; the returned set is
- * also the buffer purge list, because tab and draft are discarded as one unit
- * everywhere else a document leaves this view.
+ * Only missing, unedited files can lose their tab and buffer without consent.
  */
 export function workbenchVanishedFilePaths(
   tabs: readonly string[],
   filePaths: ReadonlySet<string>,
+  buffers: Readonly<Record<string, Pick<Buffer, "content" | "draft">>>,
 ): readonly string[] {
   return Object.freeze(tabs.filter((id) => {
     const document = parseWorkbenchDocumentId(id);
-    return document?.kind === "file" && !filePaths.has(document.path);
+    return document?.kind === "file" && !filePaths.has(document.path) && buffers[id]?.draft === buffers[id]?.content;
   }));
 }
 
@@ -2844,7 +2992,10 @@ function divergenceCount(value: number, bounded: boolean): string {
   return bounded && value >= WORKBENCH_DIVERGENCE_DEPTH ? `${String(value)}+` : String(value);
 }
 
-function SourceControlRail({ repositories, repositoryId, selectRepository, worktree, selectWorktree, history, historyMessage, upstream, loading, busy, refresh, openDiff, mutate, commitMessage, setCommitMessage, onOpenRepositoryManager }: {
+type DiffActions = (document: WorkbenchStatusDiffDocument | WorkbenchHistoryDiffDocument) => ContextAction[];
+
+function SourceControlRail({ repositories, repositoryId, selectRepository, worktree, selectWorktree, history, historyMessage, upstream, loading, busy, refresh, openDiff, diffActions, mutate, commitMessage, setCommitMessage, onOpenRepositoryManager }: {
+  diffActions: DiffActions;
   repositories: readonly GitRepositorySnapshot[];
   repositoryId: string;
   selectRepository(id: string): void;
@@ -2883,8 +3034,8 @@ function SourceControlRail({ repositories, repositoryId, selectRepository, workt
    * `full-access` mode never shows one. The row's own consequence sentence is
    * the only thing between a mis-tap and unrecoverable bytes.
    */
-  const [discarding, setDiscarding] = useState<string>();
-  const discardCopy = discarding ? workbenchDiscardConfirmation(discarding) : undefined;
+  const [discarding, setDiscarding] = useState<Extract<GitOperation, { kind: "restore" }>>();
+  const discardCopy = discarding ? workbenchDiscardConfirmation(discarding.request.paths[0]) : undefined;
   const changed = worktree?.status.length ?? 0;
   return <div class="workspace-scm">
     {/*
@@ -2935,6 +3086,7 @@ function SourceControlRail({ repositories, repositoryId, selectRepository, workt
       path in a lane, its own row toggle already is the bulk action.
     */}
     {staged.length ? <ScmGroup
+      diffActions={diffActions}
       title="Staged"
       entries={staged}
       lane="staged"
@@ -2946,6 +3098,7 @@ function SourceControlRail({ repositories, repositoryId, selectRepository, workt
       bulk={staged.length > 1 ? { label: "Unstage all visible", glyph: "−", run: () => { const next = operation("unstage", staged.map((entry) => entry.path)); if (next) void mutate(next); } } : undefined}
     /> : null}
     {unstaged.length ? <ScmGroup
+      diffActions={diffActions}
       title="Changes"
       entries={unstaged}
       lane="unstaged"
@@ -2954,19 +3107,23 @@ function SourceControlRail({ repositories, repositoryId, selectRepository, workt
       openDiff={openDiff}
       mutate={mutate}
       busy={busy}
-      discard={setDiscarding}
+      discard={repository && worktree ? (path) => setDiscarding({
+        kind: "restore",
+        request: { repositoryId: repository.id, worktreeId: worktree.id, paths: [path],
+          source: "stage", expectedWorktreeVersion: worktree.version },
+      }) : undefined}
       bulk={unstaged.length > 1 ? { label: "Stage all visible", glyph: "+", run: () => { const next = operation("stage", workbenchVisibleStagePaths(unstaged)); if (next) void mutate(next); } } : undefined}
     /> : null}
     {discarding && discardCopy && repository && worktree ? <ConfirmDialog
       title={discardCopy.title}
-      titleDetail={discarding}
+      titleDetail={discarding.request.paths[0]}
       confirmLabel={discardCopy.confirm}
       destructive
       confirmDisabled={busy}
       onCancel={() => setDiscarding(undefined)}
       onConfirm={() => {
         setDiscarding(undefined);
-        void mutate({ kind: "restore", request: { repositoryId: repository.id, worktreeId: worktree.id, paths: [discarding], source: "head", expectedWorktreeVersion: worktree.version } });
+        void mutate(discarding);
       }}
     ><p>{discardCopy.consequence}</p></ConfirmDialog> : null}
     {truncation ? <div class="workspace-boundary attention">{truncation}</div> : null}
@@ -2986,6 +3143,11 @@ function SourceControlRail({ repositories, repositoryId, selectRepository, workt
           <button
             type="button"
             title="Click previews this commit patch · Shift+Enter or double-click keeps it open"
+            {...contextActions(() => [
+              { label: "Preview commit", run: () => openDiff(document, "preview") },
+              { label: "Open and keep", run: () => openDiff(document, "pinned") },
+              ...diffActions(document),
+            ], workbenchDocumentId(document))}
             aria-keyshortcuts="Enter Shift+Enter"
             onClick={() => openDiff(document, "preview")}
             onDblClick={() => openDiff(document, "pinned")}
@@ -3018,7 +3180,7 @@ function SourceControlRail({ repositories, repositoryId, selectRepository, workt
   </div>;
 }
 
-function ScmGroup({ title, entries, lane, repository, worktree, openDiff, mutate, busy, discard, bulk }: { title: string; entries: readonly GitStatusEntry[]; lane: "staged" | "unstaged"; repository?: GitRepositorySnapshot; worktree?: GitWorktreeSnapshot; openDiff(document: WorkbenchStatusDiffDocument, mode: WorkbenchDocumentOpenMode): void; mutate(operation: GitOperation): void | Promise<void>; busy: boolean; discard?(path: string): void; bulk?: Readonly<{ label: string; glyph: string; run: () => void }> }) {
+function ScmGroup({ title, entries, lane, repository, worktree, openDiff, diffActions, mutate, busy, discard, bulk }: { title: string; diffActions: DiffActions; entries: readonly GitStatusEntry[]; lane: "staged" | "unstaged"; repository?: GitRepositorySnapshot; worktree?: GitWorktreeSnapshot; openDiff(document: WorkbenchStatusDiffDocument, mode: WorkbenchDocumentOpenMode): void; mutate(operation: GitOperation): void | Promise<void>; busy: boolean; discard?(path: string): void; bulk?: Readonly<{ label: string; glyph: string; run: () => void }> }) {
   return <section class="scm-group"><header><strong>{title}</strong>{bulk ? <button class="scm-group__bulk" type="button" aria-label={bulk.label} title={bulk.label} disabled={busy} onClick={bulk.run}>{bulk.glyph}</button> : null}<span>{entries.length}</span></header>{entries.map((entry) => {
     const delta = lane === "staged" ? entry.index : entry.worktree;
     const conflicted = delta?.kind === "conflicted";
@@ -3038,6 +3200,10 @@ function ScmGroup({ title, entries, lane, repository, worktree, openDiff, mutate
       path: entry.path,
       scope: lane === "staged" ? "staged" : "worktree",
     } : undefined;
+    const stageLabel = lane === "staged" ? "Unstage" : "Stage";
+    const toggleStage = () => repository && worktree && mutate({ kind: lane === "staged" ? "unstage" : "stage",
+      request: { repositoryId: repository.id, worktreeId: worktree.id, paths: [entry.path], expectedWorktreeVersion: worktree.version } });
+    const blocked = busy || !repository || !worktree;
     return <div class="scm-row" key={`${lane}:${entry.path}`}>
       {/*
         The name is authored rather than assembled.
@@ -3052,6 +3218,14 @@ function ScmGroup({ title, entries, lane, repository, worktree, openDiff, mutate
         type="button"
         disabled={!document}
         aria-label={`${entry.path} · ${status}`}
+        {...contextActions(() => !document ? [] : [
+          { label: "Preview changes", run: () => openDiff(document, "preview") },
+          { label: "Open and keep", run: () => openDiff(document, "pinned") },
+          ...diffActions(document),
+          { label: stageLabel, disabled: blocked || (lane === "unstaged" && isConflicted(entry)), run: toggleStage },
+          ...(lane === "unstaged" && discard && kind !== "added" ? [{ label: "Discard changes…", disabled: blocked || conflicted, danger: true,
+            run: () => discard(entry.path) }] : []),
+        ], document && workbenchDocumentId(document))}
         title={`${entry.path} · Click previews this patch · Shift+Enter or double-click keeps it open`}
         aria-keyshortcuts="Enter Shift+Enter"
         onClick={() => { if (document) openDiff(document, "preview"); }}
@@ -3083,11 +3257,11 @@ function ScmGroup({ title, entries, lane, repository, worktree, openDiff, mutate
           back. A conflicted path is fenced out for the same reason staging is:
           restoring one half of an unresolved merge is not a recovery.
         */}
-        {lane === "unstaged" && discard ? <button
+        {lane === "unstaged" && discard && kind !== "added" ? <button
           class="danger"
           type="button"
           aria-label={`Discard changes in ${entry.path}`}
-          title={conflicted ? "Merge conflict — resolve it in Advanced source controls before discarding." : `Discard changes in ${entry.path} and return it to HEAD`}
+          title={conflicted ? "Merge conflict — resolve it in Advanced source controls before discarding." : `Discard unstaged changes in ${entry.path}`}
           disabled={busy || !repository || !worktree || conflicted}
           onClick={() => discard(entry.path)}
         >↺</button> : null}
@@ -3099,7 +3273,7 @@ function ScmGroup({ title, entries, lane, repository, worktree, openDiff, mutate
         */}
         {lane === "unstaged" && isConflicted(entry)
           ? <button type="button" aria-label={`Stage ${entry.path}`} disabled title="Merge conflict — resolve it in Advanced source controls before staging.">+</button>
-          : <button type="button" aria-label={`${lane === "staged" ? "Unstage" : "Stage"} ${entry.path}`} disabled={busy} onClick={() => repository && worktree && mutate({ kind: lane === "staged" ? "unstage" : "stage", request: { repositoryId: repository.id, worktreeId: worktree.id, paths: [entry.path], expectedWorktreeVersion: worktree.version } })}>{lane === "staged" ? "−" : "+"}</button>}
+          : <button type="button" aria-label={`${lane === "staged" ? "Unstage" : "Stage"} ${entry.path}`} disabled={busy} onClick={toggleStage}>{lane === "staged" ? "−" : "+"}</button>}
       </div>
     </div>;
   })}</section>;

@@ -9,6 +9,7 @@ export type ShellOutputChunk = Readonly<{ stream: "stdout" | "stderr"; text: str
 
 export type ShellRunOptions = Readonly<{
   script: string;
+  cwd?: string;
   mount: ShellMount;
   args?: readonly string[];
   env?: Readonly<Record<string, string>>;
@@ -21,6 +22,7 @@ export type ShellRunOptions = Readonly<{
 }>;
 
 export type ShellRunResult = Readonly<{
+  cwd: string;
   exitCode: number;
   stdout: string;
   stderr: string;
@@ -52,6 +54,7 @@ export async function runShellScript(options: ShellRunOptions): Promise<ShellRun
   const now = options.now ?? (() => Date.now());
   const startedAt = new Date().toISOString();
   const fs = new ShellFileSystem(options.mount.root, options.mount.files, startedAt);
+  if (options.cwd) fs.changeDirectory(fs.resolve(options.cwd));
   const budget = new ShellBudget(now() + options.timeoutMs, options.signal, now);
   const stdout = new BoundedOutputStream(AIRSHIP_SH_MAX_OUTPUT_BYTES, (text) =>
     emit(options.onOutput, { stream: "stdout", text }),
@@ -84,6 +87,7 @@ export async function runShellScript(options: ShellRunOptions): Promise<ShellRun
   }
 
   return Object.freeze({
+    cwd: fs.cwd,
     exitCode,
     stdout: stdout.text(),
     stderr: stderr.text(),

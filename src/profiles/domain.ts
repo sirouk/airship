@@ -277,15 +277,15 @@ export async function createThemeManifest(draft: ThemeManifestDraft): Promise<Th
  */
 export const STYLESHEET_THEME_BASELINE = Object.freeze({
   dark: Object.freeze({
-    ground: "#101417",
-    surface: "#171c20",
-    surfaceRaised: "#1c2226",
-    surfaceSoft: "#14191c",
-    ink: "#ece8de",
-    inkMuted: "#b0b6b3",
-    inkFaint: "#949c99",
-    accent: "#c19a58",
-    accentBright: "#dfba72",
+    ground: "#0c1016",
+    surface: "#151b24",
+    surfaceRaised: "#1b222e",
+    surfaceSoft: "#10151e",
+    ink: "#eef3fa",
+    inkMuted: "#b3bfce",
+    inkFaint: "#94a2b6",
+    accent: "#54c8b7",
+    accentBright: "#82ecda",
   }),
   light: Object.freeze({
     ground: "#f3efe5",
@@ -314,7 +314,7 @@ export const STYLESHEET_THEME_BASELINE = Object.freeze({
  * `--line` is not a theme role, so the light stylesheet flipped it to a dark
  * ink while the nine inline roles held the dark surfaces underneath it —
  * 1.259:1 down to 1.007:1, a divider darker than the panel it divides. The
- * default profile now writes no inline properties at all, so the mode owns
+ * Orbit baseline writes no inline properties at all, so the mode owns
  * the whole palette, and a theme that genuinely recolours the instrument
  * still writes only the roles it genuinely recolours.
  *
@@ -362,7 +362,11 @@ export function createGlobalSkillSettings(settings: Readonly<Record<string, bool
 }
 
 export async function createProfileRevision(draft: ProfileRevisionDraft): Promise<ProfileRevision> {
-  const payload = profilePayload(draft);
+  // A legacy profile can lack a mode even when revised or forked. Its implicit
+  // Ask First boundary and the digest of stored revisions must not change.
+  const payload = profilePayload(draft.parentRevision === undefined && draft.approvalMode === undefined
+    ? { ...draft, approvalMode: "auto-approve" }
+    : draft);
   const revision = await digestJson(payload);
   return deepFreeze({ ...payload, revision }) as ProfileRevision;
 }
@@ -553,7 +557,7 @@ export async function resolveProfileForSession(args: ProfileResolutionArgs): Pro
     promptOrder: skill.promptOrder,
   })));
   const systemPrompt = composeSystemPrompt(
-    snapshot.profile.systemPrompt,
+    `Your name is ${JSON.stringify(snapshot.profile.name)}.\n${snapshot.profile.systemPrompt}`,
     enabledSkills,
     snapshot.installedTools ?? [],
     snapshot.browserCapabilities ?? [],

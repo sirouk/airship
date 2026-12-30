@@ -107,6 +107,7 @@ export type PrimeModelStreamOptions = Readonly<{
   now?: () => number;
   /** Raw provider receipt side-channel; the prime message shape carries none. */
   onReceipt?: (receipt: ConversationReceipt) => void;
+  onSetup?: (turnId: string, status: string) => void;
 }>;
 
 export type PrimeModelStreamFunction = StreamFunction<Api, StreamOptions> & {
@@ -185,7 +186,7 @@ export function createTransportForPrimeModel(
     void pumpTransportIntoPrimeStream(out, model, transport, request, signal, now, (receipt) => {
       lastReceipt = receipt;
       options?.onReceipt?.(receipt);
-    });
+    }, (status) => options?.onSetup?.(turnId, status));
     return out;
   }) as PrimeModelStreamFunction;
   streamFn.getLastReceipt = () => lastReceipt;
@@ -210,6 +211,7 @@ async function pumpTransportIntoPrimeStream(
   signal: AbortSignal,
   now: () => number,
   onReceipt: (receipt: ConversationReceipt) => void,
+  onSetup: (status: string) => void,
 ): Promise<void> {
   const output: AssistantMessage = {
     role: "assistant",
@@ -243,7 +245,7 @@ async function pumpTransportIntoPrimeStream(
 
   try {
     out.push({ type: "start", partial: output });
-    for await (const event of transport.stream(request, signal)) {
+    for await (const event of transport.stream(request, signal, onSetup)) {
       if (event.type === "text-delta") {
         if (block?.kind !== "text") {
           closeBlock();

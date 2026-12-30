@@ -556,7 +556,7 @@ export function truncateUtf8(value: string, maximum: number): string {
 }
 
 function isSecurityPosture(value: unknown): value is SecurityPosture {
-  return value === "local" || value === "plaintext-remote";
+  return value === "local" || value === "plaintext-remote" || value === "encrypted-unattested";
 }
 
 function boundedRatio(value: unknown, minimum: number, maximum: number): boolean {

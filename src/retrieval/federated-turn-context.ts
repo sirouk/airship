@@ -13,8 +13,9 @@ import { sha256, stableStringify } from "../core/hash";
 import type { JsonValue } from "../core/contracts";
 import type { EventJournal } from "../core/journal";
 import type { WorkspacePort } from "../workspace/contracts";
-import { MEMORY_PATH, effectiveMemoryScope, parseMemoryDocument, scopedMemories, type MemoryRecord } from "../tools/memory-tools";
-import { rankProfileMemories } from "./memory-ranking";
+import { MEMORY_PATH, effectiveMemoryScope, parseMemoryDocument, scopedMemories } from "../tools/memory-tools";
+import type { ClientContextRuntime } from "./client-context-runtime";
+import { rankScopedMemories } from "./memory-ranking";
 
 const DEFAULT_MAX_HITS = 6;
 const DEFAULT_MAX_BYTES = 24 * 1024;
@@ -40,6 +41,7 @@ export class FederatedTurnContextProvider implements TurnContextProvider {
     private readonly workspaceContext: TurnContextProvider,
     private readonly workspace: WorkspacePort,
     private readonly journal: EventJournal,
+    private readonly runtime?: ClientContextRuntime,
   ) {}
 
   async selectForTurn(query: string, request: TurnContextRequest): Promise<CanonicalContextSelection> {
@@ -63,9 +65,12 @@ export class FederatedTurnContextProvider implements TurnContextProvider {
         sessionId: session.id,
       })
       : [];
-    const memoryCandidates = await rankMemories(memoryRecords, query);
+    const { ranked, embedding } = await rankScopedMemories(memoryRecords, query, request.signal, this.runtime);
+    const memoryCandidates = await Promise.all(ranked.map(async (candidate) => ({
+      ...candidate, contentDigest: await sha256(candidate.record.content),
+    })));
     const memoryGeneration = memoryFile && memoryCandidates.length
-      ? await memoryLineage(memoryFile.revision, memoryFile.content)
+      ? await memoryLineage(memoryFile.revision, memoryFile.content, embedding)
       : undefined;
 
     const recallState = profile
@@ -178,14 +183,6 @@ export class FederatedTurnContextProvider implements TurnContextProvider {
   }
 }
 
-async function rankMemories(records: readonly MemoryRecord[], query: string) {
-  return Promise.all(rankProfileMemories(records, query).map(async (candidate) => ({
-    record: candidate.record,
-    score: candidate.score,
-    contentDigest: await sha256(candidate.record.content),
-  })));
-}
-
 /**
  * The conversation corpus's lineage.
  *
@@ -217,13 +214,14 @@ async function conversationLineage(revision: string, content: string): Promise<C
 }
 
 /** Shared with the agent-facing memory tools so tool lineage matches turn lineage. */
-export async function memoryLineage(revision: string, content: string): Promise<CanonicalContextGeneration> {
+export async function memoryLineage(revision: string, content: string, embedding?: CanonicalContextGeneration["embedding"]): Promise<CanonicalContextGeneration> {
   const sourceDigest = await sha256(content);
   const id = await sha256(stableStringify({
     corpus: "profile-memory",
     revision,
     sourceDigest,
     extractor: "airship-explicit-memory-v2",
+    ...(embedding ? { embedding } : {}),
   }));
   return Object.freeze({
     id,
@@ -232,7 +230,8 @@ export async function memoryLineage(revision: string, content: string): Promise<
     sourceDigest,
     extractor: "airship-explicit-memory-v2",
     chunker: "record-boundary-v1",
-    indexFormat: "bounded-bm25-recent-v1",
+    ...(embedding ? { embedding } : {}),
+    indexFormat: embedding ? "bounded-bm25-dense-recent-v1" : "bounded-bm25-recent-v1",
     persistence: "memory-only",
   });
 }

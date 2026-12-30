@@ -53,7 +53,9 @@ export class DemoInferenceTransport implements InferenceTransport {
     if (!last) throw new Error("The demo transport requires at least one message.");
 
     if (last.role === "tool") {
-      yield* textEvents(`The workspace operation completed. ${last.content}`, signal);
+      const source = request.messages.at(-2)?.toolCalls?.find(({ id }) => id === last.toolCallId);
+      const label = source?.name === "eval" ? "Nodecode result:" : "Workspace result:";
+      yield* textEvents(`${label} ${last.content}`, signal);
       yield { type: "completed", finishReason: "stop" };
       return;
     }
@@ -73,7 +75,10 @@ export class DemoInferenceTransport implements InferenceTransport {
       yield { type: "completed", finishReason: "stop" };
       return;
     }
-    const requestedCall = last.role === "user" ? commandFor(last.content) : undefined;
+    const hasLisp = request.tools.some(({ name }) => name === "eval");
+    const requestedCall = hasLisp && reasoningRequest.startsWith("/eval ")
+      ? call("eval", { form: reasoningRequest.slice(6).trim() })
+      : last.role === "user" ? commandFor(last.content) : undefined;
     if (requestedCall) {
       yield { type: "tool-call", call: requestedCall };
       yield { type: "completed", finishReason: "tool-calls" };
@@ -85,7 +90,8 @@ export class DemoInferenceTransport implements InferenceTransport {
       // Typed verbatim, the old wording failed: unquoted words after the path
       // bind positionally to the next parameter, so `/write notes/hello.md
       // hello world` reported a revision conflict that had not happened.
-      "Try /write notes/hello.md \"hello there\", /read notes/hello.md, /reason followed by a thought, or /ls.";
+      "Try /write notes/hello.md \"hello there\", /read notes/hello.md, /reason followed by a thought, or /ls."
+      + (hasLisp ? " Try /eval (+ 20 22) to run Nodecode Lisp." : "");
     yield* textEvents(answer, signal);
     yield { type: "usage", inputTokens: Math.ceil(last.content.length / 4), outputTokens: Math.ceil(answer.length / 4) };
     yield { type: "completed", finishReason: "stop" };

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { setProfilePresentationDensity } from "./support/density";
 
 /*
- * Minimal is the house default. Raising the Profile's information rung mounts
+ * Start at Minimal and raise the profile's presentation density to mount
  * more presentation around the same locally recorded turn. Balanced adds
  * neutral Run details; Instrumented adds raw completion detail. Reasoning is a
  * separate Profile fold and stays present at every rung.
@@ -11,12 +11,15 @@ test("minimal, balanced and instrumented re-render the same recorded turn", asyn
   test.setTimeout(90_000);
   await page.goto("/#chat", { waitUntil: "domcontentloaded" });
   await page.waitForSelector(".transcript");
+  await expect(page.locator("html")).toHaveAttribute("data-presentation-density", "balanced");
+  await setProfilePresentationDensity(page, "Minimal");
+  await page.goto("/#chat");
   await expect(page.locator("html")).toHaveAttribute("data-presentation-density", "minimal");
 
   // Minimal keeps consequence and demo honesty, but retires commentary,
   // suggestions, telemetry and raw detail by not mounting them.
-  await expect(page.locator(".transcript-intro__unsaved")).toContainText("not being saved");
-  await expect(page.locator(".transcript-intro__lead")).toContainText(/demo/u);
+  await expect(page.locator(".transcript-intro__unsaved")).toContainText("clears on reload");
+  await expect(page.locator(".transcript-intro__lead")).toContainText(/demo/iu);
   await expect(page.locator(".transcript-intro__lead strong")).toHaveCount(0);
   await expect(page.locator(".transcript-intro__runtime")).toHaveCount(0);
   await expect(page.locator(".transcript-intro__tier")).toHaveCount(0);
@@ -103,6 +106,7 @@ test("minimal, balanced and instrumented re-render the same recorded turn", asyn
   if (testInfo.project.name === "mobile-chromium") {
     // The same coarse-pointer journey continues into Sessions. Its expansion
     // must keep both the receipt identity and the limited assessment scope.
+    await page.locator(".session-status-chip").tap();
     await page.getByRole("button", { name: /Open conversation details\./u }).tap();
     await expect(page).toHaveURL(/#sessions$/u);
     const integrity = page.locator(".session-integrity__row");

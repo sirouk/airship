@@ -48,7 +48,8 @@ describe("the backlog does not take the conversation's reading area", () => {
  */
 describe("a failed turn is a failure in the accessibility tree", () => {
   it("carries the disposition in the accessible name", () => {
-    expect(app).toContain('aria-label={`${message.role === "user" ? "Your" : "Airship"} message${message.error ? " — failed turn" : ""}`}');
+    expect(app).toContain('aria-label={`${message.role === "user" ? "Your" : "Airship"} message${message.error');
+    expect(app).toContain('message.history?.turnStatus === "failed" ? " — failed turn" : " — request failed"');
     expect(app).toContain('{...(message.error ? { "data-turn-failed": "true" } : {})}');
   });
 

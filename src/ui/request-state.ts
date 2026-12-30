@@ -19,6 +19,12 @@ type RequestLikeError = Readonly<{
 
 export function mapRequestFailure(input: Readonly<{ online: boolean; code?: string; status?: number; operation?: string }>): RequestFailure {
   if (!input.online) return { kind: "offline", message: "Offline · remote requests paused; local work remains available." };
+  if (input.code === "setup-interrupted") {
+    return { kind: "unreachable", message: "Provider setup was interrupted. Check your connection and try again." };
+  }
+  if (input.code?.includes("chutes-verification-limit")) {
+    return { kind: "rate-limit", message: "Verification rate limited · request not sent" };
+  }
   if (input.status === 429 || /RATE[_-]?LIMIT|TOO[_-]?MANY[_-]?REQUESTS|THROTTL/iu.test(input.code ?? "")) {
     return { kind: "rate-limit", message: "Rate limit reached. Wait a moment and retry; local state was kept." };
   }

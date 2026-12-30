@@ -66,6 +66,8 @@ export function createApprovalModePolicy(options: Readonly<{
   const provenance = new Map<string, ApprovalProvenance>();
 
   function remember(context: ToolContext, value: ApprovalProvenance): void {
+    const confirmed = options.broker.takeConfirmedMode(context);
+    if (confirmed) value = { mode: confirmed, source: "human", reason: approvalOutcomeReason("allow") };
     if (provenance.size >= MAX_PROVENANCE) provenance.delete(provenance.keys().next().value as string);
     provenance.set(contextKey(context), Object.freeze(value));
   }
@@ -224,7 +226,7 @@ export async function decideHumanIntent(options: Readonly<{
   return Object.freeze({
     decision,
     provenance: Object.freeze({
-      mode: options.mode,
+      mode: options.broker.takeConfirmedMode(options.context) ?? options.mode,
       // Never `human` for a mode that says it will not ask and then asked: that
       // is the fallback vocabulary the mode policy already uses for this exact
       // class of effect. And never `human` at all unless a person answered.

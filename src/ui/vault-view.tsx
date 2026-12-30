@@ -4,12 +4,15 @@ import { isDeployableGoogleOAuthClientId } from "../storage/google-drive-configu
 import { EPHEMERAL_RETENTION_DISCLOSURE } from "./chat/return-ledger";
 import { isGoogleDriveConfiguration, type VaultSnapshot } from "../vault/coordinator";
 import type { LocalDeviceVaultStatus } from "../vault/local-device";
+import { lastVaultDestination } from "../vault/last-destination";
+import { useVaultPasskey, VaultPasskeySettings } from "./vault-passkey";
 import { LOCAL_LAB_BUILD } from "../local-lab-build";
 import { vaultBackendUnavailableReason, vaultBackendsForSelector, type VaultBackend, type VaultBackendSelectorAvailability } from "./platform-shell";
 import { BrandLogo } from "./brand-icons";
 import { ConfirmDialog } from "./confirm-dialog";
 import { Icon } from "./icons";
 import { MenuSelect } from "./menu-select";
+import { contextActions } from "./context-actions";
 import { StatusMark, type StatusMarkState } from "./status-mark";
 import "./vault-view.css";
 
@@ -63,6 +66,7 @@ export type VaultViewProps = {
   providerSwitching?: boolean;
   onProviderChange(provider: VaultBackend): void;
   localDeviceStatus?: LocalDeviceVaultStatus;
+  localDevicePartition?: string;
   /**
    * The danger zone. Renderable only when something is actually held to
    * wipe — the route decides, per provider, whether "purge everything this
@@ -275,6 +279,7 @@ export function VaultView({
   providerSwitching = false,
   onProviderChange,
   localDeviceStatus,
+  localDevicePartition,
   usage,
   wipeAvailable = false,
   wipeBusy = false,
@@ -289,15 +294,15 @@ export function VaultView({
   const status = phaseCopy(snapshot);
   const localDevice = provider === "local-device";
   const ephemeral = provider === "ephemeral";
+  const last = !runtimeAdopted ? lastVaultDestination() : undefined;
+  const returning = (localDevice || provider === "google-drive") && !runtimeAdopted && snapshot.phase === "disconnected";
+  const passkey = useVaultPasskey(returning, localDevice ? localDevicePartition : undefined);
+  const locked = returning && passkey?.linked;
   // Computed once: the summary's denominator and enumeration are derived from
   // these exact rows, so they cannot drift from the list underneath them.
-  const prerequisites = attachedRows(snapshot, localDeviceStatus, localDevice);
+  const prerequisites = attachedRows(snapshot, localDeviceStatus, localDevice, locked);
   const googleDrive = snapshot.phase !== "disconnected" && isGoogleDriveConfiguration(snapshot.config);
-  const s3Configuration = snapshot.phase !== "disconnected"
-    && !isGoogleDriveConfiguration(snapshot.config)
-    ? snapshot.config
-    : undefined;
-  const localObjectStore = LOCAL_LAB_BUILD && s3Configuration?.mode === "local-development";
+
   const adoptedDrive = runtimeAdopted && googleDrive;
   const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
   const location = typeof window === "undefined" ? undefined : window.location;
@@ -317,7 +322,6 @@ export function VaultView({
   const providerUnopenableReason = (backend: VaultBackend): string | undefined =>
     vaultBackendUnavailableReason(backend, googleClientId, location, localLabEnabled);
   const selectedProviderUnavailable = providerUnopenableReason(provider);
-  const compare = useRef<HTMLDetailsElement>(null);
   const providerControl = useRef<HTMLDivElement>(null);
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
 
@@ -330,171 +334,18 @@ export function VaultView({
   });
 
   function openChooser(): void {
-    if (compare.current) compare.current.open = true;
     const trigger = providerControl.current?.querySelector<HTMLElement>("button");
     trigger?.scrollIntoView({ block: "center" });
     trigger?.focus();
+    if (trigger?.getAttribute("aria-expanded") === "false") trigger.click();
   }
 
-  return (
-    <section class="vault-view" aria-labelledby="vault-heading">
-      <div class="vault-view__bar">
-        <h1 id="vault-heading" class="vault-view__title">Vault</h1>
-        <p class="vault-view__scope">{localDevice
-          ? "Private device state"
-          : ephemeral
-            ? "Private page state"
-            : googleDrive
-              ? "Private Drive state"
-              : localObjectStore
-                ? "Private local object state"
-                : "Private object-store state"}</p>
-        {/* One status family. The pill used to carry its own colour ramp keyed
-            off `snapshot.phase` and a `data-adopted` flag, while the band 40px
-            below coloured itself from `vaultState()` — two encodings of one
-            state that could disagree. Both now read the same status mark. */}
-        <span class="vault-view__phase" role="status" aria-live="polite">
-          <StatusMark
-            state={statusMarkForState(state)}
-            label={vaultPhaseLabel({
-              state,
-              phase: snapshot.phase,
-              phaseLabel: status.label,
-              localDevice,
-            })}
-            density="chip"
-          />
-        </span>
-      </div>
-
-      {usage ? (
-        <dl class="vault-usage" data-connected="true" aria-label={`${providerProfileForBackend(provider).title} usage`}>
-          <div class="vault-usage__cell">
-            <dt><VaultBackendMark backend={provider} size={16} /> Stored</dt>
-            <dd>{usage.bytes !== undefined
-              ? usage.quotaBytes !== undefined
-                ? `${formatBytes(usage.bytes)} of ${formatBytes(usage.quotaBytes)}`
-                : formatBytes(usage.bytes)
-              : usage.quotaBytes !== undefined
-                ? `Of ${formatBytes(usage.quotaBytes)}`
-                : "Not measurable"}</dd>
-          </div>
-          <div class="vault-usage__cell">
-            <dt>Objects</dt>
-            <dd>{usage.objects !== undefined ? usage.objects.toLocaleString() : "Not enumerable"}</dd>
-          </div>
-          {(usage.notes ?? []).map((note) => (
-            <div class="vault-usage__cell" key={note}><dt>State</dt><dd>{note}</dd></div>
-          ))}
-        </dl>
-      ) : null}
-
-      <div class="vault-view__state" data-state={state}>
-        <StatusMark state={statusMarkForState(state)} label={STATUS_WORD[state]} density="dot" size={24} />
-        <div class="vault-view__state-copy">
-          {/* A requirement in the failure register was the first thing a person read
-              after pressing "Keep future conversations" on the loss report —
-              a requirement, in the failure register, in answer to an intent
-              (J132). The heading answers the intent instead, and the sentence
-              below states what the step costs and what it does not do. */}
-          <strong>{localDevice
-            ? localDeviceStatus ? "Local Device · encrypted and offline" : "Keep this browser’s work on this device"
-            : ephemeral ? "Ephemeral · page memory only"
-            : adoptedDrive ? "Google Drive · encrypted"
-            : runtimeAdopted ? "Encrypted object store · runtime adopted"
-            : snapshot.phase === "ready" ? "Storage checks passed · runtime not active"
-            : status.headline}</strong>
-          {/* When the probe has run, the two outcome cells below carry both
-              sentences. Repeating one here would restate a claim 40px above
-              the cell that owns it. */}
-          {localDevice || ephemeral || runtimeAdopted || snapshot.phase !== "ready" ? (
-            <p>{localDevice
-              ? localDeviceStatus?.message ?? "Creating it takes one step: Airship generates a recovery key, you save it, and the encrypted store opens. Nothing is enrolled until you save that key, and cancelling changes nothing. Conversations already in this tab are copied into the Vault when it opens; each one stays pinned to the storage it was started on, so they are continued from All conversations with Fork to continue rather than in place."
-              : ephemeral
-                ? "No cloud or device Vault is attached. Use this mode for disposable work, or select a durable provider before closing the page."
-              : runtimeAdopted
-              ? adoptedDrive
-                ? "This browser is using the client-encrypted Google Drive workspace and journal adapters. Cross-device sync is not evaluated by this probe."
-                : "The active browser runtime uses the configured encrypted workspace and journal adapters. Cross-device sync is not evaluated by this probe."
-              : snapshot.message}</p>
-          ) : null}
-          {!localDevice && snapshot.phase === "disconnected"
-            ? <p>No endpoint, credential authority, or workspace key is attached.</p>
-            : null}
-        </div>
-        <div class="vault-view__state-actions">
-          {localDevice && !localDeviceStatus ? (
-            <>
-              <button type="button" onClick={() => focusSetupControl(["[data-vault-create]"])}>Create a device Vault</button>
-              <button type="button" class="vault-view__button--secondary" onClick={() => {
-                const recover = document.querySelector<HTMLDetailsElement>("details.local-device-vault__recover");
-                if (recover) recover.open = true;
-                focusSetupControl([".local-device-vault__recover textarea"]);
-              }}>Recover with a key</button>
-            </>
-          ) : null}
-          {ephemeral ? (
-            <button type="button" onClick={openChooser}>Choose a durable provider</button>
-          ) : null}
-          {/* The route's one brass action must lead somewhere that works. With
-              Drive selected in a build that has no OAuth client, `Configure
-              connection` promised a form that the panel below correctly refuses
-              to render, so the loudest control on the screen was a dead end. */}
-          {driveUnavailable && snapshot.phase === "disconnected" ? (
-            <button type="button" onClick={openChooser}>Choose a provider this build can open</button>
-          ) : !localDevice && !ephemeral && snapshot.phase === "disconnected" ? (
-            <button type="button" onClick={() => {
-              // The setup slot renders unconditionally for some providers, so a
-              // blind toggle can be a no-op. Move to the fields when they are
-              // already on screen; ask the shell for them only when they are not.
-              if (!focusSetupControl([".vault-setup-slot input", ".vault-setup-slot textarea", ".vault-setup-slot button"])) onOpenSetup?.();
-            }}>Configure connection</button>
-          ) : null}
-          {snapshot.phase === "probing" && onCancelProbe ? (
-            <button type="button" class="vault-view__button--secondary" onClick={onCancelProbe}>Cancel probe</button>
-          ) : null}
-        </div>
-        <details
-          class="vault-view__attached"
-          open={attachmentsOpen}
-          onToggle={(event) => setAttachmentsOpen(event.currentTarget.open)}
-        >
-          <summary>{attachedSummary(prerequisites)}</summary>
-          <ul>
-            {prerequisites.map((row) => (
-              /* Three states, not two: `"unknown"` must not paint an advisory
-                 row in the caution colour reserved for a real shortfall. */
-              <li key={row.label} data-attached={row.attached === "unknown" ? "unknown" : String(row.attached)}>
-                <span>{row.label}</span>
-                <strong>{row.value}</strong>
-              </li>
-            ))}
-          </ul>
-        </details>
-      </div>
-
-      {snapshot.phase === "ready" ? (
-        <ul class="vault-view__outcomes" aria-label="Vault outcomes">
-          <li>
-            <span>Storage contract</span>
-            <StatusMark state="verified" label="Checks passed" density="dot" size={16} />
-            <strong>Checks passed</strong>
-            <p>{status.headline} — {snapshot.message}</p>
-          </li>
-          <li>
-            <span>Runtime adoption</span>
-            <StatusMark state={runtimeAdopted ? "verified" : "attention"} label={runtimeAdopted ? "Adopted" : "Not adopted"} density="dot" size={16} />
-            <strong>{runtimeAdopted ? "Adopted" : "Not adopted"}</strong>
-            <p>{runtimeAdopted
-              ? "This browser runtime writes the workspace and journal through the configured encrypted adapters."
-              : "The storage contract passed, but this active runtime is still page-memory until adoption completes. Anything you do now is ephemeral."}</p>
-            {!runtimeAdopted && adoptionNotice ? <p class="vault-view__warning" role="alert">{adoptionNotice}</p> : null}
-          </li>
-        </ul>
-      ) : null}
-
+  const starting = snapshot.phase === "disconnected" && !runtimeAdopted;
+  const driveSetup = starting && provider === "google-drive" && !driveUnavailable;
+  const storageChoice = (
       <div class="vault-provider-selector" ref={providerControl}>
-        <div><strong>Storage provider</strong><span>Keys and encryption stay client-owned in every mode.</span></div>
+        <div><strong>{starting ? "1. Choose where to save" : "Storage provider"}</strong>
+          {!ephemeral && <span>Airship encrypts your work before saving it.</span>}</div>
         <MenuSelect
           className="vault-provider-selector__menu"
           placement="down"
@@ -511,19 +362,10 @@ export function VaultView({
         />
         {providerSwitching ? <span role="status">Moving the active runtime safely…</span> : null}
         {selectedProviderUnavailable ? <p class="vault-view__warning" role="alert">{selectedProviderUnavailable}</p> : null}
-        {/* Open at the moment of choice, on every screen. It used to open only
-            above 680px, so the one link a first-time person is given for this
-            decision — "Keep it on this device →" in the chat transcript —
-            landed on a phone with the six answers folded away, while "Choose a
-            durable provider" on the same route opened them. The table already
-            stacks into one card per question below 1023px, so opening it on a
-            phone costs a scroll, not a layout. Its columns come from the same
-            filtered profiles as the selector, so it advertises no provider the
-            control itself omits. */}
-        <details class="vault-provider-compare" ref={compare} open={snapshot.phase === "disconnected" && !localDeviceStatus}>
-          <summary>Compare {providerProfiles.length} storage options — what survives a closed tab, offline reach, cross-device reach, what you supply, what you keep, and what can lose it</summary>
+        <details class="vault-provider-compare">
+          <summary>Compare {providerProfiles.length} storage options</summary>
           <table>
-            <caption>Every offered provider answers the same six questions, so the columns can be read across.</caption>
+            <caption>Storage, recovery and offline access</caption>
             <thead>
               <tr>
                 <th scope="col">Question</th>
@@ -559,6 +401,182 @@ export function VaultView({
           </details>
         </details>
       </div>
+  );
+
+  return (
+    <section class="vault-view" aria-labelledby="vault-heading">
+      <div class="vault-view__bar">
+        <h1 id="vault-heading" class="vault-view__title">Vault</h1>
+
+        {/* One status family. The pill used to carry its own colour ramp keyed
+            off `snapshot.phase` and a `data-adopted` flag, while the band 40px
+            below coloured itself from `vaultState()` — two encodings of one
+            state that could disagree. Both now read the same status mark. */}
+        <span class="vault-view__phase" role="status" aria-live="polite">
+          <StatusMark
+            state={statusMarkForState(state)}
+            label={locked ? "Vault locked" : vaultPhaseLabel({
+              state,
+              phase: snapshot.phase,
+              phaseLabel: status.label,
+              localDevice,
+            })}
+            density="chip"
+          />
+        </span>
+      </div>
+
+      {starting ? storageChoice : null}
+      {usage && !ephemeral ? (
+        <dl class="vault-usage" data-connected="true" aria-label={`${providerProfileForBackend(provider).title} usage`}>
+          {usage.bytes !== undefined || usage.quotaBytes !== undefined ? <div class="vault-usage__cell">
+            <dt><VaultBackendMark backend={provider} size={16} /> Stored</dt>
+            <dd>{usage.bytes !== undefined
+              ? usage.quotaBytes !== undefined
+                ? `${formatBytes(usage.bytes)} of ${formatBytes(usage.quotaBytes)}`
+                : formatBytes(usage.bytes)
+              : usage.quotaBytes !== undefined
+                ? `Of ${formatBytes(usage.quotaBytes)}`
+                : "Not measurable"}</dd>
+          </div> : null}
+          {usage.objects !== undefined ? <div class="vault-usage__cell">
+            <dt>Objects</dt>
+            <dd>{usage.objects.toLocaleString()}</dd>
+          </div> : null}
+          {(usage.notes ?? []).map((note) => (
+            <div class="vault-usage__cell" key={note}><dt>State</dt><dd>{note}</dd></div>
+          ))}
+        </dl>
+      ) : null}
+
+      <div class="vault-view__state" data-state={state} tabIndex={0}
+        {...contextActions(() => [
+          ...(locked && !passkey.reason ? [{ label: "Go to passkey unlock", run: () => focusSetupControl(["[data-vault-unlock]"]) }] : []),
+          { label: "Choose Vault provider", run: openChooser, disabled: providerSwitching },
+          { label: attachmentsOpen ? "Hide Vault details" : "Show Vault details", run: () => setAttachmentsOpen(!attachmentsOpen) },
+        ], `${provider}:${state}`)}>
+        <StatusMark state={statusMarkForState(state)} label={STATUS_WORD[state]} density="dot" size={24} />
+        <div class="vault-view__state-copy">
+          {/* A requirement in the failure register was the first thing a person read
+              after pressing "Keep future conversations" on the loss report —
+              a requirement, in the failure register, in answer to an intent
+              (J132). The heading answers the intent instead, and the sentence
+              below states what the step costs and what it does not do. */}
+          <strong>{locked ? `${localDevice ? "Local Device" : "Google Drive"} · locked` : localDevice
+            ? localDeviceStatus ? "Local Device · encrypted and offline" : "Keep this browser’s work on this device"
+            : ephemeral ? "Temporary workspace"
+            : driveSetup ? "Keep your work in Google Drive"
+            : adoptedDrive ? "Google Drive · encrypted"
+            : runtimeAdopted ? "Encrypted object store · runtime adopted"
+            : snapshot.phase === "ready" ? "Storage checks passed · runtime not active"
+            : status.headline}</strong>
+          {/* When the probe has run, the two outcome cells below carry both
+              sentences. Repeating one here would restate a claim 40px above
+              the cell that owns it. */}
+          {localDevice || ephemeral || runtimeAdopted || snapshot.phase !== "ready" ? (
+            <p>{locked
+              ? passkey.reason ?? (localDevice
+                ? "Unlock this browser’s encrypted Vault with your passkey or saved recovery key."
+                : "Unlock with your passkey, then sign in to the Google account holding your encrypted workspace.")
+              : localDevice
+              ? localDeviceStatus
+                ? "To restore elsewhere, keep both the encrypted backup and your recovery key."
+                : "Save one recovery key, then confirm. Cancelling changes nothing."
+              : driveSetup
+              ? "Google sign-in finds your folder. Your key unlocks it."
+              : ephemeral
+                ? <>No cloud or device Vault is attached. {usage?.notes?.[0] ?? "Closing or reloading clears this workspace."}</>
+              : runtimeAdopted
+              ? adoptedDrive
+                ? "Files and chats save to Drive. Cross-device sync is not evaluated by this probe."
+                : "Files and chats save to this bucket. Cross-device sync is not evaluated by this probe."
+              : snapshot.message}</p>
+          ) : null}
+          {provider === "local-lab" && snapshot.phase === "disconnected"
+            ? <p>No endpoint, credential authority, or workspace key is attached.</p>
+            : null}
+          {last ? <p>Last Vault on this browser: {last === "local-device" ? "Local Device" : "Google Drive"}.
+            {last === "google-drive" && !driveInBuild ? " Google Drive isn’t available in this build." : ""}</p> : null}
+        </div>
+        <div class="vault-view__state-actions">
+          {last && last !== provider && !providerUnopenableReason(last) ? (
+            <button type="button" disabled={providerSwitching} onClick={() => onProviderChange(last)}>
+              Return to {last === "local-device" ? "Local Device" : "Google Drive"}
+            </button>
+          ) : null}
+          {ephemeral && !last ? <>
+            <button type="button" disabled={providerSwitching} onClick={() => onProviderChange("local-device")}>Set up on this device</button>
+            {driveInBuild ? <button type="button" class="vault-view__button--secondary" disabled={providerSwitching} onClick={() => onProviderChange("google-drive")}>Set up Google Drive</button> : null}
+          </> : ephemeral ? <button type="button" class="vault-view__button--secondary" disabled={providerSwitching} onClick={openChooser}>Choose a durable provider</button> : null}
+          {localDevice && localDeviceStatus && runtimeAdopted ?
+            <button type="button" onClick={() => focusSetupControl([".local-device-vault__kit button"])}>Go to backup</button> : null}
+          {/* The route's one brass action must lead somewhere that works. With
+              Drive selected in a build that has no OAuth client, `Configure
+              connection` promised a form that the panel below correctly refuses
+              to render, so the loudest control on the screen was a dead end. */}
+          {driveUnavailable && snapshot.phase === "disconnected" ? (
+            <button type="button" onClick={openChooser}>Choose a provider this build can open</button>
+          ) : provider === "local-lab" && snapshot.phase === "disconnected" && !locked ? (
+            <button type="button" onClick={() => {
+              // The setup slot renders unconditionally for some providers, so a
+              // blind toggle can be a no-op. Move to the fields when they are
+              // already on screen; ask the shell for them only when they are not.
+              if (!focusSetupControl([".vault-setup-slot input", ".vault-setup-slot textarea", ".vault-setup-slot button"])) onOpenSetup?.();
+            }}>Configure connection</button>
+          ) : null}
+          {snapshot.phase === "probing" && onCancelProbe ? (
+            <button type="button" class="vault-view__button--secondary" onClick={onCancelProbe}>Cancel probe</button>
+          ) : null}
+        </div>
+        <details
+          class="vault-view__attached"
+          open={attachmentsOpen}
+          onToggle={(event) => setAttachmentsOpen(event.currentTarget.open)}
+        >
+          <summary>{attachedSummary(prerequisites)}</summary>
+          {localDevice && !localDeviceStatus && !locked ? (
+            <p>Conversations already in this tab are copied into the Vault when it opens. For an older chat pinned to temporary storage, choose Fork to continue in All conversations.</p>
+          ) : null}
+          <ul>
+            {prerequisites.map((row) => (
+              /* Three states, not two: `"unknown"` must not paint an advisory
+                 row in the caution colour reserved for a real shortfall. */
+              <li key={row.label} data-attached={row.attached === "unknown" ? "unknown" : String(row.attached)}>
+                <span>{row.label}</span>
+                <strong>{row.value}</strong>
+              </li>
+            ))}
+          </ul>
+        </details>
+      </div>
+
+      {runtimeAdopted && localDevice && localDeviceStatus
+        ? <VaultPasskeySettings key={localDeviceStatus.configuration.partition} destination={localDeviceStatus.configuration} />
+        : runtimeAdopted && snapshot.phase === "ready" && isGoogleDriveConfiguration(snapshot.config)
+          ? <VaultPasskeySettings key={snapshot.config.workspaceFolderId} destination={snapshot.config} />
+          : null}
+
+      {snapshot.phase === "ready" ? (
+        <ul class="vault-view__outcomes" aria-label="Vault outcomes">
+          <li>
+            <span>Storage contract</span>
+            <StatusMark state="verified" label="Checks passed" density="dot" size={16} />
+            <strong>Checks passed</strong>
+            <p>{status.headline} — {snapshot.message}</p>
+          </li>
+          <li>
+            <span>Runtime adoption</span>
+            <StatusMark state={runtimeAdopted ? "verified" : "attention"} label={runtimeAdopted ? "Adopted" : "Not adopted"} density="dot" size={16} />
+            <strong>{runtimeAdopted ? "Adopted" : "Not adopted"}</strong>
+            <p>{runtimeAdopted
+              ? "This browser runtime writes the workspace and journal through the configured encrypted adapters."
+              : "The storage contract passed, but this active runtime is still page-memory until adoption completes. Anything you do now is ephemeral."}</p>
+            {!runtimeAdopted && adoptionNotice ? <p class="vault-view__warning" role="alert">{adoptionNotice}</p> : null}
+          </li>
+        </ul>
+      ) : null}
+
+      {!starting ? storageChoice : null}
 
       {localDevice ? (
         <>
@@ -689,29 +707,7 @@ export function VaultView({
         </>
       )}
 
-      {provider === "ephemeral" && onEraseContinuityRecord ? (
-        /*
-         * The witness is a choice, not a condition.
-         *
-         * Ephemeral keeps one line per conversation in this browser so a return
-         * can say "something was not kept" rather than showing a blank screen
-         * that looks like a first visit. That is a real change to the contract a
-         * privacy-first reader chose this posture for, so it is disclosed in
-         * full above and erasable here, on the route where the posture lives,
-         * without wiping anything else.
-         */
-        <section class="vault-danger" aria-label="Continuity record">
-          <div class="vault-danger__copy">
-            <strong>Continuity record</strong>
-            <span>{EPHEMERAL_RETENTION_DISCLOSURE}</span>
-          </div>
-          <button
-            class="vault-danger__action"
-            type="button"
-            onClick={() => { onEraseContinuityRecord(); setContinuityErased(true); }}
-          >{continuityErased ? "Erased" : "Erase continuity record"}</button>
-        </section>
-      ) : null}
+      {ephemeral ? <small class="vault-retention">Unsent drafts can survive a reload in this tab. A separate activity record lasts up to 14 days and contains no chat text.</small> : null}
 
       {reclaimAvailable && onReclaimStorage ? (
         <section class="vault-reclaim" aria-label="Storage maintenance">
@@ -729,34 +725,50 @@ export function VaultView({
         </section>
       ) : null}
 
-      {wipeAvailable && onWipeStorage ? (
-        <section class="vault-danger" aria-label="Storage danger zone">
-          <div class="vault-danger__copy">
-            <strong>Wipe {providerProfileForBackend(provider).title}</strong>
-            <span>{wipeStorageNote(provider)}</span>
-          </div>
-          <button
-            class="vault-danger__action"
-            type="button"
-            disabled={wipeBusy}
-            aria-busy={wipeBusy || undefined}
-            onClick={() => setWipeConfirmOpen(true)}
-          >{wipeBusy ? "Wiping…" : "Wipe storage"}</button>
-          {wipeConfirmOpen ? (
-            <ConfirmDialog
-              title={`Wipe ${providerProfileForBackend(provider).title}?`}
-              titleDetail={providerProfileForBackend(provider).description}
-              confirmLabel="Yes, wipe it"
-              confirmDisabled={wipeBusy}
-              destructive
-              onCancel={() => setWipeConfirmOpen(false)}
-              onConfirm={() => { setWipeConfirmOpen(false); onWipeStorage(); }}
-            >
-              <p>{wipeStorageConfirmNote(provider)}</p>
-              <p>This cannot be undone.</p>
-            </ConfirmDialog>
+      {(ephemeral && onEraseContinuityRecord) || (wipeAvailable && onWipeStorage) ? (
+        <details key={provider} class="vault-storage-controls">
+          <summary>Storage controls · {ephemeral ? "erase activity or wipe this tab" : "wipe this Vault"}</summary>
+          {ephemeral && onEraseContinuityRecord ? (
+            <section class="vault-danger" aria-label="Continuity record">
+              <div class="vault-danger__copy">
+                <strong>Continuity record</strong>
+                <span>{EPHEMERAL_RETENTION_DISCLOSURE}</span>
+              </div>
+              <button class="vault-danger__action" type="button"
+                onClick={() => { onEraseContinuityRecord(); setContinuityErased(true); }}
+              >{continuityErased ? "Erased" : "Erase continuity record"}</button>
+            </section>
           ) : null}
-        </section>
+          {wipeAvailable && onWipeStorage ? (
+            <section class="vault-danger" aria-label="Storage danger zone">
+              <div class="vault-danger__copy">
+                <strong>Wipe {providerProfileForBackend(provider).title}</strong>
+                <span>{wipeStorageNote(provider)}</span>
+              </div>
+              <button
+                class="vault-danger__action"
+                type="button"
+                disabled={wipeBusy}
+                aria-busy={wipeBusy || undefined}
+                onClick={() => setWipeConfirmOpen(true)}
+              >{wipeBusy ? "Wiping…" : "Wipe storage"}</button>
+              {wipeConfirmOpen ? (
+                <ConfirmDialog
+                  title={`Wipe ${providerProfileForBackend(provider).title}?`}
+                  titleDetail={providerProfileForBackend(provider).description}
+                  confirmLabel="Yes, wipe it"
+                  confirmDisabled={wipeBusy}
+                  destructive
+                  onCancel={() => setWipeConfirmOpen(false)}
+                  onConfirm={() => { setWipeConfirmOpen(false); onWipeStorage(); }}
+                >
+                  <p>{wipeStorageConfirmNote(provider)}</p>
+                  <p>This cannot be undone.</p>
+                </ConfirmDialog>
+              ) : null}
+            </section>
+          ) : null}
+        </details>
       ) : null}
     </section>
   );
@@ -796,7 +808,7 @@ export function vaultReleaseNote(provider: VaultBackend): string {
  */
 function wipeStorageNote(provider: VaultBackend): string {
   if (provider === "ephemeral") {
-    return "Forget everything held in this page's memory and reload it. Nothing is stored anywhere else — the page itself is the whole vault.";
+    return "Clear temporary chats, workspace files and the activity record by reloading this tab. Unsent drafts can survive the reload.";
   }
   if (provider === "local-device") {
     return "Delete every object in this device vault — conversations, workspace files, memories and profile state — from this browser only. Recovery key and re-enrollment stay with you.";
@@ -809,7 +821,7 @@ function wipeStorageNote(provider: VaultBackend): string {
 
 function wipeStorageConfirmNote(provider: VaultBackend): string {
   if (provider === "ephemeral") {
-    return "Reloading this page forgets every conversation, draft and intermediate state held in page memory right now. The page keeps no copy anywhere to come back to.";
+    return "This reload clears temporary conversations, files and activity records. Unsent drafts can survive in this tab. Saved Vaults are not affected.";
   }
   if (provider === "local-device" || provider === "google-drive") {
     return "Every vault object is deleted for good. Airship keeps no recovery copies and this destination never exposed one either — the recovery you earlier exported is the only way any of this could come back.";
@@ -905,7 +917,7 @@ export function vaultPhaseLabel(input: Readonly<{
   phaseLabel: string;
   localDevice: boolean;
 }>): string {
-  if (input.state === "ephemeral") return "Page memory · by choice";
+  if (input.state === "ephemeral") return "This tab only";
   if (input.state === "adopted") {
     return input.localDevice ? "Encrypted device Vault ready" : "Encrypted runtime active";
   }
@@ -972,12 +984,13 @@ export function attachedRows(
   snapshot: VaultSnapshot,
   localDeviceStatus: LocalDeviceVaultStatus | undefined,
   localDevice: boolean,
+  locked = false,
 ): readonly AttachedRow[] {
   if (localDevice) {
     const opened = Boolean(localDeviceStatus);
     return Object.freeze([
-      Object.freeze({ label: "Device key", value: opened ? "Enrolled · non-extractable" : "Not enrolled", attached: opened }),
-      Object.freeze({ label: "Encrypted object store", value: opened ? `Created · ${localDeviceStatus?.readiness.backend === "opfs" ? "OPFS" : "IndexedDB"}` : "Not created", attached: opened }),
+      Object.freeze({ label: "Device key", value: opened ? "Enrolled · non-extractable" : locked ? "Passkey required" : "Not enrolled", attached: opened }),
+      Object.freeze({ label: "Encrypted object store", value: opened ? `Created · ${localDeviceStatus?.readiness.backend === "opfs" ? "OPFS" : "IndexedDB"}` : locked ? "Not opened" : "Not created", attached: opened }),
       // Custody of the one-time recovery value was never recorded, so an open
       // vault cannot certify "saved by you": the acknowledgement that hid the
       // key is page state, gone with the tab. `"unknown"`, not `false`: an
@@ -1016,34 +1029,11 @@ export function attachedCount(
   return attachedRows(snapshot, localDeviceStatus, localDevice).filter((row) => row.attached === true).length;
 }
 
-/** "a, b and c" — no Oxford comma, matching the prerequisite sentence it replaced. */
-function joinPhrases(phrases: readonly string[]): string {
-  if (phrases.length <= 1) return phrases[0] ?? "";
-  return `${phrases.slice(0, -1).join(", ")} and ${phrases[phrases.length - 1]!}`;
-}
-
-/**
- * The disclosure's summary, phrased from the rows themselves.
- *
- * It was a literal: `(n of 3) — the device key, the object store and the
- * recovery key`. Two lies in one string. A Drive Vault itemises the endpoint,
- * the credential authority and the workspace key, so the enumeration named
- * three things that surface does not have; and the recovery key's custody is
- * unknowable, so a device Vault with everything enrolled was stuck at `2 of 3`,
- * naming a shortfall that can never close. A panel whose whole job is to say
- * which prerequisite is missing cannot carry a permanent one, or a real gap
- * reads the same as the standing one.
- *
- * So: the denominator is the countable rows, the enumeration is their labels,
- * and an unprovable row is named after the count as the advisory it is.
- */
+/** Count only facts the browser can verify. Recovery custody is listed separately. */
 export function attachedSummary(rows: readonly AttachedRow[]): string {
-  const counted = rows.filter((row) => row.attached !== "unknown");
-  const attached = counted.filter((row) => row.attached === true).length;
-  const advisory = rows.filter((row) => row.attached === "unknown");
-  const head = `What's attached (${attached} of ${counted.length}) — ${joinPhrases(counted.map((row) => `the ${row.label.toLowerCase()}`))}`;
-  if (advisory.length === 0) return head;
-  return `${head}; ${joinPhrases(advisory.map((row) => `the ${row.label.toLowerCase()}`))} only you can confirm`;
+  const counted = rows.filter(row => row.attached !== "unknown");
+  const attached = counted.filter(row => row.attached).length;
+  return `What's attached (${attached} of ${counted.length})`;
 }
 
 type VaultReadiness = Extract<VaultSnapshot, { phase: "ready" }>["evidence"]["readiness"];

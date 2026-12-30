@@ -137,7 +137,7 @@ export type SessionPresentationMarker = Readonly<{
 
 export type SessionMessagePresentation = Readonly<{
   sessionId: string;
-  auditStatus: "verified" | "incomplete";
+  auditStatus: "verified" | "incomplete" | "observed";
   head: Readonly<{ sequence: number; digest: string }>;
   page: Readonly<{
     firstSequence: number;
@@ -152,7 +152,7 @@ export type SessionMessagePresentation = Readonly<{
 
 export type SessionPresentationAudit = Readonly<Pick<
   SessionAuditReport,
-  "status" | "sessionId" | "commitment"
+  "status" | "sessionId" | "commitment" | "appendable"
 >>;
 
 export type SessionPresentationHistory = Readonly<{
@@ -180,7 +180,7 @@ export const DEFAULT_SESSION_MESSAGE_PRESENTATION_LIMITS: SessionMessagePresenta
 
 export type SessionMessagePresentationInput = Readonly<{
   session: Readonly<Pick<SessionRecord, "id" | "headSequence" | "headDigest">>;
-  /** Report for the same stable journal head. Invalid audits are never presented. */
+  /** Report for the same stable head. Only append-unsafe audits are refused. */
   audit: SessionPresentationAudit;
   /** A contiguous, audited tail page ending at `session` and `audit` head. */
   events: readonly DurableEvent[];
@@ -455,7 +455,7 @@ export function presentSessionMessages(
   const last = input.events.at(-1)!;
   return Object.freeze({
     sessionId: input.session.id,
-    auditStatus: acceptedAuditStatus(input.audit.status),
+    auditStatus: acceptedAuditStatus(input.audit),
     head: Object.freeze({ sequence: input.session.headSequence, digest: input.session.headDigest }),
     page: Object.freeze({
       firstSequence: first.sequence,
@@ -475,8 +475,8 @@ function validateAuditAndHead(input: SessionMessagePresentationInput): void {
   if (!["verified", "incomplete", "invalid"].includes(input.audit.status)) {
     fail("AUDIT_REJECTED", "The session audit has an unknown status.");
   }
-  if (input.audit.status === "invalid") {
-    fail("AUDIT_REJECTED", "An invalid session audit cannot be presented as durable history.");
+  if (input.audit.status === "invalid" && !input.audit.appendable) {
+    fail("AUDIT_REJECTED", "An append-unsafe session audit cannot be presented as durable history.");
   }
   if (input.audit.sessionId !== input.session.id) {
     fail("SESSION_MISMATCH", "The audit and session identities do not match.");
@@ -813,13 +813,13 @@ function sessionMarker(event: DurableEvent): SessionPresentationMarker {
     });
   }
   /*
-   * The engine this conversation is pinned to. PRIME is the default, so this
+   * The engine this conversation is pinned to. This
    * record is on nearly every conversation, and reaching the fallback made
    * every resumed conversation open by claiming this build cannot replay a
    * record this build writes itself — the lie of a second kind named above,
    * shown to a returning reader as the first line of their own transcript.
    */
-  if (event.type === "prime.session.runtime.selected" || event.type === "prime.session.runtime.seal") {
+  if (event.type === "nodecode.session.runtime.selected" || event.type === "prime.session.runtime.selected" || event.type === "prime.session.runtime.seal") {
     const runtime = typeof payload?.runtime === "string" ? presentableTitle(payload.runtime) : undefined;
     return Object.freeze({
       ...base,
@@ -1210,7 +1210,7 @@ function estimatedPartCount(group: TurnGroup): number {
 function emptyPresentation(input: SessionMessagePresentationInput): SessionMessagePresentation {
   return Object.freeze({
     sessionId: input.session.id,
-    auditStatus: acceptedAuditStatus(input.audit.status),
+    auditStatus: acceptedAuditStatus(input.audit),
     head: Object.freeze({ sequence: 0, digest: "genesis" }),
     page: Object.freeze({ firstSequence: 0, lastSequence: 0, omittedPrefix: false }),
     turnCount: 0,
@@ -1219,9 +1219,8 @@ function emptyPresentation(input: SessionMessagePresentationInput): SessionMessa
   });
 }
 
-function acceptedAuditStatus(status: SessionAuditReport["status"]): "verified" | "incomplete" {
-  if (status === "invalid") fail("AUDIT_REJECTED", "An invalid session audit cannot be presented.");
-  return status;
+function acceptedAuditStatus(audit: SessionPresentationAudit): SessionMessagePresentation["auditStatus"] {
+  return audit.status === "invalid" ? "observed" : audit.status;
 }
 
 function resolveLimits(

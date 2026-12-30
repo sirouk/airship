@@ -8,11 +8,58 @@ import {
   type LiveEnvironmentProvider,
 } from "./live-environment";
 import { EventJournal } from "./journal";
+import { sha256 } from "./hash";
 import { MemoryJournalBackend } from "./memory-journal";
 import { auditSessionHistory } from "./session-audit";
+import { createAirshipToolRegistry } from "../tools/airship-tools";
 import { allowAllForTests, ToolRegistry } from "../tools/registry";
+import { MemoryWorkspace } from "../workspace/memory";
 
 describe("agent live environment", () => {
+  it("refreshes the agent name in a pinned chat, without relabeling history or borrowing another profile", async () => {
+    let agent: LiveEnvironmentObservation["agent"];
+    const transport = new CapturingTransport();
+    const journal = new EventJournal(new MemoryJournalBackend());
+    const workspace = new MemoryWorkspace();
+    await workspace.write("notes.txt", "The aubergine hydrometer belongs to the lab.");
+    const tools = await createAirshipToolRegistry({ journal, workspace,
+      liveEnvironment: () => ({ agent, providers: observation(1).providers }) });
+    const digest = await sha256("[]");
+    const manifest = await createSessionManifest({
+      systemPrompt: "[Nodecode browser edition · Fleet]\nAs Lead, verify the work.",
+      providerId: transport.id, model: "local-test", tools: tools.definitions(), workspaceId: "memory://general", turnContext: "required",
+      profile: {
+        version: 2, profileId: "general", profileRevision: digest, themeId: "aurora", themeDigest: digest,
+        skillSetDigest: digest, resolutionDigest: digest, resolvedSkills: [], memoryScope: "profile",
+        workspaceBinding: { kind: "active-workspace" }, approvalMode: "ask-first",
+      },
+    });
+    const session = await journal.createSession("Existing chat", manifest);
+    const content = "Who are you? Where is the aubergine hydrometer?";
+    const ask = async () => {
+      await runTurn({ sessionId: session.id, content, tools, transport, journal,
+        approvalPolicy: allowAllForTests, signal: new AbortController().signal });
+      const request = transport.requests.at(-1)!;
+      expect(request.systemPrompt).toBe(manifest.systemPrompt);
+      return request.messages.at(-1)!.content;
+    };
+    expect(await ask()).toContain('"profileId":"general"'); // historical, unnamed snapshot
+    agent = { profileId: "general", name: "Echo" };
+    const live = await ask();
+    expect(live).toContain('Your current name is "Echo".');
+    expect(live).not.toMatch(/general|profileId|snapshotDigest|manifestDigest/u);
+    expect(live).toContain("authority-generation-A");
+    expect(live).toContain("belongs to the lab");
+    agent = { profileId: "general", name: 'River "North"' };
+    expect(await ask()).toContain("Your current name is " + JSON.stringify(agent.name));
+    expect(transport.requests.at(-1)!.messages[0]!.content).toBe(content);
+    agent = { profileId: "research", name: "Trace" };
+    expect(await ask()).not.toContain("Trace");
+    const events = await journal.readEvents(session.id);
+    const current = await journal.getSession(session.id);
+    expect((await auditSessionHistory({ session: current!, events })).findings).toEqual([]);
+  });
+
   it("refreshes status on every turn without replaying prior snapshots as history", async () => {
     let capture = 0;
     const provider: LiveEnvironmentProvider = {

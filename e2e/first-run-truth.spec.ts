@@ -31,7 +31,7 @@ test("a first-ever visit starts a new unsaved conversation without reporting los
   await waitForShellSettled(page, { timeout: 30_000 });
 
   const about = page.getByRole("region", { name: "About this conversation" });
-  await expect(about).toContainText("This conversation is not being saved.");
+  await expect(about).toContainText("clears on reload");
   await expect(about.getByRole("button", { name: /Keep it on this device/u })).toBeVisible();
   const sessionStatus = page.locator(".session-status-chip");
   await expect(sessionStatus).toHaveAccessibleName(/Session\. Ephemeral · content not saved\./u);
@@ -66,24 +66,20 @@ test("the first-run keep link lands on the destination that keeps it, with its c
   // The destination, selected — not merely offered somewhere on the route.
   await expect(page.locator(".vault-provider-selector .menu-select-trigger")).toContainText("Local Device");
   await expect(route).toContainText("Keep this browser’s work on this device");
-  // And the ceremony, on screen, with the two controls that start it.
-  await expect(route.getByRole("button", { name: "Create a device Vault" })).toBeVisible({ timeout: 20_000 });
-  await expect(route.locator("[data-vault-create]")).toBeVisible();
+  // One control starts enrollment directly, without a separate jump button.
+  const create = route.getByRole("button", { name: "Create new", exact: true });
+  await expect(create).toBeVisible({ timeout: 20_000 });
+  await expect(create).toHaveAttribute("data-vault-create", "true");
+  await expect(route.getByRole("button", { name: "Create a device Vault" })).toHaveCount(0);
   // Nothing has been enrolled by the navigation, and the route says so.
-  await expect(route).toContainText("Nothing is enrolled until you save that key");
+  await expect(route).toContainText("Save one recovery key, then confirm. Cancelling changes nothing.");
+  await expect(route.locator(".local-device-vault__ceremony")).toHaveCount(0);
   await expect(route).toContainText("Not set up yet");
 
-  /*
-   * And the comparison a person needs in order to make this choice is open,
-   * on the screen they made it from.
-   *
-   * Measured on the built tree at 3114a9b, iPhone 13: this same click landed
-   * with `details.vault-provider-compare` reporting `open: false`, while the
-   * route's own "Choose a durable provider" button opened it and every desktop
-   * path opened it. The six answers were one tap away, on the one screen where
-   * a person is deciding where their work lives.
-   */
+  // The recovery controls come before an opt-in comparison on all screen sizes.
   const compare = route.locator("details.vault-provider-compare");
+  await expect(compare).not.toHaveAttribute("open", "");
+  await compare.locator(":scope > summary").click();
   await expect(compare).toHaveAttribute("open", "");
   await expect(compare.getByRole("table")).toBeVisible();
   for (const question of ["Survives closing the tab", "Works offline", "Reaches other devices", "You supply", "You keep", "What can lose it"]) {
@@ -112,10 +108,10 @@ test("the first screen says what Airship is, in words a newcomer already has", a
   await waitForShellSettled(page, { timeout: 30_000 });
 
   const about = page.getByRole("region", { name: "About this conversation" });
-  await expect(about).toContainText("Airship runs in your browser. There is no Airship server and no account to create.");
+  await expect(about).toContainText(/runs in your browser.*no Airship server.*no account/i);
   // Not at the cost of either sentence that was already true.
-  await expect(about).toContainText("This conversation is not being saved.");
-  await expect(about).toContainText("Chat needs a model provider; this composer is a deterministic demo.");
+  await expect(about).toContainText("clears on reload");
+  await expect(about).toContainText(/demo.*connect a model/i);
 
   // And no screen the person has not asked for: this is one paragraph, before
   // the two that were already there.
@@ -143,6 +139,6 @@ test("a conversation address that did not come from this tab reports the missing
   await expect(page.locator(".composer-notice").filter({ hasText: LOST_WORK_NOTICE }))
     .toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole("region", { name: "About this conversation" }))
-    .toContainText("This conversation is not being saved.");
+    .toContainText("clears on reload");
   await expect(page.locator(".session-status-chip .status-mark")).toHaveAttribute("data-state", "attention");
 });

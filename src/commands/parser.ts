@@ -28,13 +28,20 @@ export type SlashLexResult =
  * and backslash escapes one character; substitutions, pipes, redirects and
  * separators are never interpreted.
  */
-export function tokenizeSlashInput(input: string): SlashLexResult {
+export function tokenizeSlashInput(input: string, literalCommand?: string): SlashLexResult {
   if (!input.startsWith("/")) return Object.freeze({ kind: "chat", content: input });
   if (input.length > MAX_SLASH_INPUT_CHARS) {
     throw new SlashSyntaxError("input-too-large", `Slash input exceeds ${MAX_SLASH_INPUT_CHARS} characters.`);
   }
   if (UNSAFE_CONTROL.test(input)) {
     throw new SlashSyntaxError("invalid-control", "Slash input contains a disallowed control character.");
+  }
+  if (literalCommand && input.startsWith("/" + literalCommand + " ")) {
+    const source = input.slice(literalCommand.length + 2);
+    if (source.length > MAX_SLASH_TOKEN_CHARS) {
+      throw new SlashSyntaxError("token-too-large", `A slash token exceeds ${MAX_SLASH_TOKEN_CHARS} characters.`);
+    }
+    return Object.freeze({ kind: "command", tokens: Object.freeze([literalCommand, source]) });
   }
 
   const tokens: string[] = [];

@@ -414,6 +414,7 @@ export class BrowserTerminalManager {
     try {
       const hadMountedHost = Boolean(this.host && this.baseline);
       const host = await this.ensureHost(signal);
+      if (generation !== session.generation) return;
       // Reconciliation rebuilds the mount root by deleting it first, and the
       // rebuild cannot restore mount-only state (node_modules is excluded from
       // both export and mount). Another tab's live jsh has its cwd inside that
@@ -660,7 +661,9 @@ export class BrowserTerminalManager {
       "Stopped the page-local process because its terminal tab was closed.",
     );
     try {
-      await this.syncWorkspaceForSession(session.id);
+      // A cold host has no mounted edits. Waiting for its global boot lock
+      // here would stall closing an unstarted tab until Node times out.
+      if (this.canReconcile()) await this.syncWorkspaceForSession(session.id);
     } catch (error) {
       session.status = "failed";
       session.detail = `Terminal stopped, but its tab remains open because workspace reconciliation failed: ${failureMessage(error)}`;

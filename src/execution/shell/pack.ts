@@ -52,7 +52,7 @@ let runCounter = 0;
  * on an explicit `writeBack` after a successful exit, with per-file revision
  * CAS. The live workspace is never mutated while the script is running.
  */
-export async function executeAirshipShellRequest(request: ExecutionRequest): Promise<ExecutionResult> {
+export async function executeAirshipShellRequest(request: ExecutionRequest, cwd?: string): Promise<ExecutionResult & { cwd: string }> {
   if (!request.code) throw new Error("airship-sh execution requires a script.");
   if (request.wasmBase64 || request.wasmPath) throw new Error("airship-sh runs shell source, not a WASI artifact.");
   if (request.workspaceRoot && !request.workspace) {
@@ -67,6 +67,7 @@ export async function executeAirshipShellRequest(request: ExecutionRequest): Pro
 
   const result = await runShellScript({
     script: request.code,
+    ...(cwd ? { cwd } : {}),
     mount: {
       root: snapshot?.root ?? WORKSPACE_ROOT,
       files: snapshot ? snapshot.files.map(toEntry) : [],
@@ -79,12 +80,14 @@ export async function executeAirshipShellRequest(request: ExecutionRequest): Pro
     onOutput: (chunk) => emitExecutionOutput(request.onOutput, chunk),
   });
 
+  request.signal.throwIfAborted();
   const workspace = snapshot && request.workspace
     ? await reconcileWorkspace(request.workspace, snapshot, result.files, request.writeBack === true, result.exitCode, result.emptyDirectories)
     : undefined;
 
   return {
     runtime: "airship-sh",
+    cwd: result.cwd,
     exitCode: result.exitCode,
     stdout: result.stdout,
     stderr: result.stderr,

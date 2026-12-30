@@ -1,9 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { readableLocalFailure, recoverPartialTurn, turnRecoverySummary } from "./turn-recovery";
+import { readableLocalFailure, recoverPartialTurn, turnFailureCause, turnRecoverySummary } from "./turn-recovery";
 import { messagePartsFromFacts } from "./message-parts";
 import { mapRequestFailure } from "../request-state";
 
 describe("turn recovery", () => {
+  it("bounds and cleans the announced failure cause", () => {
+    expect(turnFailureCause(new Error("provider\u0000  limit\nreached"))).toBe("provider limit reached");
+    expect(turnFailureCause(new Error("x".repeat(401)))).toBeUndefined();
+    expect(turnFailureCause("not an Error")).toBeUndefined();
+  });
+
   it("keeps flushed and pending stream text with a retryable plain-language footer", () => {
     const result = recoverPartialTurn([], "hello ", "world", false, "offline");
     expect(result).toMatchObject([{ kind: "text", content: "hello world" }, { kind: "error", retryable: true }, { kind: "footer", summary: "Connection lost — partial response kept." }]);

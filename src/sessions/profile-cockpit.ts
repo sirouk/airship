@@ -282,7 +282,7 @@ export async function resumableProfileConversationCandidates(
     : undefined;
   if (requested) return Object.freeze([requested]);
   const byRecency = owned
-    .filter((session) => !importedConversation(session)
+    .filter((session) => !session.archived && !importedConversation(session)
       && resumableProfileManifestMatches(session.manifest, expectedManifest))
     .sort((left, right) =>
       Date.parse(right.updatedAt) - Date.parse(left.updatedAt) || right.id.localeCompare(left.id)
@@ -290,6 +290,7 @@ export async function resumableProfileConversationCandidates(
   // With nothing asked for by name, the durable pointer leads, then recency.
   const lead = pointer.state === "selected"
       && pointer.session
+      && !pointer.session.archived
       && !importedConversation(pointer.session)
       && resumableProfileManifestMatches(pointer.session.manifest, expectedManifest)
     ? pointer.session

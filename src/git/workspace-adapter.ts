@@ -4,7 +4,9 @@ import { Buffer as BrowserBuffer } from "buffer";
 import { sha256, stableStringify } from "../core/hash";
 import { AIRSHIP_WORKSPACE_ROOT, TERMINAL_SHELL_ROOT } from "../workspace/addressing";
 import {
+  isAirshipReservedPath,
   isBrowserGitControlPlanePath,
+  isWorkspaceControlPlanePath,
   normalizeWorkspacePath,
   WorkspaceConflictError,
   type WorkspacePort,
@@ -191,6 +193,47 @@ export type WorkspaceGitRepositorySeed = Readonly<{
   workingFiles?: Readonly<Record<string, string>>;
   remoteUrl?: string;
 }>;
+
+export async function existingWorkspaceFallbackSeed(workspace: WorkspacePort): Promise<readonly WorkspaceGitRepositorySeed[]> {
+  const entries = (await workspace.list()).filter((entry) => !isWorkspaceControlPlanePath(entry.path));
+  if (!entries.length) return [];
+  const contents = new Map<string, string>();
+  for (const entry of entries) {
+    const file = await workspace.read(entry.path);
+    if (!file || file.revision !== entry.revision) throw new Error(`Workspace changed while preparing real Git migration: ${entry.path}.`);
+    contents.set(entry.path, file.content);
+  }
+
+  const nested: WorkspaceGitRepositorySeed[] = [];
+  const nestedRoots = new Set<string>();
+  for (const [path, content] of contents) {
+    if (!path.endsWith("/.airship-import.json") || !path.startsWith("/workspace/sources/")) continue;
+    let manifest: Record<string, unknown>;
+    try { manifest = JSON.parse(content) as Record<string, unknown>; } catch { continue; }
+    if (manifest.kind !== "github-source-snapshot" || typeof manifest.source !== "string") continue;
+    const root = path.slice(0, -"/.airship-import.json".length);
+    const source = manifest.source;
+    let remote: URL;
+    try { remote = new URL(source); } catch { continue; }
+    if (remote.protocol !== "https:" || remote.username || remote.password) continue;
+    const name = remote.pathname.replace(/^\/+|\/+$/gu, "") || root.split("/").at(-1)!;
+    const id = `migrated-${root.slice("/workspace/sources/".length).toLowerCase().replace(/[^a-z0-9._-]+/gu, "-").slice(0, 96)}`;
+    const files = Object.fromEntries([...contents]
+      .filter(([candidate]) => candidate.startsWith(`${root}/`))
+      .map(([candidate, value]) => [candidate.slice(root.length + 1), value]));
+    nested.push({ id, name, worktreePath: root, defaultBranch: typeof manifest.ref === "string" ? manifest.ref : "main", files, workingFiles: files, remoteUrl: remote.toString() });
+    nestedRoots.add(root);
+  }
+
+  const rootFiles = Object.fromEntries([...contents]
+    .filter(([path]) => ![...nestedRoots].some((root) => path.startsWith(`${root}/`)))
+    .filter(([path]) => !path.startsWith("/workspace/sources/"))
+    .map(([path, content]) => [path.slice("/workspace/".length), content]));
+  return Object.freeze([
+    ...(Object.keys(rootFiles).length ? [{ id: "airship-workspace", name: "Airship Workspace", worktreePath: "/workspace", files: rootFiles, workingFiles: rootFiles }] : []),
+    ...nested,
+  ]);
+}
 
 export type WorkspaceGitRemoteCredential = Readonly<{
   username: string;
@@ -1398,6 +1441,9 @@ export class WorkspaceGitAdapter implements BrowserGitAdapter {
       .filter((candidate) => candidate.id !== repository.id && candidate.root.startsWith(`${repository.root}/`))
       .flatMap((candidate) => allWorktrees(candidate).map((worktree) => worktree.path));
     return new Map([...entries, ...commonEntries]
+      // Git cannot see the page's private terminal, evidence or task checkpoints.
+      // The registry is different: its repository/worktree bindings are authoritative.
+      .filter((entry) => entry.path === REGISTRY_PATH || !isAirshipReservedPath(entry.path))
       .filter((entry) => !nestedRoots.some((root) => entry.path === root || entry.path.startsWith(`${root}/`)))
       .map((entry) => [entry.path, entry.revision] as const)
       .sort(([left], [right]) => asciiCompare(left, right)));

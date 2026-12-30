@@ -40,6 +40,14 @@ describe("bridge envelope", () => {
       });
   });
 
+  it("does not relay credentials, bodies or streams for public signing keys", () => {
+    const lookup = { ...BASE, provider: "openai-jwks", path: "https://auth.openai.com/.well-known/jwks.json" };
+    expect(parseBridgeRequest(lookup).ok).toBe(true);
+    for (const change of [{ method: "POST" }, { body: "x" }, { stream: true }, { headers: { authorization: "no" } }]) {
+      expect(parseBridgeRequest({ ...lookup, ...change }).ok).toBe(false);
+    }
+  });
+
   it("defaults the optional fields conservatively", () => {
     const parsed = parseBridgeRequest(BASE);
     expect(parsed).toMatchObject({ ok: true, request: { method: "GET", stream: false, headers: {} } });

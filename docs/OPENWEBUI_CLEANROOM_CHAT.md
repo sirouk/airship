@@ -33,7 +33,7 @@ Airship maps those behaviors onto different invariants:
 | --- | --- |
 | Mutable message-tree branch | Immutable journal session fork with ancestor digest commitment |
 | Server chat ID route | `#chat/<opaque-session-id>` resolved against page memory or the active Vault |
-| Server draft | Session-scoped `sessionStorage` draft; no credential or attachment bytes persist |
+| Server draft | Per-conversation text in the encrypted Vault, or in tab-scoped `sessionStorage` in Ephemeral mode; attachments are not saved |
 | Message queue | Page-memory, per-conversation queue; attachments remain `File` handles in the tab |
 | Regenerate/edit | Retry in place or create an immutable conversation branch before resubmission |
 | Tool/reasoning rendering | Durable `MessagePart` projections with source-backed facts |

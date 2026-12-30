@@ -1,5 +1,7 @@
 import type { ProfileMemoryScope } from "../profiles/domain";
 
+export const PROFILE_DRAFT_DISCARD_PROMPT = "Discard unsaved profile edits?";
+
 /**
  * What a profile actually governs, in one vocabulary.
  *

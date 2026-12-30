@@ -97,7 +97,7 @@ describe('"Return to this turn"', () => {
 
   it("blames a local command only where no message in the transcript carries the id", () => {
     const unresolved = effect.indexOf("if (index < 0)");
-    const localCommand = effect.indexOf("a local command mints no receipt");
+    const localCommand = effect.search(/setRuntimeStatus\("[^"]*local commands?[^"]*no receipt/iu);
     expect(unresolved, "the unresolved branch exists").toBeGreaterThan(-1);
     expect(localCommand, "the sentence is kept for the case it is true about").toBeGreaterThan(unresolved);
     expect(localCommand, "and is spent there, before anything tries to scroll")
@@ -193,12 +193,13 @@ describe("Send during a conversation or Profile transition", () => {
 });
 
 describe("the profile editor's theme preview", () => {
-  it("stops calling the previewed theme unsaved once the revision is saved", () => {
+  it("stops calling the previewed theme unsaved once the revision is saved", async () => {
+    const editor = await readFile(new URL("./profile-manager-view.tsx", import.meta.url), "utf8");
     // `save()` leaves the preview armed on purpose — the paint bookkeeping and
     // its unmount restore depend on it — so the strip read "Previewing — not
     // saved" beside "Revision saved to the encrypted Vault", and a reader who
     // believed the label pressed "Cancel preview" on a theme that was kept.
-    expect(app).toContain('previewThemeId === selected.theme.themeId ? "Previewing this profile\'s saved theme" : "Previewing — not saved"');
+    expect(editor).toContain('previewThemeId === selected.theme.themeId ? "Previewing this profile\'s saved theme" : "Previewing — not saved"');
   });
 });
 
@@ -275,11 +276,140 @@ describe("the shell's own status vocabulary", () => {
    */
   it("keeps the durable disposition quiet while the turn is still streaming", () => {
     expect(app).toContain(
-      "|| (!turnRunning && disposition.turnStatus !== \"completed\")",
+      '|| (!turnRunning && disposition.turnStatus !== "completed")',
     );
     // Settled rows are untouched: a replayed turn with no terminal event still
     // says so, and an excluded turn still says so at every density.
     expect(app).toContain('|| disposition.providerContext === "excluded") ? (');
+  });
+
+  it("identifies both live rows by durable turn identity, not rendered adjacency", () => {
+    expect(app).toContain("turnId: row.turnId");
+    expect(app).toContain("entry.item.turnId === liveTurnIdOnScreen");
+    expect(app).not.toContain("windowedTranscript.entries[index + 1]?.item.id");
+    expect(app).toContain('message.history?.turnStatus ?? ""');
+    // Terminal settlement rewrites both rows from the result/journal truth.
+    expect(app).toContain('const completedHistory = { turnStatus: "completed", providerContext: "included" } as const;');
+    expect(app.match(/history: completedHistory/gu)).toHaveLength(2);
+    expect(app).toContain('event.type === "turn.failed" || event.type === "turn.cancelled"');
+    expect(app).toContain('const cancelled = durableTurnStatus');
+    // A pre-admission throw has no journal turn and therefore no disposition.
+    expect(app).toContain('turnStatus: durableTurnStatus ?? "incomplete"');
+    expect(app).toContain('providerContext: durableTurnStatus ? "excluded" : "included"');
+    expect(app.match(/history: durableHistory/gu)).toHaveLength(2);
+    // Cancellation is not exposed to assistive technology as a failed turn.
+    expect(app).toContain('error: !cancelled');
+    expect(app).toContain('onResend={entry.item.error && entry.item.originatingPrompt?.trim() && !busy');
+    expect(app).toContain('message.history?.turnStatus === "failed" ? " — failed turn" : " — request failed"');
+  });
+
+  it("unwraps only a mounted folder, never a Profile workspace that also has a backing", () => {
+    const helper = app.slice(app.indexOf("function unmountedWorkspace"), app.indexOf("function normalizedSkillModes"));
+    expect(helper).toContain('typeof mounted.revokeLocalFolderAuthority === "function"');
+    expect(helper).toContain("? mounted.backing");
+  });
+
+  it("restores prompt and attachments as one revision-fenced intent", () => {
+    expect(app).toContain("const activeComposerIntents = useRef(new Map<string, ActiveComposerIntent>())");
+    const send = app.slice(app.indexOf("async function sendMessage"), app.indexOf("function stopTurn"));
+    expect(send).toContain("composerIntentRevision.current === outgoingComposerIntent.revision");
+    expect(send).toContain("setInput(content)");
+    expect(send).toContain("setAttachments(outgoingComposerIntent.attachments)");
+    const stop = app.slice(app.indexOf("function stopTurn"), app.indexOf("async function activateLocalDeviceWorkspace"));
+    expect(stop).toContain("composerIntentRevision.current === stoppingIntent.revision");
+    expect(stop).toContain("setInput(stoppingIntent.prompt)");
+    expect(stop).toContain("setAttachments(stoppingIntent.attachments)");
+    const forkRetry = app.slice(app.indexOf("const pending = pendingForkRetry.current"), app.indexOf("useEffect(() => {", app.indexOf("const pending = pendingForkRetry.current") + 1));
+    expect(forkRetry).toContain("const exactRetryRestored");
+    expect(forkRetry).toContain("sameComposerAttachments(latestAttachments.current, pending.attachments)");
+  });
+
+  it("invalidates a pending resend before a human branch starts navigating", () => {
+    const branch = app.slice(app.indexOf("async function forkFromMessage"), app.indexOf("function rememberConsumedResendClaim"));
+    expect(branch.indexOf("invalidatePendingResend()"))
+      .toBeLessThan(branch.indexOf("sessionNavigationChanging.current = true"));
+  });
+
+  it("treats attachment removal as a newer composer intent", () => {
+    const remove = app.slice(app.indexOf("function removeComposerAttachment"), app.indexOf("function addComposerFiles"));
+    expect(remove.indexOf("invalidatePendingResend()"))
+      .toBeLessThan(remove.indexOf("setAttachments"));
+  });
+
+  it("consumes an untouched restored draft only after durable admission", () => {
+    const resend = app.slice(app.indexOf("async function resendFailedTurn"), app.indexOf("function publishMessageQueue"));
+    const consume = app.slice(app.indexOf("function consumeAdmittedResendDraft"), app.indexOf("async function resendFailedTurn"));
+    expect(resend).toContain("activeSessionIdentity.current !== resendSessionId");
+    expect(resend).toContain("activeTurns.current.has(resendSessionId)");
+    expect(resend).toContain("localCommandAdmission.current.has(resendSessionId)");
+    expect(resend).toContain("preAdmissionResends.current.has(resendSessionId)");
+    expect(resend).toContain("const ownsRestoredDraft = input === prompt");
+    expect(app).toContain("function sameComposerAttachments(");
+    expect(resend).toContain("sameComposerAttachments(attachments, originatingAttachments)");
+    expect(resend).toContain("if (ownsRestoredDraft)");
+    expect(app).toContain("if (pendingResend && !pendingResend.invalidated)");
+    expect(resend).toContain("threadDraftKey(resendSessionId)");
+    expect(resend).toContain("pending.durableWrite = loadTurnRecovery()");
+    expect(resend).toContain("durableClaim: randomUuid()");
+    expect(resend.indexOf("preAdmissionResends.current.set"))
+      .toBeLessThan(resend.indexOf("await sendMessage"));
+    expect(resend).not.toContain('setInput("")');
+    expect(resend).toContain("consumeAdmittedResendDraft");
+    expect(consume).toContain("const preserveComposer = pending.invalidated");
+    expect(consume).toContain("!preserveComposer");
+    expect(consume).toContain("latestAttachments.current = []");
+    expect(consume).toContain("setAttachments([])");
+    expect(consume).toContain("clearAdmittedResendDraft");
+    expect(consume).toContain("sessionStorage");
+    expect(app).toContain("return durableTurnId !== undefined;");
+    const admission = app.slice(app.indexOf("const requested = signal.events.find"), app.indexOf("const reachedAssistantBoundary"));
+    expect(admission).toContain("requested?.turnId");
+    expect(admission.indexOf("adoptJournalTurnAddress"))
+      .toBeLessThan(admission.indexOf("reportAdmission"));
+
+  });
+
+  it("carries consumed resend claims through hydration and storage publication", () => {
+    expect(app).toContain('loadRetryableChunk(\n  "turn-recovery"');
+    const hydration = app.slice(
+      app.indexOf("void loadTurnRecovery()", app.indexOf("const draftSessionId = chatRouteRequest")),
+      app.indexOf("return () => { cancelled = true; }"),
+    );
+    expect(hydration).toContain("readDurableDraftRecord");
+    expect(hydration).toContain("consumedResendClaims.current.get(draftProfileId)?.get(draftSessionId)?.has(record.claim)");
+    expect(hydration).toContain("clearClaimedDurableDraft(durablePort, draftSessionId, record.claim)");
+    expect(hydration).toContain(".catch(() => undefined)");
+    expect(app.match(/await sweepConsumedResendClaims\(nextRuntime\.storage\);/gu)).toHaveLength(2);
+    expect(app).toContain("new ProfileWorkspacePort(storage, profileId)");
+    expect(hydration).toContain("preAdmissionResends.current.get(draftSessionId)");
+    expect(hydration).toContain("!pending || pending.invalidated");
+    expect(hydration).toContain("writer.update(latestInput.current)");
+    expect(hydration).toContain("durableDraft.current?.close()");
+  });
+
+  it("keeps a refused clean-fork retry with its branch across navigation", () => {
+    const retry = app.slice(
+      app.indexOf("const pending = pendingForkRetry.current"),
+      app.indexOf("useEffect(() => {", app.indexOf("const pending = pendingForkRetry.current") + 1),
+    );
+    expect(retry).toContain("pending.runtime !== runtime.current");
+    expect(retry).toContain("pending.sessionId !== sessionId");
+    expect(retry).toContain("activeSessionIdentity.current !== pending.sessionId");
+    expect(retry).toContain("pendingForkRetry.current = pending;");
+    expect(retry).toContain("latestInput.current.trim()");
+    expect(retry).toContain("latestAttachments.current.length");
+    expect(retry.indexOf("pendingForkRetry.current = pending;"))
+      .toBeLessThan(retry.indexOf("setInput(pending.prompt)"));
+  });
+
+  it("revokes captured folder authority before rebuilding the mounted runtime", () => {
+    const rebind = app.slice(
+      app.indexOf("async function applyLocalFolderMount"),
+      app.indexOf("async function refreshWorkspacePresentation"),
+    );
+    expect(rebind).toContain("revokeLocalFolderAuthority?.()");
+    expect(rebind.indexOf("revokeLocalFolderAuthority?.()"))
+      .toBeLessThan(rebind.indexOf("await import"));
   });
 
   it("still holds the ambient line out of the polite channel while a turn speaks", () => {

@@ -6,6 +6,7 @@ export const PROFILE_FAVORITE_ORDER_MOVED_EVENT_TYPE = "profile.favorite-order.m
 
 export type SessionFavorite = Readonly<{
   sessionId: string;
+  archived?: true;
   pinnedAt: string;
   /** The current `true` membership event. Old move events cannot cross a re-pin. */
   membershipEventId: string;
@@ -187,6 +188,7 @@ function currentMembership(
     return payload.favorite
       ? Object.freeze({
         sessionId: session.id,
+        ...(session.archived ? { archived: true as const } : {}),
         pinnedAt: event.recordedAt,
         membershipEventId: event.eventId,
       })

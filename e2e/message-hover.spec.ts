@@ -118,14 +118,18 @@ test("touch action disclosure reports its expanded state and keeps every action 
     // No role on the summary: the override is what cost the native mapping.
     await expect(trigger).not.toHaveAttribute("role");
     await expect(disclosure).toHaveJSProperty("open", false);
+    const before = await trigger.boundingBox();
     await trigger.click();
     await expect(disclosure).toHaveJSProperty("open", true);
+    expect(await trigger.boundingBox(), `${role} trigger stays still`).toEqual(before);
 
     // A menu role here would be a contract nothing in this subtree honours.
     await expect(disclosure.locator('[role="menu"], [role="menuitem"]')).toHaveCount(0);
     const group = disclosure.getByRole("group", { name: "Message actions" });
     for (const name of actions) {
-      await expect(group.getByRole("button", { name }), `${role} · ${name}`).toBeEnabled();
+      const action = group.getByRole("button", { name });
+      await expect(action, `${role} · ${name}`).toBeEnabled();
+      await action.tap({ trial: true });
     }
     // Collapsing again is the other half of the disclosure the roles removed.
     await trigger.click();

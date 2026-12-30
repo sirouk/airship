@@ -23,6 +23,8 @@ export type DurableEvent = EventDraft & {
 export type SessionRecord = {
   id: string;
   title: string;
+  /** Projected from session.archive.changed, not a change of runtime authority. */
+  archived?: boolean;
   manifest: SessionManifest;
   createdAt: string;
   updatedAt: string;
@@ -706,6 +708,7 @@ export const SESSION_BOOKKEEPING_EVENT_TYPES: ReadonlySet<string> = new Set([
   // library re-deriving the timestamp from the very record they had stopped
   // counting.
   "session.favorite.changed",
+  "session.archive.changed",
   /*
    * Continuing a conversation somewhere else is a statement about this tab,
    * not work done in the thread. It is journaled so the re-pin can be audited
@@ -727,6 +730,17 @@ export function lastRecencyAdvancingEvent(events: readonly DurableEvent[]): Dura
     if (!SESSION_BOOKKEEPING_EVENT_TYPES.has(event.type)) return event;
   }
   return undefined;
+}
+
+/** Like the title, derive this at append time so recents never scan whole transcripts. */
+export function projectedArchive(events: readonly DurableEvent[]): Pick<SessionRecord, "archived"> {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const { type, payload, turnId, operationId } = events[index]!;
+    if (type === "session.archive.changed" && !turnId && !operationId
+      && payload && typeof payload === "object" && !Array.isArray(payload)
+      && typeof payload.archived === "boolean") return { archived: payload.archived };
+  }
+  return {};
 }
 
 export function projectedSessionTitle(events: readonly DurableEvent[], fallback: string): string {

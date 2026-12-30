@@ -100,7 +100,7 @@ test("composer focus, hover, and one-line typing do not move approval controls",
   const textarea = page.getByRole("combobox", { name: "Message Airship" });
   const approval = page.getByRole("button", { name: "Conversation approval policy" });
   await expect(textarea).toBeVisible();
-  await expect(approval).toContainText("Ask First");
+  await expect(approval).toContainText("Auto Approve");
   await expect(page.getByLabel("Attach image")).toHaveCount(1);
 
   await textarea.evaluate((element) => element.blur());
@@ -127,7 +127,7 @@ test("composer focus, hover, and one-line typing do not move approval controls",
   // dangle mid-render, while this target has the same lifetime as the
   // `aria-describedby` reference asserted three lines below.
   await expect(page.locator("#chat-demo-guidance"))
-    .toHaveText("Chat needs a model provider; this composer is a deterministic demo.");
+    .toHaveText(/demo.*connect a model/i);
   await expect(page.locator(".session-model-chip")).toHaveAttribute("aria-label", /Demo/u);
   await expect(page.getByRole("button", { name: "Send message" }))
     .toHaveAttribute("title", "Deterministic local demo response. Connect a model for real inference.");
@@ -206,7 +206,7 @@ test("composer growth is content-driven, bounded, and keeps approval disclosure 
   // The immutable-conversation switch is comparatively expensive on mobile;
   // the same fixed-width trigger CSS is already measured above there.
   if ((page.viewportSize()?.width ?? 0) > 640) {
-    for (const policy of ["Auto Approve", "Full Access", "Ask First"] as const) {
+    for (const policy of ["Ask First", "Full Access", "Auto Approve"] as const) {
       await approval.click();
       await page
         .getByRole("listbox", { name: "Conversation approval policy" })
@@ -285,7 +285,7 @@ test("the approval policy opens inside the phone viewport, reads whole, and take
     await expect(
       page.getByRole("region", { name: "About this conversation" }),
       `${at}: the disconnected conversation explains its model state`,
-    ).toContainText("Chat needs a model provider; this composer is a deterministic demo.");
+    ).toContainText(/demo.*connect a model/i);
 
     await connectModel.focus();
     await connectModel.press("Enter");

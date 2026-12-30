@@ -6,8 +6,9 @@ import type { ExecutionAdapter } from "./runtime-registry";
 let instance: WebContainer | undefined;
 let adapter: ExecutionAdapter | undefined;
 let adapterActivation: Promise<ExecutionAdapter> | undefined;
-let activation: Promise<WebContainer> | undefined;
-let lateBootCleanup: Promise<void> | undefined;
+type HostBoot = { result: Promise<void>; waiters: Set<AbortSignal>; timedOut: boolean };
+let activation: HostBoot | undefined;
+let hostLifetime = new AbortController();
 let activationEvidence: NodeWebContainerActivationEvidence | undefined;
 let hostGeneration = 0;
 const lifecycleListeners = new Set<(event: NodeWebContainerLifecycleEvent) => void>();
@@ -63,13 +64,18 @@ export function subscribeNodeWebContainerLifecycle(
  * second-level dynamic chunk and is never fetched by runtime inspection alone.
  */
 export async function activateNodeWebContainer(signal: AbortSignal, timeoutMs = 30_000): Promise<ExecutionAdapter> {
+  signal.throwIfAborted();
+  if (adapter) return adapter;
+  const startedAt = Date.now();
+  const deadline = startedAt + timeoutMs;
+  const hostReused = Boolean(instance);
+  // Each job owns its boot wait; only the npm probe needs to be shared.
+  const host = await activateNodeWebContainerHost(signal, timeoutMs);
+  signal.throwIfAborted();
+  if (host !== instance) throw new DOMException("WebContainer deactivated.", "AbortError");
   if (adapter) return adapter;
   if (!adapterActivation) {
     adapterActivation = (async () => {
-      const startedAt = Date.now();
-      const deadline = startedAt + timeoutMs;
-      const hostReused = Boolean(instance);
-      const host = await activateNodeWebContainerHost(signal, timeoutMs);
       try {
         const npmVersion = await probeNodeWebContainerRuntime(
           host,
@@ -103,40 +109,54 @@ export async function activateNodeWebContainer(signal: AbortSignal, timeoutMs = 
 
 /** Shared page-lifetime host for the interactive terminal and bounded jobs. */
 export async function activateNodeWebContainerHost(signal: AbortSignal, timeoutMs = 30_000): Promise<WebContainer> {
+  signal.throwIfAborted();
   if (instance) return instance;
   assertNodeWebContainerHost();
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 30_000) {
     throw new Error("WebContainer activation timeout must be between 1 and 30 seconds.");
   }
-  if (lateBootCleanup) {
-    throw new Error("The previous WebContainer boot timed out and is still settling. Reload this page before retrying.");
+  const wait = AbortSignal.any([signal, hostLifetime.signal]);
+  const deadline = Date.now() + timeoutMs;
+  while (!instance) {
+    const pending = activation ??= startHostBoot(hostLifetime.signal);
+    pending.waiters.add(wait);
+    try {
+      await awaitBoundedWebContainerBoot(pending.result, Math.max(1, deadline - Date.now()), wait);
+      wait.throwIfAborted();
+    } catch (error) {
+      if (!wait.aborted && activation === pending) pending.timedOut = true;
+      throw error;
+    } finally {
+      pending.waiters.delete(wait);
+    }
+    // A retry after explicit deactivation first waits for the retired boot
+    // to release the SDK's page-wide slot, then starts a fresh one.
   }
-  activation ??= (async () => {
-    const boot = WebContainer.boot({
+  return instance;
+}
+
+function startHostBoot(lifetime: AbortSignal): HostBoot {
+  // The SDK cannot cancel boot. A caller's deadline bounds only its own
+  // wait, so a retry can adopt the same operation or its late success.
+  const pending: HostBoot = {
+    waiters: new Set(),
+    timedOut: false,
+    result: WebContainer.boot({
       coep: "credentialless",
       workdirName: "airship-node",
       forwardPreviewErrors: "exceptions-only",
-    });
-    try {
-      const booted = await awaitBoundedWebContainerBoot(boot, timeoutMs, signal);
+    }).then((booted) => {
+      if (lifetime.aborted || (!pending.timedOut && ![...pending.waiters].some(wait => !wait.aborted))) {
+        booted.teardown();
+        return;
+      }
       instance = booted;
       publishLifecycle("ready", "activated");
-      return booted;
-    } catch (error) {
-      // The provider API does not expose cancellation while booting. Fence the
-      // page against a second boot and tear down a late result immediately.
-      lateBootCleanup = boot.then((late) => { late.teardown(); }, () => undefined).finally(() => {
-        lateBootCleanup = undefined;
-      });
-      throw error;
-    }
-  })();
-  try {
-    return await activation;
-  } catch (error) {
-    activation = undefined;
-    throw error;
-  }
+    }, (error) => {
+      if (!lifetime.aborted) throw error;
+    }).finally(() => { activation = undefined; }),
+  };
+  return pending;
 }
 
 export async function deactivateNodeWebContainer(): Promise<void> {
@@ -146,11 +166,8 @@ export async function deactivateNodeWebContainer(): Promise<void> {
 }
 
 async function resetNodeWebContainerState(): Promise<void> {
-  if (activation) await activation.catch(() => undefined);
-  if (lateBootCleanup) await Promise.race([
-    lateBootCleanup,
-    new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
-  ]);
+  hostLifetime.abort(new DOMException("WebContainer deactivated.", "AbortError"));
+  hostLifetime = new AbortController();
   const activeInstance = instance;
   let teardownError: unknown;
   try {
@@ -161,7 +178,6 @@ async function resetNodeWebContainerState(): Promise<void> {
     instance = undefined;
     adapter = undefined;
     adapterActivation = undefined;
-    activation = undefined;
     activationEvidence = undefined;
     if (activeInstance) publishLifecycle("inactive", "deactivated");
   }

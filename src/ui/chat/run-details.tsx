@@ -34,6 +34,15 @@ type ReceiptTraceRow = readonly [
 function receiptTraceRows(receipt: Readonly<ConversationReceipt>): readonly ReceiptTraceRow[] {
   return [
     ["origin", "Origin", receiptOriginLabel(receipt)],
+    receipt.endpointCheck && ["protocol", "Last exchange", receipt.endpointCheck.protocol],
+    receipt.endpointCheck?.verification && ["verification", "Endpoint check",
+      receipt.endpointCheck.verification === "fresh" ? "New challenge"
+        : receipt.endpointCheck.verification === "shared" ? "Shared concurrent check" : "Reused · matching endpoint"],
+    receipt.endpointCheck && ["checked", receipt.endpointCheck.protocol === "chutes-e2ee-v1" ? "TDX key checked at" : "TDX key binding", receipt.endpointCheck.checkedAt, 2],
+    receipt.endpointCheck && ["measurement", "MR TD", receipt.endpointCheck.mrTd, 1],
+    receipt.endpointCheck?.quoteDigest && ["quote", "Quote SHA-256", receipt.endpointCheck.quoteDigest, 1],
+    receipt.endpointCheck?.gpuSignatures && ["gpu", "NVIDIA device signatures", String(receipt.endpointCheck.gpuSignatures)],
+    receipt.endpointCheck && ["chunks", "Decrypted chunks", String(receipt.endpointCheck.decryptedChunks)],
     ["provider", "Provider", receipt.provider],
     receipt.model && ["model", "Model", receipt.model, 1],
     ["receipt-id", "Receipt ID", receipt.receiptId, 1],
@@ -103,7 +112,7 @@ export function ReceiptTraceDetails({
       </dl>
       {includeAssessmentScope && (
         <p class="receipt-trace__scope">
-          <strong>{RECEIPT_TRACE_SCOPE}</strong> {RECEIPT_TRACE_LIMIT}
+          <strong>{receipt.endpointCheck ? "Transcript: " : ""}{RECEIPT_TRACE_SCOPE}</strong> {RECEIPT_TRACE_LIMIT}
         </p>
       )}
     </div>
@@ -113,7 +122,7 @@ export function ReceiptTraceDetails({
 /** Neutral, local trace metadata shared by turn cards and session markers. */
 export function RunDetails({ receipt }: RunDetailsProps) {
   const density = usePresentationDensity();
-  if (!densityAllows("telemetry", density)) return null;
+  if (!densityAllows("telemetry", density) && !receipt.endpointCheck) return null;
   return (
     <div class="run-details">
       {receipt.model && <span class="message-model">{receipt.model}</span>}
@@ -122,8 +131,13 @@ export function RunDetails({ receipt }: RunDetailsProps) {
         triggerClass="receipt-chip"
         label={detailsLabel(receipt)}
         heading="Run details"
-        trigger={<span>Run · {receipt.provider} · {receipt.receiptId.slice(-8)}</span>}
+        trigger={receipt.endpointCheck
+          ? <span class="receipt-hardware">Intel TDX · key bound{receipt.endpointCheck.gpuSignatures ? ` · NVIDIA ×${receipt.endpointCheck.gpuSignatures}` : ""}</span>
+          : <span>Run · {receipt.provider} · {receipt.receiptId.slice(-8)}</span>}
       >
+        {receipt.endpointCheck ? <p>{receipt.endpointCheck.protocol === "chutes-e2ee-v1"
+          ? "The final request used an Intel TDX–bound key and checked NVIDIA device signatures. Matching checks last up to 2 minutes from the challenge."
+          : "Local record of the final request’s endpoint check."} Not a signed conversation or proof of GPU freshness, firmware or model weights.</p> : null}
         <ReceiptTraceDetails receipt={receipt} />
       </Popover>
     </div>

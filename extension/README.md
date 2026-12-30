@@ -1,6 +1,6 @@
 # Airship Bridge (browser extension)
 
-Airship is a static page. Two providers cannot be reached from a page at all:
+Airship is a static page. Some OAuth endpoints cannot be read from a page:
 
 - **xAI** advertises the RFC 8628 device flow, and `https://auth.x.ai/oauth2/device/code`
   answers `200` — with no `access-control-allow-origin`, so the page cannot read
@@ -25,7 +25,9 @@ Full contract: [`docs/EXTENSION_BRIDGE.md`](../docs/EXTENSION_BRIDGE.md).
 
 | | |
 |---|---|
-| Fetches | `https://auth.x.ai/oauth2/`, `https://api.x.ai/v1/`, `https://claude.ai/oauth/`, `https://platform.claude.com/v1/oauth/`, `https://api.anthropic.com/v1/` — and nothing else, ever |
+| Release fetches | `https://auth.x.ai/oauth2/`, `https://api.x.ai/v1/`, `https://claude.ai/oauth/`, `https://platform.claude.com/v1/oauth/`, `https://api.anthropic.com/v1/` |
+| Development only | Also permits an exact headerless GET of `https://auth.openai.com/.well-known/jwks.json` for [local ChatGPT sign-in](../docs/INFERENCE_PROVIDER_REGISTRY.md#local-chatgpt-plan) on 127.0.0.1 ports 4173 and 8080. No OpenAI credentials enter the relay. |
+| Optional GitHub App | Only when `VITE_GITHUB_APP_CLIENT_ID` is exported for both builds: form POSTs to `https://github.com/login/device/code` and `https://github.com/login/oauth/access_token` for that App only. The token response passes through memory; no repository reads use the relay. [Setup](../docs/BROWSER_GIT.md#github-sign-in-and-repository-picker). |
 | Answers | a top-level document on `https://sirouk.github.io` under `/airship/`, re-checked in the background worker. **The origin is the real boundary** — see below |
 | Sends | `credentials: "omit"`, `cache: "no-store"`, `redirect: "manual"`, `referrer: none`, `GET`/`POST` only |
 | Path | only unreserved characters and `/` in the destination *path*, so `%2f`, `%25` (double encoding) and `;` path parameters are refused. The **query** is untouched — it cannot move the path, and an OAuth `redirect_uri` needs `%2F` |

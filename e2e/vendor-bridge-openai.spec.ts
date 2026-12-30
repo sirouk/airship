@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { selectAskFirst } from "./support/approvals";
 
 /*
  * Directive: every connected vendor runs the same Airship turn — tool calls,
@@ -69,6 +70,7 @@ test("openai responses lane: tool call docks for approval before the memory writ
   await useButton.click();
   await expect(page).toHaveURL(/#chat\/[^/?#]+$/u, { timeout: 30_000 });
 
+  await selectAskFirst(page);
   const composer = page.getByRole("combobox", { name: "Message Airship" });
   await composer.fill("please remember that I like mint tea");
   await page.keyboard.press("Enter");

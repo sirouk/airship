@@ -54,6 +54,22 @@ timestamps, and sizes—not logical file paths or plaintext. The partition has
 an authenticated identity anchor. Reopening an existing partition with the
 wrong recovery key fails closed instead of creating an apparently empty Vault.
 
+By default the browser stores a non-extractable handle and can reopen the
+Vault automatically. Once the Vault is active, **Set up a passkey** checks the
+saved recovery key and replaces that handle with a [WebAuthn PRF
+wrapper](KEY_CUSTODY_AND_DEVICE_ENROLLMENT.md#passkey-prf). On subsequent visits
+choose **Unlock with passkey** or **Recover with a key**. Neither path turns
+automatic opening back on. A locked Vault is not a lost key: unlock before
+replacement. A passkey alone cannot restore an evicted store.
+
+Reopening a locked chat keeps its original address while the unlock controls
+are shown. After unlock, Airship looks up that conversation and its unsent
+text in the encrypted Vault. Creating a new Vault carries the active draft
+from page memory into its first chat. Vault drafts never use the tab's
+plaintext draft storage. The first edit starts an encrypted write immediately;
+later edits are grouped and flushed when you leave the chat or hide the page.
+A force-quit can interrupt pending writes. Attachments are not saved in drafts.
+
 This protects stored records and exported backup content. It does not protect
 against a compromised browser process, extension, operating system, origin
 supply chain, or plaintext deliberately sent to inference.

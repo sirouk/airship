@@ -122,12 +122,12 @@ describe("colour contract", () => {
     expect(drift, "profiles/domain.ts must restate the sheets verbatim or it will diff against a fiction.").toEqual([]);
   });
 
-  it("writes no inline custom property for the shipped default profile", async () => {
+  it("writes no inline custom property for the Orbit stylesheet baseline", async () => {
     const { themes } = await createBuiltInProfileCatalog();
-    const foundry = themes.find((theme) => theme.themeId === "foundry");
-    const written = Object.entries(themeCssVariables(foundry!)).filter(([, value]) => value !== "");
+    const baseline = themes.find((theme) => theme.themeId === "orbit");
+    const written = Object.entries(themeCssVariables(baseline!)).filter(([, value]) => value !== "");
     // Inline properties outrank the [data-mode] block a colour-mode preference
-    // selects. The default profile must leave the whole palette to the cascade.
+    // selects. Orbit must leave the whole palette to the cascade.
     expect(written).toEqual([]);
   });
 
@@ -371,6 +371,7 @@ const VERDICT_TOKEN_TEXT_LEDGER = Object.freeze([
   // conversation that will not reopen is marked in the list a person scans,
   // in words rather than in colour alone.
   "ui/chat/resume-report.css .resume-report--quarantine > svg --v-failed",
+  "ui/context-menu.css .context-actions .danger --v-failed",
   "ui/provider-connections-view.css .provider-fabric__error --v-failed",
   "ui/provider-connections-view.css .provider-health.expired --v-failed",
   "ui/provider-connections-view.css .provider-health.offline --v-failed",
@@ -404,6 +405,7 @@ const VERDICT_TOKEN_TEXT_LEDGER = Object.freeze([
   // failed hue, so it is held to the same 4.5:1 word floor as every other
   // site named above.
   "ui/vault-view.css .vault-danger__action --v-failed",
+  "ui/vault-view.css .vault-passkey p[role=\"alert\"] --v-failed",
   // The move-work panel's one refusal voice: a conversation or memory record
   // this import will not overwrite, and the error line above the panel. Both
   // state the refusal in words first; the metal only agrees with them.

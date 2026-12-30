@@ -40,7 +40,7 @@
    WCAG 1.4.11 wants 3:1 for one, not the 1.26:1 a decorative divider gets. */
 .workbench-splitter {
   cursor: col-resize;
-  background: var(--line-control);
+  background: linear-gradient(var(--line-control) 0 0) center / 2px 100% no-repeat;
   touch-action: none;
 }
 
@@ -117,8 +117,8 @@
 .tabs.workbench-mode-tabs .tabs__tab {
   flex: 1 1 auto;
   min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
+  border: 0;
+  border-radius: 0;
 }
 
 /*
@@ -417,6 +417,8 @@
   padding: var(--sp-1) var(--sp-2) 0;
   background: var(--surface-soft);
 }
+.tabs.editor-tabs .tabs__tab { border-color: transparent; }
+.tabs.editor-tabs .tabs__tab[data-active="true"] { background: var(--surface-raised); }
 
 /*
  * The overflow control is the only way to reach a tab the strip is cutting
@@ -580,6 +582,7 @@
  * and "Unwrap" — the label that never tells you which one you are in.
  */
 .editor-strip__wrap,
+.editor-strip__find,
 .editor-strip__pin,
 .editor-strip__reveal {
   display: inline-flex;
@@ -637,10 +640,29 @@
 
 .editor-strip__controls {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: var(--sp-2);
   align-items: center;
   margin-left: auto;
 }
+
+.editor-find {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-muted);
+  background: var(--surface);
+  font-size: var(--fs-caption);
+}
+
+.editor-find input { flex: 1; min-width: 0; max-width: 28rem; font-size: var(--fs-field); }
+.editor-find button { min-width: 32px; min-height: 32px; padding: 0 var(--sp-2); }
+.editor-find [role="status"] { font-variant-numeric: tabular-nums; font-size: var(--fs-micro); }
+.code-highlight::highlight(airship-buffer-match) { background: color-mix(in srgb, var(--accent) 48%, transparent); }
 
 .editor-strip__save {
   display: flex;
@@ -678,6 +700,7 @@
  * every tablet — a device with no hover and no keyboard.
  */
 @media (pointer: coarse) {
+  .editor-find button, .editor-strip__find { min-width: 44px; min-height: 44px; }
   .editor-strip__save button,
   .editor-strip__wrap,
   .editor-strip__pin,
@@ -726,7 +749,8 @@
   flex-direction: column;
   gap: var(--sp-2);
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
+  overflow: auto;
   padding: var(--sp-5);
   color: var(--ink-faint);
   text-align: center;
@@ -737,7 +761,7 @@
 
 .workbench-empty__files {
   display: grid;
-  gap: var(--sp-1);
+  gap: 0;
   width: min(26rem, 100%);
   margin-top: var(--sp-2);
 }
@@ -749,16 +773,17 @@
   align-items: center;
   min-height: 40px;
   padding: 0 var(--sp-2);
-  border: 1px solid var(--line-control);
-  border-radius: var(--radius-control);
+  border: 0;
+  border-radius: 0;
   color: var(--ink-muted);
-  background: var(--surface);
+  background: transparent;
   cursor: pointer;
   font-size: var(--fs-caption);
   text-align: left;
 }
 
-.workbench-empty__files button:hover { color: var(--ink); }
+.workbench-empty__files button + button { border-top: 1px solid var(--line); }
+.workbench-empty__files button:hover { color: var(--ink); background: var(--surface-raised); }
 .workbench-empty__files button > span:nth-of-type(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workbench-empty__files small { color: var(--ink-faint); font-family: var(--font-mono); font-size: var(--fs-micro); }
 
@@ -771,6 +796,8 @@
 }
 
 .workbench-empty__actions button { min-height: 40px; padding: 0 var(--sp-3); }
+.workbench-empty__actions button:not(.primary) { border-color: transparent; color: var(--ink-muted); }
+.workbench-empty__actions button:not(.primary):hover { background: var(--surface-raised); color: var(--ink); }
 
 /*
  * The empty workbench is the whole route until a file is open, and every
@@ -1100,6 +1127,32 @@
    */
   .tabs.workbench-mobile-switch .tabs__tab,
   .tabs.workbench-mobile-switch .tabs__tab-button { min-width: 0; }
+  .tabs.workbench-mobile-switch .tabs__tab-button { font-size: var(--fs-meta); }
+
+  /* Keep the file and the save control on screen together. The revision,
+     encoding and wrap details remain readable in their own scrollable row. */
+  .editor-strip {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--sp-1) var(--sp-2);
+    padding-inline: var(--sp-2);
+  }
+  .editor-strip__meta,
+  .editor-strip__controls {
+    grid-column: 1 / -1;
+    width: 100%;
+    min-width: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  :root[data-density="comfortable"] .workspace-workbench .editor-strip { padding-inline: var(--sp-1); }
+  .editor-strip__controls { gap: clamp(2px, 1vw, var(--sp-1)); }
+  .editor-strip__controls > * { flex: 0 0 auto; }
+  .editor-strip__controls button { padding-inline: var(--sp-1); min-width: var(--touch-target); }
+  .editor-strip__save { margin-left: auto; }
+  .editor-strip__save kbd { display: none; }
+  .code-gutter { width: calc(4ch + .5rem); }
   /*
    * And the deficit is charged to the one label that can pay it, exactly as the
    * desktop strip charges it — the rule above removed the latch and left the

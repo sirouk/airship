@@ -1498,16 +1498,29 @@ async function auditFixture(fixture: Awaited<ReturnType<typeof createFixture>>) 
   return auditSessionHistory({ session, events }, { checkedAt: "2026-07-18T00:01:00.000Z" });
 }
 
+it("reconstructs a spoken inference digest without carrying speech style into a typed follow-up", async () => {
+  const fixture = await createFixture([]);
+  await appendCompletedTurn(fixture, "spoken", "What changed?", [], true);
+  await appendCompletedTurn(fixture, "typed", "Show the diff.", [
+    { role: "user", content: "What changed?" },
+    { role: "assistant", content: "Completed spoken." },
+  ]);
+  expect((await auditFixture(fixture)).findings).toEqual([]);
+});
+
 async function appendCompletedTurn(
   fixture: Awaited<ReturnType<typeof createFixture>>,
   turnId: string,
   requestContent: string,
   priorMessages: readonly CanonicalMessage[],
+  voice = false,
 ): Promise<void> {
-  const request: CanonicalMessage = { role: "user", content: requestContent };
   await fixture.journal.append(fixture.session.id, [
-    { type: "turn.requested", turnId, payload: { content: requestContent } },
+    { type: "turn.requested", turnId, payload: { content: requestContent, ...(voice ? { inputMode: "voice" } : {}) } },
   ]);
+  const request: CanonicalMessage = voice
+    ? materializeMessages(await fixture.journal.readEvents(fixture.session.id)).at(-1)!
+    : { role: "user", content: requestContent };
   const requestDigest = await inferenceDigest(
     fixture.session,
     turnId,

@@ -29,7 +29,7 @@ describe("generic inference authority continuity", () => {
       "async function saveProfileRevision(",
     );
     expect(disconnect).toContain("fabric.disconnect(connectionId)");
-    expect(disconnect).toContain("This conversation remains pinned and readable");
+    expect(disconnect).toMatch(/setComposerNotice\(\s*"[^"]*read-only[^"]*reconnect/iu);
     expect(disconnect).not.toContain("createProfileSession");
     expect(disconnect).not.toContain("activateSession");
     expect(disconnect).not.toContain("setMessages");
@@ -41,7 +41,11 @@ describe("generic inference authority continuity", () => {
     expect(source).toContain("if (turnRuntime.inferenceBinding && !inferenceConnected)");
     expect(source).toContain("resolveExternalInferencePreflight(");
     expect(source).toContain('externalPreflight.state !== "ready"');
-    expect(source).toContain("your prompt, messages, journal, and workspace remain here.");
+    const disconnected = source.slice(source.indexOf("if (turnRuntime.inferenceBinding && !inferenceConnected)"),
+      source.indexOf("if (!online && turnRuntime.inferenceBinding"));
+    expect(disconnected).toMatch(/setComposerNotice\("[^"]*read-only[^"]*reconnect/iu);
+    expect(disconnected).toContain("return false;");
+    expect(disconnected).not.toMatch(/runTurn\(|setInput\(|setMessages\(/u);
   });
 });
 

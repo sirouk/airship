@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 
-const EXACT_DOCUMENT_CONTENT_SECURITY_POLICY = "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src https://stackblitz.com https://accounts.google.com; object-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; img-src 'self' data: blob:; connect-src 'self' https: http://localhost:11434 http://127.0.0.1:11434 http://localhost:11435 http://127.0.0.1:11435 http://localhost:11436 http://127.0.0.1:11436 http://localhost:1234 http://127.0.0.1:1234 http://localhost:1235 http://127.0.0.1:1235 http://localhost:1236 http://127.0.0.1:1236; worker-src 'self' blob:; manifest-src 'self'; font-src 'self'; trusted-types default airship-static airship-worker airship-prime-kernel-worker airship-prime-kernel-worker-asset airship-semantic-worker airship-wasi-preview1-worker airship-opfs-worker airship-google-identity; require-trusted-types-for 'script'";
+const EXACT_DOCUMENT_CONTENT_SECURITY_POLICY = "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src https://stackblitz.com https://accounts.google.com; object-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; img-src 'self' data: blob:; connect-src 'self' https: http://localhost:11434 http://127.0.0.1:11434 http://localhost:11435 http://127.0.0.1:11435 http://localhost:11436 http://127.0.0.1:11436 http://localhost:1234 http://127.0.0.1:1234 http://localhost:1235 http://127.0.0.1:1235 http://localhost:1236 http://127.0.0.1:1236 http://127.0.0.1:8317; worker-src 'self' blob:; manifest-src 'self'; font-src 'self'; trusted-types default airship-static airship-worker airship-prime-kernel-worker airship-prime-kernel-worker-asset airship-semantic-worker airship-wasi-preview1-worker airship-opfs-worker airship-google-identity; require-trusted-types-for 'script'";
 
 function responseWithProvenance(body, url, init = {}) {
   const { redirected = false, type = "basic", ...responseInit } = init;
@@ -237,6 +237,33 @@ describe("production service worker", () => {
     expect(refused.type).toBe("error");
     expect(networkRequests).toBe(lane === "network" ? 1 : 0);
     expect(puts).toEqual([]);
+  });
+
+  it("uses the installed URL key for offline module imports on Vary Origin hosts", async () => {
+    const source = await readFile(new URL("../public/sw.js", import.meta.url), "utf8");
+    const listeners = new Map();
+    const origin = "https://airship.example";
+    const url = origin + "/airship/assets/editor-hash.js";
+    const installed = new Response("export default 42", { headers: { Vary: "Origin" } });
+    vm.runInNewContext(source, {
+      URL,
+      self: {
+        location: { origin, href: origin + "/airship/sw.js?revision=build" },
+        addEventListener(type, listener) { listeners.set(type, listener); },
+      },
+      caches: {
+        async match(key, options) {
+          if (key === url && options.cacheName === "airship-shell-build") return installed;
+        },
+      },
+      async fetch() { throw new Error("offline"); },
+    });
+    let response;
+    listeners.get("fetch")({
+      request: new Request(url, { headers: { origin } }),
+      respondWith(promise) { response = promise; },
+    });
+    await expect(response).resolves.toBe(installed);
   });
 
   it("cache-first serves the reviewed optional semantic pack without precaching it", async () => {

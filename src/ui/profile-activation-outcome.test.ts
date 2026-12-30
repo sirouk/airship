@@ -1,8 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
-const [app, skillsRoute] = await Promise.all([
+const [app, profilesRoute, skillsRoute] = await Promise.all([
   readFile(new URL("./app.tsx", import.meta.url), "utf8"),
+  readFile(new URL("./profile-manager-view.tsx", import.meta.url), "utf8"),
   readFile(new URL("./skills-manager-view.tsx", import.meta.url), "utf8"),
 ]);
 
@@ -30,7 +31,7 @@ const [app, skillsRoute] = await Promise.all([
 describe("the routes that switch profiles report their own failures", () => {
   /** One component's whole body: its declaration up to the next top-level one. */
   const view = (name: string) => {
-    const source = name === "SkillsManagerView" ? skillsRoute : app;
+    const source = name === "SkillsManagerView" ? skillsRoute : profilesRoute;
     const start = source.indexOf(`function ${name}(`);
     expect(start, name).toBeGreaterThan(-1);
     const end = source.indexOf("\nfunction ", start + 1);
@@ -39,12 +40,13 @@ describe("the routes that switch profiles report their own failures", () => {
 
   it("awaits activation inside the Profiles editor's own status handling", () => {
     const profiles = view("ProfileManagerView");
-    expect(profiles).toContain("async function activate() {");
+    expect(profiles).toContain("async function activate(id = selected.profileId) {");
+    expect(profiles).toContain("run: () => activate(profile.profileId)");
     expect(profiles).toContain("onClick={() => void activate()}");
     expect(profiles).not.toContain("onClick={() => void onActivate(");
-    const start = profiles.indexOf("async function activate() {");
+    const start = profiles.indexOf("async function activate(");
     const activate = profiles.slice(start, profiles.indexOf("return (", start));
-    expect(activate).toContain("const failure = await onActivate(selected.profileId);");
+    expect(activate).toContain("const failure = await onActivate(id);");
     expect(activate).toContain("if (failure) setStatus(failure)");
     // The catch is the defence for a prop that rejects, kept but not relied on.
     expect(activate).toContain("setStatus(error instanceof Error ? error.message : String(error));");
@@ -98,7 +100,7 @@ describe("the routes that switch profiles report their own failures", () => {
   it("types both props as the outcome they must report", () => {
     // A `Promise<void>` prop made the outcome unreadable; the wiring has to hand
     // the exact refusal back rather than swallow it into a navigation.
-    expect(app).toContain("onActivate: (profileId: string) => Promise<ProfileSwitchFailure>;");
+    expect(profilesRoute).toContain("onActivate: (profileId: string) => Promise<ProfileSwitchFailure>;");
     expect(skillsRoute).toContain("onApply: (profileId: string) => Promise<ProfileSwitchFailure>;");
     expect([...app.matchAll(/const failure = await requestProfileChange\(id, true\);/gu)]).toHaveLength(2);
     expect([...app.matchAll(/return failure;/gu)]).toHaveLength(2);

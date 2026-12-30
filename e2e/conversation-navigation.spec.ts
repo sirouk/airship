@@ -199,8 +199,8 @@ test("conversation branches preserve their source and navigate back through line
    * Hover anchors the pointer; it does not keep it there. The actions
    * toolbar arms `pointer-events` only under a live `:hover`, and a
    * settling turn reflows the transcript out from under a pointer anchored
-   * before it — at the house rung the idle load strip unmounts on
-   * completion, one rung up the receipt and evidence chips mount; either
+   * before it — Minimal hides the idle strip on completion, while
+   * Balanced mounts the receipt and evidence chips; either
    * way the hit test that follows lands on `.message-body` instead of the
    * button. So the gesture order is the human one: wait for the settled
    * card, hover it, then click.
@@ -362,7 +362,7 @@ test("desktop treats Chat as the conversation disclosure and preserves the full 
   await expect(disclosure).toHaveAttribute("aria-expanded", "false");
   await disclosure.click();
   await expect(recent).toBeVisible();
-  await expect(recent).toContainText("General conversations");
+  await expect(recent).toContainText("Echo conversations");
   expect(await recent.locator(".recent-conversation").count()).toBeLessThanOrEqual(10);
   const navigationBox = await navigation.boundingBox();
   const inlineTreeBox = await recent.boundingBox();
@@ -403,13 +403,13 @@ test("desktop favorites remain journal-backed and isolated to the active profile
   const profile = page.locator(".sidebar .profile-menu").getByRole("button", { name: "Agent profile" });
   await profile.click();
   const listbox = page.getByRole("listbox", { name: "Agent profile" });
-  await listbox.getByRole("option", { name: "Research", exact: true }).click();
-  await expect(tree).toContainText("Research conversations");
+  await listbox.getByRole("option", { name: "Trace", exact: true }).click();
+  await expect(tree).toContainText("Trace conversations");
   await expect(tree.getByRole("button", { name: `Remove from favorites ${title!}` })).toHaveCount(0);
 
   await profile.click();
-  await listbox.getByRole("option", { name: "General", exact: true }).click();
-  await expect(tree).toContainText("General conversations");
+  await listbox.getByRole("option", { name: "Echo", exact: true }).click();
+  await expect(tree).toContainText("Echo conversations");
   await expect(tree.getByRole("button", { name: `Remove from favorites ${title!}` })).toBeVisible();
 });
 
@@ -490,12 +490,12 @@ test("Editor source tools default to a collapsible tree and Profiles archives wi
   await danger.locator("summary").click();
   const remove = page.getByRole("button", { name: /Remove profile|Only profile/u });
   await expect(remove).toBeDisabled();
-  await page.locator(".profile-card").filter({ hasText: "Research" }).click();
+  await page.locator(".profile-card").filter({ has: page.getByTitle("Trace", { exact: true }) }).click();
   await expect(remove).toBeEnabled();
   page.once("dialog", (dialog) => void dialog.accept());
   await remove.click();
   await expect(page.getByText(/Removed from new work/u)).toBeVisible();
-  await expect(page.locator(".profile-card").filter({ hasText: "Research" })).toHaveCount(0);
+  await expect(page.locator(".profile-card").filter({ has: page.getByTitle("Trace", { exact: true }) })).toHaveCount(0);
 });
 
 test("Memory unifies federated search, graph, and the legacy Context index deep link", async ({ page }, testInfo) => {
@@ -608,9 +608,32 @@ test("Memory keeps its shared-query contract at the 768px tablet boundary", asyn
   })), { timeout: 20_000 }).toEqual({ documentOverflow: 0, mainOverflow: 0 });
 });
 
-test("an open Index shares one slow search authority with Recall", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop-chromium", "single browser context owns the instrumented Memory harness");
-  await page.goto("/");
+test("an open Index shares one search authority with Recall", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-chromium", "single browser context owns the Memory authority check");
+  await page.goto("/#context");
+  await waitForShellSettled(page);
+  // Compare the actual revision and generation in both surfaces. This part
+  // also runs on the release build, where no test fixtures are shipped.
+  await page.getByRole("searchbox", { name: "Search every memory surface" }).fill("browser");
+  const hit = page.locator("#memory-results .memory-hit").filter({ hasText: "docs/architecture.md" }).first();
+  const indexed = page.locator("#memory-index .context-hit").filter({ hasText: "docs/architecture.md" }).first();
+  const lineage = async (row: typeof hit) => {
+    await row.locator(".provenance-chip__trigger").click();
+    const facts = row.locator(".provenance-rows__row:visible");
+    const values = [];
+    for (const label of ["Revision", "Chunk id", "Generation"]) {
+      const value = facts.filter({ has: page.getByText(label, { exact: true }) }).locator("dd [title]");
+      await expect(value).toHaveAttribute("title", /.+/u);
+      values.push(await value.getAttribute("title"));
+    }
+    await page.keyboard.press("Escape");
+    return values;
+  };
+  expect(await lineage(hit)).toEqual(await lineage(indexed));
+
+  // Vite can additionally mount a controlled slow engine and expose an exact
+  // invocation count across a workspace update.
+  if (!await page.locator('script[src="/@vite/client"]').count()) return;
   await page.evaluate(async () => {
     document.body.replaceChildren(Object.assign(document.createElement("main"), { id: "memory-authority-root" }));
     const { mountSlowMemoryAuthorityHarness } = await import("/e2e/fixtures/memory-authority-harness.tsx");
@@ -683,8 +706,8 @@ test("the pinned profile row switches profiles, names each one, and reaches the 
   await page.keyboard.press("Escape");
   await profileRow.getByRole("button", { name: "Manage profiles" }).click();
   await expect(page).toHaveURL(/#profiles$/);
-  await page.locator(".profile-card").filter({ hasText: "Research" }).click();
-  await expect(page.locator(".profile-card.active")).toContainText("Research");
+  await page.locator(".profile-card").filter({ has: page.getByTitle("Trace", { exact: true }) }).click();
+  await expect(page.locator(".profile-card.active strong")).toHaveText("Trace");
   const manager = page.getByRole("navigation", { name: "Agent configuration" });
   await manager.getByRole("button", { name: "Capabilities", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Capabilities", level: 1 })).toBeVisible();

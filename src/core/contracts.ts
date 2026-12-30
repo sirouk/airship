@@ -5,6 +5,7 @@ export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue
 
 export type SecurityPosture =
   | "local"
+  | "encrypted-unattested"
   | "plaintext-remote";
 
 export type MessageRole = "user" | "assistant" | "tool";
@@ -174,7 +175,7 @@ export type SessionInferenceBindingV1 = SessionInferenceBindingBase & Readonly<{
  */
 export type SessionInferenceBindingV2 = SessionInferenceBindingBase & Readonly<{
   version: 2;
-  transportBoundary: "provider-tls" | "loopback-local";
+  transportBoundary: "provider-tls" | "loopback-local" | "loopback-proxy";
   transportId: string;
   protocol: SessionInferenceProtocol;
 }>;
@@ -250,12 +251,14 @@ export type InferenceEvent =
       type: "completed";
       finishReason: "stop" | "tool-calls" | "length";
       receipt?: ConversationReceipt;
+      endpoint?: ConversationReceipt["endpointCheck"];
     };
 
 export interface InferenceTransport {
   readonly id: string;
   readonly posture: SecurityPosture;
-  stream(request: InferenceRequest, signal: AbortSignal): AsyncIterable<InferenceEvent>;
+  /** Setup labels are local UI feedback, never request fields or observed inference events. */
+  stream(request: InferenceRequest, signal: AbortSignal, onSetup?: (status: string) => void): AsyncIterable<InferenceEvent>;
 }
 
 export type ToolContext = {

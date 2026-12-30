@@ -68,6 +68,7 @@ export type TabItem = Readonly<{
   /** A replaceable document preview. Its visible label is italicized. */
   preview?: boolean;
   disabled?: boolean;
+  contextRef?: (element: HTMLButtonElement | null) => void;
   onClose?(): void;
   closeLabel?: string;
 }>;
@@ -349,6 +350,7 @@ export function Tabs({
           >
             <button
               class="tabs__tab-button"
+              ref={item.contextRef}
               type="button"
               role="tab"
               id={`${baseId}-${item.id}`}

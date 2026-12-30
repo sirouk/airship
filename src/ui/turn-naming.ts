@@ -4,11 +4,11 @@
  */
 export async function runTurnBeforeNaming<Result>(
   run: () => Promise<Result>,
-  rename: () => Promise<void>,
+  rename: (result: Result) => Promise<void>,
 ): Promise<Result> {
   const result = await run();
   try {
-    await rename();
+    await rename(result);
   } catch {
     // A presentation-only title write must never turn a completed turn into a failure.
   }

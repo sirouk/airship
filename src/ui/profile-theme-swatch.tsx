@@ -1,5 +1,35 @@
+import type { ProfileCatalog } from "../profiles/catalog";
 import type { ThemeManifest } from "../profiles/domain";
 import type { PresentationDefaults } from "./platform-shell";
+
+export function profileMonogram(label: string): string {
+  const words = label.match(/[\p{L}\p{N}]+/gu) ?? [];
+  if (words.length >= 2) return `${words[0]![0] ?? ""}${words[1]![0] ?? ""}`.toUpperCase();
+  return (words[0] ?? "A").slice(0, 2).toUpperCase();
+}
+
+/** Resolve the exact theme revision a profile selected, when it is available. */
+export function profileThemeFor(catalog: ProfileCatalog, profileId: string): ThemeManifest | undefined {
+  const profile = catalog.profiles.find((candidate) => candidate.profileId === profileId);
+  return profile
+    ? catalog.themes.find((theme) => theme.themeId === profile.theme.themeId && theme.digest === profile.theme.digest)
+    : undefined;
+}
+
+/**
+ * Keep profile marks recognisable across the picker while using only semantic
+ * theme roles. The muted mix is applied in CSS so the initials remain legible
+ * in both light and dark themes.
+ */
+export function profileBadgeStyle(theme?: ThemeManifest): Readonly<Record<string, string>> | undefined {
+  if (!theme) return undefined;
+  return Object.freeze({
+    "--profile-accent": theme.colors.accent,
+    "--profile-accent-bright": theme.colors.accentBright,
+    "--profile-ground": theme.colors.ground,
+    "--profile-surface": theme.colors.surface,
+  });
+}
 
 /**
  * A theme's presentation layer, expressed in the one vocabulary the `<html>`

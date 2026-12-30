@@ -28,6 +28,7 @@ test("every discovered capability is exposed by name in the model option and sel
   await expect(page.locator(".topbar-destination")).toHaveText("Providers");
   await expect(page.getByRole("heading", { name: "Cloud and local models", level: 2 })).toBeVisible();
 
+  await page.locator(".provider-custom-disclosure > summary").click();
   const form = page.locator("form.provider-setup-card--custom");
   await form.getByLabel("Provider name", { exact: true }).fill("Capability Names");
   await form.getByLabel("API base URL · HTTPS", { exact: true }).fill("https://capabilities.e2e.example/v1/");

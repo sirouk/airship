@@ -1,8 +1,8 @@
 # Airship key custody and device enrollment
 
-**Status:** normative target design; manual `airship-wrk-v1` recovery plus
-same-browser non-extractable handle custody are implemented  
-**Last reconciled:** 2026-07-24
+**Status:** manual `airship-wrk-v1` recovery, same-browser Local Device handle
+custody and optional same-browser passkey unlock are implemented. Portable
+wrappers, recovery kit v2 and cross-device enrollment remain targets.
 
 ## Decision
 
@@ -30,6 +30,8 @@ Airship currently:
   non-extractable key handle in IndexedDB;
 - authenticates a recovery import against the existing Local Device identity
   before installing that handle; wrong or empty authorities never acquire it;
+- optionally replaces the Local Device handle or adds a Google Drive unlock
+  link using WebAuthn PRF and an authenticated encrypted seed (see below);
 - keeps provider bearer credentials and the active key in page memory;
 - exports/imports a manually handled `airship-wrk-v1` raw recovery value;
 - uses imported recovery only to open an existing Google Drive hierarchy; a
@@ -42,7 +44,7 @@ Airship currently:
   operation. Explicit provider-conformance probes may write bounded,
   non-sensitive recognizable markers and are never production state.
 
-Airship does not yet implement passkey PRF unlock, portable device wrappers,
+Airship does not yet implement portable device wrappers,
 cross-device enrollment, wrapper rotation, device revocation, Bitwarden
 recovery, or cross-device convergence. The interface must not imply otherwise.
 
@@ -134,6 +136,35 @@ cannot be silently reinterpreted as v2.
 
 ### Passkey PRF
 
+**Implemented local wrapper.** After a Vault opens, choose **Set up a passkey**
+and confirm with the saved recovery key. Enrollment verifies the current Local
+Device identity or active Drive namespace before creating a discoverable
+credential. It requests a user-verified assertion from that same credential,
+uses its 32-byte PRF output as a non-extractable AES-GCM key, and checks the
+wrapped seed round trip before saving. Cancellation or unsupported PRF leaves
+the prior unlock method intact. The authenticator may retain a newly created
+credential if verification or persistence fails.
+
+`airship-local-device-keyring-v1` holds one record per local partition plus one
+reserved Drive slot. Its v2 records contain ciphertext, a random salt and IV,
+credential ID, time and an opaque target commitment. The authenticated data binds
+version and protocol, exact origin, partition, target, time, credential and salt.
+The v2 **record** wraps the existing v1 seed; it is not a recovery kit v2. Local
+enrollment atomically replaces the auto-open key handle. Manual recovery does
+not reinstall that handle over a passkey. Drive unlock requires fresh Google
+authorization and checks the original folder after live rediscovery. No email,
+folder name or OAuth token is needed in the link. A separate localStorage hint,
+`airship.last-vault.v1`, contains only the last adopted destination, never an
+authority. Switching to ephemeral does not automatically reconnect it.
+
+Use a secure top-level hostname. Chromium rejects WebAuthn on numeric loopback;
+`localhost` and `127.0.0.1` have separate site storage. A synced passkey alone
+does not move a link. Site-data clearing may remove that link; retain your
+recovery key and, for Local Device, a separate encrypted backup. Replacing a
+link does not revoke a credential, invalidate a previously copied wrapper or
+close an already-open tab. This does not protect against compromised same-origin
+code, extensions, or a compromised device.
+
 Ordinary WebAuthn credentials sign assertions; JavaScript cannot extract their
 private keys. Airship may use the optional WebAuthn PRF extension to derive a
 wrapping key only when the exact credential reports valid PRF output after user
@@ -195,9 +226,8 @@ The equivalent cache for a **Google Drive** vault exists in the storage layer
 (`src/storage/workspace-key-handle-store.ts`, database
 `airship-workspace-key-handles-v1`, keyed `google-drive:<googleSubject>`) and
 gates adoption on a live rediscovery of the folder hierarchy rather than on the
-cached descriptor. It is **not yet wired into the Drive setup screen**, so a
-Drive vault today still requires the `airship-wrk-v1…` value on every reload.
-Do not describe Drive as having browser-profile unlock until that lands. The
+cached descriptor. This **unattended** cache is not wired into the Drive
+setup screen; passkey return instead uses the separate PRF wrapper above. The
 shared `equivalentWorkspaceKeys` derivation lives in that module and is imported
 by the Local Device keyring, so both paths compare keys the same way.
 

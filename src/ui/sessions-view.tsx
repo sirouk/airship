@@ -16,6 +16,7 @@ import { forkLibraryAnnouncement } from "./chat/fork-notice";
 import { ReceiptTraceDetails, receiptOriginLabel } from "./chat/run-details";
 import { Icon } from "./icons";
 import { MenuSelect } from "./menu-select";
+import { contextActions, type ContextAction } from "./context-actions";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import "./sessions-view.css";
 import { DurabilityIndicator, durabilityLabel, durabilityStatusMark, type DurabilityState } from "./durability-indicator";
@@ -41,6 +42,66 @@ import {
   titleMatchSegments,
   type SessionReconnectPlan,
 } from "./sessions-presentation";
+
+type SessionDeleteTarget = Pick<SessionRecord, "id" | "title" | "headSequence" | "headDigest" | "headIncarnation">;
+
+/** Keep the exact rows that opened the dialog, even if the live selection or a journal head changes. */
+export function ConversationDelete({ targets, library, ephemeral, canDelete, onDeleted, onClose }: {
+  targets: readonly SessionDeleteTarget[];
+  library: SessionLibrary;
+  ephemeral: boolean;
+  canDelete?: (sessionId: string) => boolean;
+  onDeleted: (id: string) => void | Promise<void>;
+  onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+  const single = targets.length === 1;
+  const blocked = targets.some(item => canDelete?.(item.id) === false);
+  const busyReason = "Finish active turns and clear queued messages before deleting.";
+  const title = single ? "Delete this conversation?" : `Delete ${targets.length} conversations?`;
+  const label = single ? "Delete conversation" : `Delete ${targets.length} conversations`;
+
+  async function confirm() {
+    if (busy || failure || blocked) return;
+    setBusy(true);
+    let removed = 0;
+    try {
+      // Resolve continuity cleanup before deleting. Failed writes must never drop the return record.
+      const ledger = await import("./chat/return-ledger");
+      const storage = ledger.browserReturnLedgerStorage();
+      try {
+        for (const item of targets) {
+          if (canDelete?.(item.id) === false) throw new Error(busyReason);
+          await library.delete(item.id, { expectedHead: {
+            sequence: item.headSequence, digest: item.headDigest,
+            ...(item.headIncarnation ? { incarnation: item.headIncarnation } : {}),
+          } });
+          removed++;
+          if (storage) ledger.forgetReturnLedgerEntries(storage, [item.id]);
+        }
+      } finally {
+        // Publish the committed prefix in one render, including after a later row conflicts.
+        await Promise.all(targets.slice(0, removed).map(item => onDeleted(item.id)));
+      }
+      onClose();
+    } catch (caught) {
+      setFailure(`${removed ? `Deleted ${removed} of ${targets.length}. ` : ""}${errorMessage(caught)} Close and review before trying again.`);
+      setBusy(false);
+    }
+  }
+  return <ConfirmDialog title={title} titleDetail={single ? targets[0]!.title : undefined}
+    confirmLabel={busy ? "Deleting…" : label} confirmDisabled={busy || blocked || Boolean(failure)}
+    cancelLabel={failure ? "Close" : "Cancel"} destructive onCancel={() => { if (!busy) onClose(); }} onConfirm={() => void confirm()}>
+    <ul style={{ maxHeight: "24dvh", overflow: "auto", overflowWrap: "anywhere" }}>
+      {targets.map(item => <li key={item.id}>{item.title} <small>· {item.id.slice(-8)}</small></li>)}
+    </ul>
+    <p>{single ? "Its transcript, every recorded step and its journal entries are removed" : "Their transcripts, recorded steps and journal entries are removed"}
+      {" "}from {ephemeral ? "this page's memory" : "this journal"}. Forks already made from {single ? "it" : "them"} keep their own copies.</p>
+    <p>This cannot be undone.</p>
+    {(failure || blocked) && <p role="alert">{failure || busyReason}</p>}
+  </ConfirmDialog>;
+}
 
 export type SessionsViewProps = Readonly<{
   library: SessionLibrary;
@@ -73,6 +134,8 @@ export type SessionsViewProps = Readonly<{
    * shell owns the other live projections.
    */
   onDeleted?: (sessionId: string) => void | Promise<void>;
+  onChanged?: () => void;
+  canDelete?: (sessionId: string) => boolean;
   durability?: Readonly<{ state: DurabilityState; detail: string }>;
   /**
    * The conversation whose transcript the active runtime could not replay.
@@ -191,6 +254,8 @@ export function SessionsView({
   onForked,
   onRenamed,
   onDeleted,
+  onChanged,
+  canDelete,
   durability = { state: "ephemeral", detail: "This journal exists only in page memory. Nothing is synced." },
   quarantine,
   focusSessionId,
@@ -202,7 +267,11 @@ export function SessionsView({
   const [providerId, setProviderId] = useState("");
   const [model, setModel] = useState("");
   const [sort, setSort] = useState<SessionListSort>("updated-desc");
-  const [page, setPage] = useState<SessionListPage>();
+  const [archivedOnly, setArchivedOnly] = useState(false);
+  const [list, setList] = useState<{ key: string; library: typeof library; page: SessionListPage }>();
+  const [checked, setChecked] = useState<ReadonlySet<string>>();
+  const rangeAnchor = useRef<string>();
+  const [selectionError, setSelectionError] = useState("");
   const [selectedId, setSelectedId] = useState(focusSessionId ?? activeSessionId);
   const [detail, setDetail] = useState<SessionLibraryDetail>();
   const [loadingList, setLoadingList] = useState(true);
@@ -230,7 +299,7 @@ export function SessionsView({
   const [announcement, setAnnouncement] = useState("");
   const [renameTitle, setRenameTitle] = useState("");
   const [renaming, setRenaming] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [deleting, setDeleting] = useState<readonly SessionDeleteTarget[]>();
   const [favoriteState, setFavoriteState] = useState<Readonly<{
     profileId: string;
     favorites: readonly Readonly<{ sessionId: string; pinnedAt: string; membershipEventId: string }>[];
@@ -273,8 +342,16 @@ export function SessionsView({
   const toolbarId = useId();
 
   /** The identity of the list being asked for; changing it is a different list. */
-  const queryKey = [scopeProfileId, search, providerId, model, sort].join("\u0000");
+  const queryKey = [scopeProfileId, search, providerId, model, sort, archivedOnly].join("\u0000");
+  const page = list?.key === queryKey && list.library === library ? list.page : undefined;
   const requestedPages = depth.key === queryKey ? depth.pages : 1;
+
+  function clearChecked() {
+    setChecked(undefined);
+    setSelectionError("");
+    rangeAnchor.current = undefined;
+  }
+  useEffect(clearChecked, [queryKey, draftSearch, library]);
 
   const runtimeKey = useMemo(() => runtimeFingerprint(runtime), [runtime]);
   // Never render an async result under a different profile prop. The old
@@ -295,6 +372,7 @@ export function SessionsView({
     setError(undefined);
     const query = {
       search,
+      ...(archivedOnly ? { archived: true } : {}),
       ...(providerId ? { providerId } : {}),
       ...(model ? { model } : {}),
       profileId: scopeProfileId,
@@ -324,8 +402,9 @@ export function SessionsView({
       });
     })().then(
       (next) => {
-        setPage(next);
-        if (!search && !providerId && !model) setLoadedTotal(next.total);
+        if (controller.signal.aborted) return;
+        setList({ key: queryKey, library, page: next });
+        if (!search && !providerId && !model && !archivedOnly) setLoadedTotal(next.total);
         setSelectedId((current) => current && next.items.some((item) => item.id === current)
           ? current
           : activeSessionId && next.items.some((item) => item.id === activeSessionId)
@@ -339,7 +418,7 @@ export function SessionsView({
       if (!controller.signal.aborted) setLoadingList(false);
     });
     return () => controller.abort();
-  }, [activeSessionId, library, model, providerId, refresh, requestedPages, revision, scopeProfileId, search, sort]);
+  }, [activeSessionId, archivedOnly, library, model, providerId, refresh, requestedPages, revision, scopeProfileId, search, sort]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -500,73 +579,16 @@ export function SessionsView({
     }
   }
 
-  /**
-   * Delete the selected conversation, fenced to the head the pane is showing.
-   *
-   * `expectedSourceHead` is the same fence `fork` uses, for a sharper reason:
-   * if a turn landed while the confirmation was open, the person is about to
-   * discard a reply they have never seen. The journal refuses, and the pane
-   * says so rather than destroying it quietly.
-   */
-  async function deleteSelected() {
-    if (!detail) return;
+  async function setSessionArchived(id: string, archived: boolean) {
     setBusy(true);
-    setDetailError(undefined);
-    /*
-     * Started before the delete so the write after it is synchronous.
-     *
-     * The continuity record has to be retired in the same breath as the
-     * deletion, and a dynamic import in that breath is a window a closing tab
-     * can fit through. Loading the module first turns the post-delete step into
-     * a `localStorage.setItem`, which is synchronous and cannot be half-done.
-     * Loaded, not used, until the journal has actually accepted the delete —
-     * a failed deletion must discard neither the conversation nor its record.
-     */
-    const ledgerModule = import("./chat/return-ledger").catch(() => undefined);
+    setError(undefined);
     try {
-      await library.delete(detail.session.id, {
-        expectedHead: {
-          sequence: detail.session.headSequence,
-          digest: detail.session.headDigest,
-          ...(detail.session.headIncarnation ? { incarnation: detail.session.headIncarnation } : {}),
-        },
-      });
-      const removed = detail.session.title;
-      /*
-       * Deliberate removal is not lost work, and the ledger has to be told.
-       *
-       * The return ledger records every conversation this browser has seen so a
-       * later visit can report what did not come back. It learns that a
-       * conversation is gone by finding its entry absent from the journal — and
-       * a conversation the person deleted on purpose is absent in exactly the
-       * same way. Delete a thread, close the browser, come back, and Airship
-       * mourned it: "1 conversation · N messages · last active …", offering to
-       * set up a Vault to protect work that was thrown away on purpose. A
-       * product that cannot tell a decision from an accident is not telling the
-       * truth about either.
-       *
-       * Forgotten here rather than in reconciliation because this is the only
-       * place that knows the difference, and awaited before the success
-       * announcement rather than fired and forgotten: review pointed out that
-       * "deleted" spoken ahead of the record leaves a close/reload race in
-       * which the row is gone and the tombstone is not. Nothing claims the
-       * deletion is complete until the intent is durably recorded. A module
-       * that could not load leaves the record in place, which errs toward
-       * reporting a deletion as loss rather than losing work silently.
-       */
-      const deletedId = detail.session.id;
-      const ledger = await ledgerModule;
-      const storage = ledger?.browserReturnLedgerStorage();
-      if (ledger && storage) ledger.forgetReturnLedgerEntries(storage, [deletedId]);
-      await onDeleted?.(deletedId);
-      setDeleting(false);
-      setSelectedId(undefined);
-      setDetail(undefined);
+      await library.setArchived(id, scopeProfileId, archived);
+      setAnnouncement(archived ? "Archived. Restore it from All conversations." : "Conversation restored.");
+      onChanged?.();
       setRefresh((value) => value + 1);
-      setAnnouncement(`Deleted ${removed}. Its transcript and events were removed from this journal.`);
     } catch (caught) {
-      setDeleting(false);
-      setDetailError(errorMessage(caught));
+      setError(errorMessage(caught));
     } finally {
       setBusy(false);
     }
@@ -590,6 +612,7 @@ export function SessionsView({
   }
 
   function clearFilters() {
+    setArchivedOnly(false);
     setDraftSearch("");
     setSearch("");
     setProviderId("");
@@ -608,6 +631,7 @@ export function SessionsView({
       const resolved = await library.favorites(scopeProfileId);
       setFavoriteState(Object.freeze({ profileId: scopeProfileId, favorites: resolved }));
       setAnnouncement(`${title} ${next ? "added to" : "removed from"} favorites.`);
+      onChanged?.();
       setRefresh((value) => value + 1);
     } catch (caught) {
       setError(errorMessage(caught));
@@ -623,6 +647,7 @@ export function SessionsView({
       const resolved = await library.moveFavoriteBefore(sessionId, scopeProfileId, beforeSessionId);
       setFavoriteState(Object.freeze({ profileId: scopeProfileId, favorites: resolved }));
       setAnnouncement(`${title} moved in favorites.`);
+      onChanged?.();
       setRefresh((value) => value + 1);
     } catch (caught) {
       setError(errorMessage(caught));
@@ -636,7 +661,7 @@ export function SessionsView({
     if (move.changed) void moveSessionFavorite(sessionId, title, move.beforeSessionId);
   }
 
-  const filterActive = Boolean(search || providerId || model);
+  const filterActive = Boolean(search || providerId || model || archivedOnly);
   // `Clear` reverts every choice the reader made about this list, and sort is
   // one of them. It stays out of `filterActive` because that flag means "rows
   // were withheld" — it words the empty state and decides whether a selected
@@ -676,6 +701,60 @@ export function SessionsView({
     return index;
   }, [page?.items]);
   const ordered = [...groupedSessions.pinned, ...groupedSessions.other];
+  const checkedItems = checked ? ordered.filter(item => checked.has(item.id)) : [];
+  const count = checkedItems.length;
+  const blocked = busy || Boolean(favoriteBusy) || loadingList || draftSearch !== search;
+  const selectAll = () => setChecked(new Set(ordered.map(item => item.id)));
+
+  function toggleChecked(id: string, range = false) {
+    if (blocked) return;
+    const next = new Set(checked);
+    const from = ordered.findIndex(item => item.id === (rangeAnchor.current ?? selectedId));
+    const to = ordered.findIndex(item => item.id === id);
+    if (range && from >= 0 && to >= 0) {
+      for (const item of ordered.slice(Math.min(from, to), Math.max(from, to) + 1)) next.add(item.id);
+    } else {
+      if (next.has(id)) next.delete(id); else next.add(id);
+      rangeAnchor.current = id;
+    }
+    setChecked(next);
+    setSelectionError("");
+  }
+
+  // Journal writes are individually fenced, not an atomic batch. On failure
+  // keep only the unfinished rows checked so retrying cannot undo successes.
+  async function updateChecked(field: "pin" | "archive", value: boolean) {
+    if (blocked || !count) return;
+    setBusy(true);
+    setSelectionError("");
+    let done = 0;
+    try {
+      for (const item of checkedItems) {
+        if (field === "pin") await library.setFavorite(item.id, scopeProfileId, value);
+        else await library.setArchived(item.id, scopeProfileId, value);
+        done++;
+      }
+      setAnnouncement(`Updated ${done} conversation${done === 1 ? "" : "s"}.`);
+      clearChecked();
+    } catch (caught) {
+      setChecked(new Set(checkedItems.slice(done).map(item => item.id)));
+      setSelectionError(`${done} of ${count} updated. ${errorMessage(caught)}`);
+    } finally {
+      if (done) {
+        onChanged?.();
+        setRefresh(value => value + 1);
+      }
+      setBusy(false);
+    }
+  }
+
+  const pin = !count || !checkedItems.every(item => pinned.has(item.id));
+  const archive = !count || !checkedItems.every(item => item.archived);
+  const bulkActions: ContextAction[] = [
+    { label: pin ? "Pin" : "Unpin", run: () => updateChecked("pin", pin) },
+    { label: archive ? "Archive" : "Restore", run: () => updateChecked("archive", archive) },
+    { label: "Delete…", danger: true, run: () => setDeleting(checkedItems) },
+  ];
   const emptyState = sessionEmptyState({ filtered: filterActive, query: search, ...(loadedTotal === undefined ? {} : { loadedTotal }) });
   /*
    * The pane and the list must agree about what is in scope.
@@ -781,7 +860,7 @@ export function SessionsView({
             type="search"
             value={draftSearch}
             onInput={(event) => setDraftSearch(event.currentTarget.value)}
-            placeholder={SESSION_SEARCH_PLACEHOLDER}
+            placeholder="Titles, models or profiles"
             autocomplete="off"
             spellcheck={false}
           />
@@ -852,19 +931,43 @@ export function SessionsView({
       <span class="session-library-visually-hidden" aria-live="polite">{announcement}</span>
 
       <div class="session-library-layout">
-        <aside class="session-library-list-panel" aria-label="Conversations">
+        <aside class="session-library-list-panel" aria-label="Conversations" onKeyDown={event => {
+          if (event.key === "Escape" && checked && !busy) {
+            event.preventDefault();
+            clearChecked();
+          }
+          if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a" && !blocked && ordered.length) {
+            event.preventDefault();
+            selectAll();
+          }
+        }}>
           <div class="session-library-list-heading">
-            <span>{page?.total ?? 0} conversation{page?.total === 1 ? "" : "s"}</span>
-            {/* "Metadata only" used to be a bare eyebrow; the sentence it stood
-                for now travels with it instead of living in nobody's head. */}
-            <small title="Metadata only; transcripts are read on selection.">{loadingList ? "Reading journal…" : "Metadata only"}</small>
+            <span aria-live="polite" title="Metadata only; transcripts are read on inspection.">{checked
+              ? `${count} selected`
+              : loadingList && !page ? "Reading…" : `${page?.total ?? 0} conversation${page?.total === 1 ? "" : "s"}`}</span>
+            {checked ? (
+              <button type="button" disabled={blocked} onClick={() => count === ordered.length ? setChecked(new Set()) : selectAll()}>
+                {count === ordered.length ? "Deselect all" : bound.bounded ? `Select ${ordered.length} loaded` : "Select all"}
+              </button>
+            ) : (
+              <button type="button" disabled={busy} aria-pressed={archivedOnly}
+                onClick={() => setArchivedOnly(!archivedOnly)}>Archived</button>
+            )}
+            <button class="session-library-select" type="button" disabled={busy || (!checked && (blocked || !ordered.length))}
+              onClick={() => checked ? clearChecked() : setChecked(new Set())}>{checked ? "Done" : "Select"}</button>
           </div>
+          {checked ? <div class="session-library-bulk" role="group" aria-label={`Actions for ${count} selected`}>
+            {bulkActions.map(action => <button key={action.label} type="button" class={action.danger ? "danger" : undefined}
+              disabled={blocked || !count} onClick={action.run}>{action.label}</button>)}
+          </div> : null}
+          {selectionError ? <div class="session-library-alert error" role="alert">{selectionError}</div> : null}
           <div class="session-library-list" role="list" aria-label="Available conversations">
             {groupedSessions.pinned.length ? <div class="session-library-group-label" role="presentation">Favorites · {durability.state === "ephemeral" ? "page memory" : "encrypted journal"}</div> : null}
             {ordered.map((item, index) => {
               const lineage = sessionLineage(item.sourceSessionId, titleById);
               const active = item.id === activeSessionId;
               const favorite = pinned.has(item.id);
+              const chosen = checked?.has(item.id);
               const favoriteIndex = favoriteOrder.indexOf(item.id);
               return (
                 <>{index === groupedSessions.pinned.length && groupedSessions.pinned.length && groupedSessions.other.length ? <div class="session-library-group-label" role="presentation">All conversations</div> : null}
@@ -875,7 +978,8 @@ export function SessionsView({
                   data-session-id={item.id}
                   data-favorite={favorite ? "true" : "false"}
                   data-dragging={draggingFavoriteId === item.id ? "true" : undefined}
-                  draggable={favorite}
+                  data-checked={chosen}
+                  draggable={favorite && !checked}
                   onDragStart={(event) => {
                     if (!favorite || !event.dataTransfer) { event.preventDefault(); return; }
                     setDraggingFavoriteId(item.id);
@@ -899,10 +1003,12 @@ export function SessionsView({
                   }}
                 >
                   <button
-                    class={`session-library-card${item.id === selectedId ? " selected" : ""}`}
+                    class={`session-library-card${!checked && item.id === selectedId ? " selected" : ""}`}
                     type="button"
-                    aria-current={item.id === selectedId ? "true" : undefined}
-                    aria-label={`${item.title}. ${relativeSessionTime(item.updatedAt)}. ${sessionEventCount(item.headSequence)}. ${item.providerId} ${item.model}${item.profileId ? `, profile ${item.profileId}` : ""}${lineage ? `, forked from ${lineage.label}` : ""}${active ? ", active conversation" : ""}`}
+                    role={checked ? "checkbox" : undefined}
+                    aria-checked={chosen}
+                    aria-current={!checked && item.id === selectedId ? "true" : undefined}
+                    aria-label={`${item.title}. ${relativeSessionTime(item.updatedAt)}. ${sessionEventCount(item.headSequence)}. ${item.providerId} ${item.model}${item.profileId ? `, profile ${scopeProfileName}` : ""}${lineage ? `, forked from ${lineage.label}` : ""}${item.archived ? ", archived" : ""}${active ? ", active conversation" : ""}`}
                     /*
                      * The gesture line names the affordance that exists on
                      * every input device, and names double-click second.
@@ -914,14 +1020,33 @@ export function SessionsView({
                      * the fork and the rename all depend on, so it is stated
                      * too rather than left to be discovered by pressing.
                      */
-                    title={`${item.title}\n${item.providerId} · ${item.model}\nUpdated ${formatDateTime(item.updatedAt)}\n${active ? "Active conversation · press to inspect it" : "Press to select · Open on this row, or double-click, to open it"}`}
-                    onClick={() => setSelectedId(item.id)}
+                    title={checked ? (chosen ? "Deselect conversation" : "Select conversation") : `${item.title}\n${item.providerId} · ${item.model}\nUpdated ${formatDateTime(item.updatedAt)}\n${active ? "Active conversation · press to inspect it" : "Press to select · Open on this row, or double-click, to open it"}`}
+                    onClick={event => {
+                      if (checked || event.metaKey || event.ctrlKey || event.shiftKey) toggleChecked(item.id, event.shiftKey);
+                      else setSelectedId(item.id);
+                    }}
+                    {...contextActions(() => checked ? [
+                      ...(chosen ? bulkActions.map(action => ({
+                        ...action, label: `${action.label.replace("…", "")} ${count} selected${action.danger ? "…" : ""}`, disabled: blocked,
+                      })) : []),
+                      { label: chosen ? "Deselect" : "Add to selection", run: () => toggleChecked(item.id), disabled: blocked },
+                      { label: "Cancel selection", run: clearChecked, disabled: busy },
+                    ] : [
+                      { label: active ? "Return to chat" : "Open conversation", run: () => openSession(item.id), disabled: busy },
+                      { label: "Inspect conversation", run: () => setSelectedId(item.id) },
+                      ...(lineage?.navigable ? [{ label: "Inspect source conversation", run: () => setSelectedId(lineage.parentId) }] : []),
+                      { label: "Select conversation", run: () => toggleChecked(item.id), disabled: blocked },
+                      { label: favorite ? "Unpin" : "Pin", run: () => setSessionFavorite(item.id, item.title, !favorite), disabled: blocked },
+                      { label: item.archived ? "Restore" : "Archive", run: () => setSessionArchived(item.id, !item.archived), disabled: blocked },
+                      { label: "Delete…", run: () => setDeleting([item]), danger: true, disabled: blocked },
+                    ], item.id)}
                     // The mouse gesture every list of documents already binds,
                     // and the keyboard one: Enter on a row already selected
                     // opens it rather than re-selecting what is selected.
-                    onDblClick={() => void openSession(item.id)}
-                    aria-keyshortcuts={favorite ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
+                    onDblClick={checked ? undefined : () => void openSession(item.id)}
+                    aria-keyshortcuts={!checked && favorite ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
                     onKeyDown={(event) => {
+                      if (checked) return;
                       if (event.key === "Enter" && item.id === selectedId) {
                         event.preventDefault();
                         void openSession(item.id);
@@ -934,7 +1059,8 @@ export function SessionsView({
                   >
                     <span class="session-library-card-top">
                       <span class="session-library-card-mark" data-active={active ? "true" : "false"} aria-hidden="true">
-                        {lineage ? <Icon name="branch" size={13} /> : <span class="session-library-card-dot" />}
+                        {checked ? <span class="session-check">{chosen ? <Icon name="check" size={14} /> : null}</span>
+                          : lineage ? <Icon name="branch" size={13} /> : <span class="session-library-card-dot" />}
                       </span>
                       {/* The matched run is marked, not re-worded: the title is
                           reassembled character for character, so a filtered
@@ -957,6 +1083,7 @@ export function SessionsView({
                           `.session-library-visually-hidden`, which is what
                           hides this copy and why. */}
                       {active ? <em class="session-library-card-active">Active</em> : null}
+                      {item.archived ? <em>Archived</em> : null}
                       {lineage ? <em class="session-library-card-lineage">↳ from {lineage.label}</em> : null}
                       {/* Classed so the stylesheet can name it in the line's
                           shrink order: it is the fact that yields first, and an
@@ -964,7 +1091,7 @@ export function SessionsView({
                           positional selector that renaming anything would
                           silently repoint. */}
                       <span class="session-library-card-events">{sessionEventCount(item.headSequence)}</span>
-                      {item.profileId ? <span class="session-library-card-profile">{item.profileId}</span> : null}
+                      {item.profileId ? <span class="session-library-card-profile" title={item.profileId}>{scopeProfileName}</span> : null}
                       <span class="session-library-card-model" title={`${item.providerId} · ${item.model}`}>{item.model}</span>
                     </span>
                   </button>
@@ -972,6 +1099,7 @@ export function SessionsView({
                       the page. It is the row's own verb, so it carries the
                       row's name; the active conversation returns directly to
                       Chat instead of pretending it needs to resume. */}
+                  {!checked ? <>
                   <button
                     class="session-library-open"
                     type="button"
@@ -1013,6 +1141,7 @@ export function SessionsView({
                     disabled={favoriteBusy === item.id}
                     onClick={() => void setSessionFavorite(item.id, item.title, !favorite)}
                   >★</button>
+                  </> : null}
                 </div></>
               );
             })}
@@ -1098,7 +1227,8 @@ export function SessionsView({
               onCommitRename={() => void renameSelected()}
               onForkTitle={setForkTitle}
               onPrepareFork={prepareFork}
-              onRequestDelete={() => setDeleting(true)}
+              onRequestArchive={() => void setSessionArchived(detail.session.id, !detail.session.archived)}
+              onRequestDelete={() => setDeleting([detail.session])}
               onCancelFork={() => setForkOpen(false)}
               onCreateFork={() => void createFork()}
               onResume={() => void resumeSelected()}
@@ -1107,32 +1237,23 @@ export function SessionsView({
           ) : null}
         </main>
       </div>
-      {/*
-        * The same destructive grammar as every other irreversible action in the
-        * product, via the shared dialog rather than a fourth confirmation
-        * dialect. It names the conversation, states plainly what leaves with it
-        * and where from, and does not promise anything about copies a person
-        * exported earlier — which is the only claim about deletion this build
-        * can actually keep.
-        */}
-      {deleting && detail ? (
-        <ConfirmDialog
-          title="Delete this conversation?"
-          titleDetail={detail.session.title}
-          confirmLabel={busy ? "Deleting…" : "Delete conversation"}
-          confirmDisabled={busy}
-          destructive
-          onCancel={() => setDeleting(false)}
-          onConfirm={() => void deleteSelected()}
-        >
-          <p>
-            Its transcript, every recorded step and its journal entries are removed
-            from {durability.state === "ephemeral" ? "this page's memory" : "this journal"}.
-            Forks already made from it keep their own copies.
-          </p>
-          <p>This cannot be undone.</p>
-        </ConfirmDialog>
-      ) : null}
+      {deleting && <ConversationDelete
+        targets={deleting}
+        library={library}
+        ephemeral={durability.state === "ephemeral"}
+        canDelete={canDelete}
+        onClose={() => setDeleting(undefined)}
+        onDeleted={async (deletedId) => {
+          await onDeleted?.(deletedId);
+          clearChecked();
+          if (deletedId === selectedId) {
+            setSelectedId(undefined);
+            setDetail(undefined);
+          }
+          setRefresh((value) => value + 1);
+          setAnnouncement(`Deleted ${deleting.find(item => item.id === deletedId)?.title}. Its transcript and events were removed from this journal.`);
+        }}
+      />}
     </section>
   );
 }
@@ -1160,6 +1281,7 @@ function SessionDetail({
   onForkTitle,
   onPrepareFork,
   onRequestDelete,
+  onRequestArchive,
   onCancelFork,
   onCreateFork,
   onResume,
@@ -1191,6 +1313,7 @@ function SessionDetail({
   onForkTitle: (value: string) => void;
   onPrepareFork: () => void;
   onRequestDelete: () => void;
+  onRequestArchive: () => void;
   onCancelFork: () => void;
   onCreateFork: () => void;
   onResume: () => void;
@@ -1368,6 +1491,9 @@ function SessionDetail({
               first build in which the verb exists — before it, a conversation
               holding a pasted credential could only be removed by destroying
               the whole Vault. */}
+          <button type="button" onClick={onRequestArchive} disabled={mutationBlocked}>
+            {detail.session.archived ? "Restore" : "Archive"}
+          </button>
           <button class="small-button danger" type="button" onClick={onRequestDelete} disabled={mutationBlocked}>
             {/* `warning` rather than a bin: the icon set has no bin, and the
                 label already says Delete. A glyph that means "this is the

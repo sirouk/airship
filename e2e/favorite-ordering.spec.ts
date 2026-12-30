@@ -39,16 +39,16 @@ test("desktop reorders profile favorites by pointer and keyboard without moving 
    * A Profile switch restores that Profile's own cockpit, which lands on Chat.
    * The ledger has to be reopened under each Profile before it can be read —
    * asserting against an unmounted route would pass for the wrong reason, and
-   * "Research sees no favorites" is only meaningful with Research's ledger open.
+   * "Trace sees no favorites" is only meaningful with Trace's ledger open.
    */
   const profile = page.locator(".sidebar .profile-menu").getByRole("button", { name: "Agent profile" });
   await profile.click();
-  await page.getByRole("listbox", { name: "Agent profile" }).getByRole("option", { name: "Research", exact: true }).click();
+  await page.getByRole("listbox", { name: "Agent profile" }).getByRole("option", { name: "Trace", exact: true }).click();
   await openAllConversations(page);
   await expect(ledger.getByText("Favorite Alpha", { exact: true })).toHaveCount(0);
   await expect(ledger.locator('[data-favorite="true"]')).toHaveCount(0);
   await profile.click();
-  await page.getByRole("listbox", { name: "Agent profile" }).getByRole("option", { name: "General", exact: true }).click();
+  await page.getByRole("listbox", { name: "Agent profile" }).getByRole("option", { name: "Echo", exact: true }).click();
   await openAllConversations(page);
   await expect.poll(() => favoriteTitles(ledger, ".session-library-row")).toEqual(["Favorite Beta", "Favorite Alpha"]);
 });

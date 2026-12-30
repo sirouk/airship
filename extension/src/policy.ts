@@ -27,11 +27,11 @@ export const BRIDGE_PORT_NAME = "airship-bridge/1";
 export const ANTHROPIC_TOKEN_USER_AGENT = "axios/1.7.9";
 export const ANTHROPIC_OAUTH_INFERENCE_USER_AGENT = "claude-code/1.0.0";
 
-export type BridgeProvider = "xai" | "anthropic";
+export type BridgeProvider = "xai" | "anthropic" | "openai-jwks" | "github-device";
 export type BridgeMethod = "GET" | "POST";
 export type BridgeChannel = "release" | "development";
 
-export const BRIDGE_PROVIDERS: readonly BridgeProvider[] = Object.freeze(["xai", "anthropic"]);
+export const BRIDGE_PROVIDERS: readonly BridgeProvider[] = Object.freeze(["xai", "anthropic", "openai-jwks", "github-device"]);
 export const BRIDGE_METHODS: readonly BridgeMethod[] = Object.freeze(["GET", "POST"]);
 
 export type BridgeLimits = Readonly<{
@@ -78,6 +78,8 @@ export const BRIDGE_LIMITS: BridgeLimits = Object.freeze({
 
 export type BridgeDestination = Readonly<{
   provider: BridgeProvider;
+  /** Only for an operator-registered GitHub App's device flow. */
+  githubClientId?: string;
   /** Absolute origin plus path prefix. A request URL must start with it exactly. */
   prefix: string;
   /**
@@ -88,7 +90,7 @@ export type BridgeDestination = Readonly<{
   userAgent?: string;
 }>;
 
-/** The only URLs this extension will ever fetch. */
+/** The only destinations a release build may fetch. */
 export const BRIDGE_DESTINATIONS: readonly BridgeDestination[] = Object.freeze([
   Object.freeze({
     provider: "xai",
@@ -119,6 +121,43 @@ export const BRIDGE_DESTINATIONS: readonly BridgeDestination[] = Object.freeze([
     userAgent: ANTHROPIC_OAUTH_INFERENCE_USER_AGENT,
   }),
 ]);
+
+/** The loopback build can additionally read one public OIDC document. */
+export function developmentDestinations(): readonly BridgeDestination[] {
+  return Object.freeze([
+    ...BRIDGE_DESTINATIONS,
+    Object.freeze({ provider: "openai-jwks", prefix: "https://auth.openai.com/.well-known/jwks.json" }),
+  ]);
+}
+
+export function withGitHubDevice(
+  clientId: string,
+  destinations: readonly BridgeDestination[] = BRIDGE_DESTINATIONS,
+): readonly BridgeDestination[] {
+  if (!clientId) return destinations;
+  if (!/^Iv[A-Za-z0-9._-]{10,78}$/u.test(clientId)) throw new Error("Expected a public GitHub App client ID.");
+  return Object.freeze([
+    ...destinations,
+    ...["https://github.com/login/device/code", "https://github.com/login/oauth/access_token"].map((prefix) =>
+      Object.freeze({ provider: "github-device" as const, githubClientId: clientId, prefix })),
+  ]);
+}
+
+export function allowedGitHubDeviceRequest(
+  destination: BridgeDestination,
+  request: Readonly<{ method: BridgeMethod; stream: boolean; body?: string; headers: Readonly<Record<string, string>> }>,
+): boolean {
+  if (!destination.githubClientId || request.method !== "POST" || request.stream
+    || request.headers.accept !== "application/json"
+    || request.headers["content-type"] !== "application/x-www-form-urlencoded"
+    || Object.keys(request.headers).length !== 2 || !request.body || request.body.length > 512) return false;
+  const body = new URLSearchParams(request.body);
+  if (body.get("client_id") !== destination.githubClientId) return false;
+  if (destination.prefix === "https://github.com/login/device/code") return body.size === 1;
+  return destination.prefix === "https://github.com/login/oauth/access_token"
+    && body.size === 3 && /^[a-zA-Z0-9_-]{40}$/u.test(body.get("device_code") ?? "")
+    && body.get("grant_type") === "urn:ietf:params:oauth:grant-type:device_code";
+}
 
 export function destinationRequiresUserAgentOverride(destination: BridgeDestination): boolean {
   return typeof destination.userAgent === "string";
@@ -200,7 +239,9 @@ export function callerMatchPatterns(callers: readonly CallerOrigin[]): readonly 
 export function destinationMatchPatterns(
   destinations: readonly BridgeDestination[] = BRIDGE_DESTINATIONS,
 ): readonly string[] {
-  return Object.freeze(destinations.map((destination) => `${destination.prefix}*`));
+  return Object.freeze(destinations.map((destination) =>
+    destination.provider === "openai-jwks" || destination.provider === "github-device"
+      ? destination.prefix : `${destination.prefix}*`));
 }
 
 export type DestinationResolution =
@@ -280,7 +321,9 @@ export function resolveDestination(
   // `url.href` is normalised, so the single prefix comparison covers scheme,
   // host, port and path at once and cannot be walked out of with `..`.
   const destination = destinations.find(
-    (candidate) => candidate.provider === provider && url.href.startsWith(candidate.prefix),
+    (candidate) => candidate.provider === provider && (provider === "openai-jwks" || provider === "github-device"
+      ? url.href === candidate.prefix && path === candidate.prefix
+      : url.href.startsWith(candidate.prefix)),
   );
   if (!destination) {
     return Object.freeze({

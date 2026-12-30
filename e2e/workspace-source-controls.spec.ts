@@ -40,6 +40,93 @@ async function switchToAlternateProfile(page: Page, mobile: boolean): Promise<vo
   await expect(page).toHaveURL(/#chat\/[^/?#]+$/u);
 }
 
+test("discarding saved architecture edits preserves them on cancel and restores HEAD on approval", async ({ page, isMobile }) => {
+  // Exercise the local workspace shell without starting a network-backed container.
+  await page.addInitScript(() => Object.defineProperty(globalThis, "SharedArrayBuffer", { value: undefined, configurable: true }));
+  await page.goto("/#workspace");
+  await page.getByRole("treeitem", { name: /architecture\.md/u }).click();
+  const editor = page.getByRole("textbox", { name: "Edit architecture.md" });
+  const original = await editor.inputValue();
+  expect(original.trim()).not.toBe("");
+  const edited = original + "\nTemporary architecture note.\n";
+  await editor.fill(edited);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const notice = page.locator(".workbench-notice");
+  await expect(notice).toContainText("Saved architecture.md");
+  await page.getByRole("tab", { name: /Source Control/u }).click();
+  const working = page.getByRole("button", { name: /docs\/architecture\.md · Working modified/u });
+  await expect(working).toBeVisible();
+  const discard = page.getByRole("button", { name: "Discard changes in docs/architecture.md", exact: true });
+  const confirmation = page.getByRole("dialog", { name: /Discard changes in docs\/architecture\.md/u });
+  await discard.click();
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await expect(working).toBeVisible();
+  const verifyEdit = async () => {
+    if (isMobile) await page.getByRole("tab", { name: /^Editor/u }).click();
+    await expect(editor).toHaveValue(edited);
+    if (isMobile) await page.getByRole("tab", { name: /Source Control/u }).click();
+  };
+  await verifyEdit();
+
+  const permission = page.getByRole("dialog", { name: /Allow git_restore once/u });
+  const review = async () => {
+    await discard.click();
+    await confirmation.getByRole("button", { name: "Discard changes", exact: true }).click();
+  };
+  await review();
+  await permission.getByRole("button", { name: "Deny", exact: true }).click();
+  await expect(notice).toContainText("nothing changed");
+  await expect(working).toBeVisible();
+  await verifyEdit();
+
+  // Checkpointing the terminal's private session must not change the version
+  // of a saved, otherwise untouched Git worktree.
+  const dock = page.getByRole("region", { name: "Workspace terminal dock" });
+  const toggle = dock.getByRole("button", { name: /Terminal WebContainer/u });
+  await toggle.click();
+  const command = dock.getByRole("textbox", { name: "Workspace command" });
+  await command.fill("pwd");
+  await command.press("Enter");
+  await expect(dock.getByRole("log")).toContainText("/workspace");
+  await dock.getByRole("button", { name: isMobile ? "Back to workspace" : "Collapse terminal dock" }).click();
+  await review();
+  await permission.getByRole("button", { name: "Allow once" }).click();
+  await expect(notice).toContainText("Discarded worktree changes in docs/architecture.md");
+  await expect(working).toHaveCount(0);
+  if (isMobile) await page.getByRole("tab", { name: /^Editor/u }).click();
+  await expect(editor).toHaveValue(original);
+});
+
+test("discarding a later edit restores the staged architecture copy without unstaging it", async ({ page, isMobile }) => {
+  await page.goto("/#workspace");
+  await page.getByRole("treeitem", { name: /architecture\.md/u }).click();
+  const editor = page.getByRole("textbox", { name: "Edit architecture.md" });
+  const stagedText = (await editor.inputValue()) + "\nKeep this staged note.\n";
+  const save = async (value: string) => {
+    await editor.fill(value);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.locator(".workbench-notice")).toContainText("Saved architecture.md");
+    await page.getByRole("tab", { name: /Source Control/u }).click();
+  };
+  await save(stagedText);
+  await page.getByRole("button", { name: "Stage docs/architecture.md", exact: true }).click();
+  await page.getByRole("dialog", { name: /Allow git_stage once/u }).getByRole("button", { name: "Allow once" }).click();
+  const staged = page.getByRole("button", { name: /^docs\/architecture\.md · Staged/u });
+  await expect(staged).toBeVisible();
+  if (isMobile) await page.getByRole("tab", { name: /^Editor/u }).click();
+  await save(stagedText + "Discard this later edit.\n");
+  await expect(staged).toBeVisible();
+  await page.getByRole("button", { name: "Discard changes in docs/architecture.md", exact: true }).click();
+  const confirmation = page.getByRole("dialog", { name: /Discard changes in docs\/architecture\.md/u });
+  await expect(confirmation).toContainText("Staged changes stay intact");
+  await confirmation.getByRole("button", { name: "Discard changes", exact: true }).click();
+  await page.getByRole("dialog", { name: /Allow git_restore once/u }).getByRole("button", { name: "Allow once" }).click();
+  await expect(page.getByRole("button", { name: /^docs\/architecture\.md · Working/u })).toHaveCount(0);
+  await expect(staged).toBeVisible();
+  if (isMobile) await page.getByRole("tab", { name: /^Editor/u }).click();
+  await expect(editor).toHaveValue(stagedText);
+});
+
 test("advanced source controls expose the complete repository workflow in the workbench", async ({ page }, testInfo) => {
   await openWorkspace(page);
   await expect(page.getByRole("tab", { name: "Sources", exact: true })).toHaveCount(0);

@@ -19,19 +19,29 @@ Status: current baseline for the simplified browser runtime.
 - the provider the user chose for a remote turn;
 - anyone who holds a readable work bundle the user exported.
 
-A remote provider necessarily receives turn plaintext for `provider-tls` turns.
-That is the same trust reality as any direct API client.
+Ordinary remote APIs receive plaintext after TLS termination. The encrypted
+routes below are distinct: plaintext is intended for the selected endpoint,
+not the intermediary. A compromised client or endpoint can still read it.
 
-## Plaintext leaves the browser on exactly three paths
+## Data leaving the browser
 
-1. a remote turn, to the provider the user connected (`provider-tls`);
+1. a remote turn to the selected inference endpoint. Dictation adds to the
+   draft; starting a voice conversation authorizes automatic submission of
+   recognized text, including any background speech picked up during listening.
+   Tool permissions still apply. On-device recognition requires local processing;
+   Airship does not silently fall back to remote speech. Selecting OpenAI or
+   Grok transcription sends recorded audio to that service; selecting Grok
+   playback sends the spoken excerpt of the final reply to Grok. These are
+   separate billable TLS requests, even for encrypted or local chat. Airship
+   journals submitted text, not microphone recordings;
 2. a folder the user opened on this device, written in place through the
    Chromium File System Access API, with no copy and no undo;
 3. a **readable** work bundle, which is ordinary JSON holding every message it
    carries. A **sealed** bundle instead uses the active Vault's AES-256-GCM
    envelope and can only be reopened by Airship against that same Vault.
 
-Everything else Airship makes durable is client-encrypted first.
+Approved network tools also disclose request data to their destinations.
+Vault object contents are client-encrypted before storage.
 
 ## Not trusted for plaintext
 
@@ -48,9 +58,56 @@ not plaintext session or workspace content through Airship's storage protocol.
 | Label | Meaning |
 | --- | --- |
 | `loopback-local` | The turn stayed on the current machine via a loopback provider |
-| `provider-tls` | The turn crossed TLS to a remote provider that processed plaintext |
+| `loopback-proxy` | The browser contacted a local gateway. Upstream routing, logging and billing belong to that gateway and can be remote. |
+| `provider-tls` | A remote connection uses TLS; this does not establish hardware isolation |
 
-These are the only inference postures Airship currently claims.
+CCS / CLIProxy is opt-in. The process listening on `127.0.0.1:8317` sees the
+gateway key, prompts, selected model and any included tool or workspace data.
+Only use a gateway you control. Airship does not authenticate the local process
+or its upstream identity, and a model alias is not proof of encryption.
+The browser rejects redirects and sends no cookies or existing provider grants.
+
+These labels describe the connection. The official Chutes and Venice routes
+also require encryption to an endpoint key bound to a verified TDX report.
+Airship rejects failed evidence before submitting a prompt, and does not
+downgrade these presets to ordinary chat completions. Custom URLs do not
+inherit those checks. The successful request record uses
+`encrypted-unattested` because endpoint checks do not verify the whole workload.
+
+For [Chutes](https://chutes.ai/docs/core-concepts/security-architecture/),
+Airship compares the non-debug TDX quote's MRTD and **all four** runtime
+registers to the same row of the provider's own TDX list. Intel DCAP must
+report a current platform. The list is not an independently maintained
+allowlist. The quote must pin the responder certificate's public key; that
+key must verify the signature over the exact response body, including the
+fresh challenge, quote and matching hardware evidence. A 401 or 403 on the
+individual report can use the provider's public report only for an explicitly
+public TEE deployment and exactly one match for the leased instance. No
+provider credential accompanies that public request.
+
+Each Chutes invocation discovers a new lease, uses its own invocation nonce
+and encrypts separately. Within one connection Airship can share a pending
+hardware check and reuse a successful one for **two minutes from the challenge**,
+only when the current directory still lists the same chute, instance, exact key,
+configuration and version. A hit does not extend that window. The receipt retains
+the original verification time, not the later send time. This bounds, but does
+not eliminate, the interval in which a changed host policy or revocation might
+go unnoticed. Reloading or reconnecting requires verification again.
+
+The **measured host version**, not the deployment version, selects the
+[report format](https://github.com/chutesai/chutes-attest/blob/v0.12.0/web/src/reportData.ts).
+Before 1.6.0 the quote binds the challenge and invocation key, not a workload.
+From 1.6.0 it also binds the image digest, selected chute and listed launch
+configuration, and the exact GPU and NVSwitch evidence texts. A failed
+binding is never retried as an older format. Airship does not independently
+pin or audit the image, model weights or serving code.
+
+Distinct NVIDIA device signatures must match the deployment's requested
+GPU count, which may be smaller than the measured host. Pinned device roots
+do not establish GPU report freshness, revocation status, firmware policy
+or NVSwitch authenticity. **The responder signature covers the attestation
+body, not the conversation.** Receipt labels are local observations of the
+final exchange, not a guarantee about other turns, tool use or routing.
 
 ## Main threats and controls
 

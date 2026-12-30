@@ -1,6 +1,7 @@
 import { createElement, type ComponentChildren, type VNode } from "preact";
 import { useRef } from "preact/hooks";
 import { highlightSpans, type HighlightSpan } from "./highlight";
+import { WorkspaceReference } from "./workspace-reference";
 
 export const MARKDOWN_LIMITS = Object.freeze({
   sourceChars: 65_536,
@@ -245,7 +246,11 @@ export function inline(text: string): ComponentChildren {
     // Order is load-bearing in both places: `**` must be tested before `*`,
     // and the alternation above must offer `**` first, or every bold token is
     // split into two empty emphases.
-    if (token.startsWith("`")) nodes.push(<code>{token.slice(1, -1)}</code>);
+    if (token.startsWith("`")) {
+      const value = token.slice(1, -1);
+      const code = <code>{value}</code>;
+      nodes.push(/[./]/u.test(value) ? <WorkspaceReference text={value}>{code}</WorkspaceReference> : code);
+    }
     else if (token.startsWith("![") || token.startsWith("[")) nodes.push(linkNode(token));
     else if (token.startsWith("**")) nodes.push(<strong>{token.slice(2, -2)}</strong>);
     else if (token.startsWith("~~")) nodes.push(<del>{token.slice(2, -2)}</del>);

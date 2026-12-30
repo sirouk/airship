@@ -167,6 +167,7 @@ const rail = await readFile(new URL("../ui/rail.tsx", import.meta.url), "utf8");
 const mobileNav = await readFile(new URL("../ui/mobile-navigation.tsx", import.meta.url), "utf8");
 const routeStyles = await readFile(new URL("../ui/routes.css", import.meta.url), "utf8");
 const app = await readFile(new URL("../ui/app.tsx", import.meta.url), "utf8");
+const recentLineage = await readFile(new URL("../ui/recent-lineage.ts", import.meta.url), "utf8");
 
 describe("shell load indicator", () => {
   it("states a count that changes when a run starts, and never a share of the machine", () => {
@@ -279,7 +280,7 @@ describe("shell load indicator", () => {
 
   it("describes active conversations and their durable events on the rail", () => {
     expect(indicator).toContain("activity?.[1]");
-    expect(app).toContain("durableEventCount: item.headSequence");
+    expect(recentLineage).toContain("durableEventCount: item.headSequence");
     expect(app).toContain("recentDurableEventCount");
   });
 });

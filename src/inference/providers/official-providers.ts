@@ -19,7 +19,7 @@ export const OPENAI_PROVIDER = provider({
   modelsUrl: "https://api.openai.com/v1/models",
   oauth: {
     state: "configuration-required",
-    detail: "No account sign-in flow is wired into this static build.",
+    detail: "OpenAI API keys use separate billing. ChatGPT plan sign-in is a separate local connection.",
   },
   authMethods: [{
     id: "openai-api-key",
@@ -45,7 +45,7 @@ export const ANTHROPIC_PROVIDER = provider({
     // The optional extension bridge is separate from this API-key route. This
     // descriptor does not configure a public-PKCE registration for the page.
     state: "first-party-only",
-    detail: "No public-PKCE registration is configured for Anthropic in this build.",
+    detail: "Claude subscriptions are for Anthropic’s own apps. Airship requires an Anthropic API key.",
   },
   authMethods: [{
     id: "anthropic-api-key",
@@ -71,7 +71,7 @@ export const XAI_PROVIDER = provider({
     // The optional device flow does not match this public-PKCE field, so this
     // descriptor does not configure OAuth for the page.
     state: "not-documented",
-    detail: "No public-PKCE registration is configured for xAI in this build.",
+    detail: "Airship has no approved third-party Grok subscription login. Use an xAI API key.",
   },
   authMethods: [{
     id: "xai-api-key",
@@ -89,13 +89,14 @@ export const CHUTES_PROVIDER = provider({
   version: 1,
   id: "chutes",
   label: "Chutes",
+  contentEncryption: "chutes-e2ee-v1",
   protocol: "openai-compatible",
   transportBoundary: "provider-tls",
   baseUrl: "https://llm.chutes.ai/v1/",
   modelsUrl: "https://llm.chutes.ai/v1/models",
   oauth: {
-    state: "not-documented",
-    detail: "No public-PKCE registration is configured for Chutes in this build.",
+    state: "configuration-required",
+    detail: "Chutes sign-in requires the local OAuth preview. Hosted builds use a key.",
   },
   authMethods: [{
     id: "chutes-api-key",
@@ -104,9 +105,40 @@ export const CHUTES_PROVIDER = provider({
     header: { name: "Authorization", scheme: "bearer" },
     browserUse: "direct-contract-unpublished",
     warning: BROWSER_DIRECT_API_KEY_WARNING,
+  }, {
+    id: "chutes-local",
+    kind: "oauth-loopback-pkce",
+    label: "Sign in to Chutes",
+    browserUse: "loopback-only",
+    scopes: ["profile", "chutes:invoke"],
   }],
   capabilities: ["invoke", "models:list"],
   documentationUrl: "https://chutes.ai/",
+});
+
+export const VENICE_PROVIDER = provider({
+  version: 1,
+  id: "venice",
+  label: "Venice E2EE",
+  protocol: "openai-compatible",
+  contentEncryption: "venice-e2ee-v1",
+  transportBoundary: "provider-tls",
+  baseUrl: "https://api.venice.ai/api/v1/",
+  modelsUrl: "https://api.venice.ai/api/v1/models?type=text",
+  oauth: {
+    state: "not-documented",
+    detail: "Use a Venice API key. Only models with end-to-end encryption are listed.",
+  },
+  authMethods: [{
+    id: "venice-api-key",
+    kind: "api-key",
+    label: "Venice API key",
+    header: { name: "Authorization", scheme: "bearer" },
+    browserUse: "dangerous-user-opt-in",
+    warning: BROWSER_DIRECT_API_KEY_WARNING,
+  }],
+  capabilities: ["invoke", "models:list"],
+  documentationUrl: "https://docs.venice.ai/",
 });
 
 export const OFFICIAL_CLOUD_PROVIDERS = deepFreeze([
@@ -114,6 +146,7 @@ export const OFFICIAL_CLOUD_PROVIDERS = deepFreeze([
   ANTHROPIC_PROVIDER,
   XAI_PROVIDER,
   CHUTES_PROVIDER,
+  VENICE_PROVIDER,
 ]) as readonly InferenceProviderDescriptor[];
 
 function provider(value: InferenceProviderDescriptor): InferenceProviderDescriptor {

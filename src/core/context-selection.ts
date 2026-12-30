@@ -1,4 +1,5 @@
 import type { JsonValue, SessionManifest } from "./contracts";
+import type { LiveEnvironmentSnapshot } from "./live-environment";
 import { deepFreeze } from "./freeze";
 import { sha256, stableStringify } from "./hash";
 import { isEmbeddingPosture, type EmbeddingPosture } from "./contracts";
@@ -323,8 +324,17 @@ export function contextSelectionScopeMatches(
   );
 }
 
-export function injectContextSelection(userContent: string, selection?: CanonicalContextSelection): string {
+export function injectContextSelection(
+  userContent: string,
+  selection?: CanonicalContextSelection,
+  environment?: LiveEnvironmentSnapshot,
+): string {
   if (!selection?.hits.length) return userContent;
+  // Never present storage keys as another identity. Scope stays intact in
+  // the receipt; unnamed turns retain their original projection for replay.
+  const lineage = selection.lineage && environment?.profile?.displayName
+    ? { ...selection.lineage, scope: { memoryScope: selection.lineage.scope.memoryScope } }
+    : selection.lineage;
   const context = selection.hits.map((hit) => ({
     corpus: hit.corpus ?? "workspace",
     sourceId: hit.sourceId ?? hit.path,
@@ -339,7 +349,7 @@ export function injectContextSelection(userContent: string, selection?: Canonica
     selectionDigest: selection.selectionDigest,
     generationDigest: selection.generationDigest,
     workspaceSnapshotDigest: selection.workspaceSnapshotDigest,
-    ...(selection.lineage ? { lineage: selection.lineage } : {}),
+    ...(lineage ? { lineage } : {}),
     ...(selection.retrieval ? { retrieval: selection.retrieval } : {}),
     context,
   })}\n[End Airship selected context]\n\n${userContent}`;

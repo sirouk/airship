@@ -1,8 +1,20 @@
 import { chromium, expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { resolve } from "node:path";
 
 const extensionPath = resolve("extension/build/development/chromium");
 const browserChannel = process.env.AIRSHIP_COMPANION_BROWSER_CHANNEL ?? "chromium";
+
+function launchCompanion(profile: string) {
+  return chromium.launchPersistentContext(profile, {
+    channel: browserChannel,
+    headless: true,
+    args: [
+      `--disable-extensions-except=${extensionPath}`,
+      `--load-extension=${extensionPath}`,
+    ],
+  });
+}
 
 test("the real Chromium companion reports, computes, and stores only after opt-in", async ({}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "One real extension-host acceptance journey is sufficient.");
@@ -10,16 +22,13 @@ test("the real Chromium companion reports, computes, and stores only after opt-i
 
   let context: BrowserContext | undefined;
   try {
-    context = await chromium.launchPersistentContext(testInfo.outputPath("companion-profile"), {
-      channel: browserChannel,
-      headless: true,
-      args: [
-        `--disable-extensions-except=${extensionPath}`,
-        `--load-extension=${extensionPath}`,
-      ],
-    });
-    const page = context.pages()[0] ?? await context.newPage();
+    context = await launchCompanion(testInfo.outputPath("companion-profile"));
+    // Wait for the installed extension before navigating the page it must inject.
+    if (!context.serviceWorkers().length) await context.waitForEvent("serviceworker", { timeout: 10_000 });
+    const page = await context.newPage();
     await page.goto("http://127.0.0.1:4173/#connection");
+    // The installed shell reloads once under its service worker before render.
+    await expect(page.locator(".provider-fabric")).toBeVisible();
 
     const hello = await companionRequest(page, { kind: "hello" });
     expect(hello).toMatchObject({
@@ -100,6 +109,86 @@ test("the real Chromium companion reports, computes, and stores only after opt-i
     await context?.close();
   }
 });
+
+test("local ChatGPT sign-in uses the Companion only for public keys and asks again after identity-only consent",
+  async ({ baseURL }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop-chromium", "Requires the Chromium development Companion.");
+    test.setTimeout(60_000);
+    const origin = new URL(baseURL!).origin;
+    const context = await launchCompanion(testInfo.outputPath("sign-in-profile"));
+    try {
+      if (!context.serviceWorkers().length) await context.waitForEvent("serviceworker", { timeout: 10_000 });
+      const page = await context.newPage();
+      const keys = await generateKeyPair("RS256");
+      const jwk = await exportJWK(keys.publicKey);
+      const client = "oaiapp_fixture";
+      const issuer = "https://auth.openai.com";
+      const headers = {
+        "access-control-allow-origin": "*", "access-control-allow-methods": "GET,POST,OPTIONS",
+        "access-control-allow-headers": "authorization,content-type",
+      };
+      let auth: URLSearchParams;
+      let launches = 0, signingKeys = 0, exchanges = 0, catalogs = 0, revokes = 0;
+      // Cover both the extension worker and the sign-in popup; no live account or network.
+      await context.route(/^https:\/\/(auth|api)\.openai\.com\//u, async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+        if (url.href === issuer + "/.well-known/jwks.json") {
+          expect(request.serviceWorker()?.url()).toMatch(/^chrome-extension:/u);
+          expect(request.headers().authorization).toBeUndefined();
+          signingKeys++;
+          return route.fulfill({ json: { keys: [jwk] } });
+        }
+        expect(request.serviceWorker()?.url() ?? "").not.toMatch(/^chrome-extension:/u);
+        if (url.pathname === "/api/accounts/authorize") {
+          launches++;
+          auth = url.searchParams;
+          expect(auth.get("client_id")).toBe(launches === 1 ? "dynamic_agent_client" : client);
+          expect(auth.get("prompt")).toBe(launches === 1 ? null : "consent");
+          expect(auth.get("redirect_uri")).toBe(origin + "/auth/callback");
+          const query = new URLSearchParams({ state: auth.get("state")!, code: "fixture-" + launches, client_id: client });
+          return route.fulfill({ status: 302, headers: { location: origin + "/auth/callback?" + query } });
+        }
+        if (url.pathname === "/api/accounts/oauth/token") {
+          exchanges++;
+          expect(new URLSearchParams(request.postData()!).get("code")).toBe("fixture-" + exchanges);
+          const jwt = await new SignJWT({ nonce: auth.get("nonce") }).setProtectedHeader({ alg: "RS256" })
+            .setSubject("test-only").setIssuer(issuer).setAudience(client).setExpirationTime("5m").sign(keys.privateKey);
+          return route.fulfill({ headers, json: {
+            id_token: jwt, token_type: "Bearer", access_token: "fixture-access", refresh_token: "fixture-rotation",
+            expires_in: 3600, scope: exchanges === 1 ? "openid profile email" : auth.get("scope"),
+          } });
+        }
+        if (url.pathname === "/api/accounts/oauth/revoke") {
+          revokes++;
+          return route.fulfill({ headers, status: 200, body: "" });
+        }
+        if (url.pathname === "/v1/models") {
+          catalogs++;
+          return route.fulfill({ headers, json: {
+            models: [{ slug: "test-catalog", display_name: "Fixture model", visibility: "list" }],
+          } });
+        }
+        return route.abort();
+      });
+      await page.goto(origin + "/#connection");
+      const button = page.getByRole("button", { name: "Continue with ChatGPT", exact: true });
+      await button.click();
+      await expect(page.locator(".provider-plan-card [role=alert]")).toContainText("Plan access");
+      expect(catalogs).toBe(0);
+      await button.click();
+      const dialog = page.getByRole("dialog", { name: /using your ChatGPT plan/iu });
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole("button", { name: "Got it" }).click();
+      await expect(page.locator("article.provider-connection", { hasText: "ChatGPT plan" })).toBeVisible();
+      expect({ launches, signingKeys, exchanges, catalogs, revokes }).toEqual({
+        launches: 2, signingKeys: 2, exchanges: 2, catalogs: 1, revokes: 1,
+      });
+    } finally {
+      await context.close();
+    }
+  });
 
 async function companionRequest(page: Page, fields: Record<string, unknown>): Promise<Record<string, unknown>> {
   return page.evaluate(async (requestFields) => {

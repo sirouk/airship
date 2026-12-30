@@ -1,6 +1,7 @@
 import { boundChunkTextToBytes } from "./codec";
 import {
   ClientContextEngine,
+  SEMANTIC_DENSE_FLOOR,
   type ClientContextEngineOptions,
   type ClientContextSchedulingPolicy,
   type ClientContextEngineState,
@@ -15,6 +16,7 @@ import type { TurnContextRequest } from "../core/context-selection";
 import { sha256 } from "../core/hash";
 import type { WorkspaceEntry, WorkspacePort } from "../workspace/contracts";
 import { HashEmbeddingProvider } from "../indexing/hash-embeddings";
+import { cosine } from "../indexing/flat-index";
 import {
   readEmbeddingMode,
   readStoredEmbeddingMode,
@@ -52,6 +54,7 @@ export class ClientContextRuntime {
   private scheduledReject?: (reason: unknown) => void;
   private observed?: WorkspacePort;
   private derivedMode?: Promise<void>;
+  private readonly memoryVectors = new Map<string, Float32Array>();
 
   constructor(workspace: WorkspacePort, options: ClientContextRuntimeOptions = {}) {
     const { debounceMs, semanticPackAvailable, ...engineOptions } = options;
@@ -74,6 +77,36 @@ export class ClientContextRuntime {
   get embeddingProviderId(): string { return this.embeddings!.id; }
   getEmbeddingMode(): EmbeddingMode { return this.switchable?.getMode() ?? (this.embeddings?.posture === "local-semantic" ? "semantic" : "bootstrap"); }
   getSemanticState(): SemanticProviderState | undefined { return this.switchable?.getSemanticState(); }
+
+  /** Only embed already-scoped records, never memory.json or another Profile.
+   * Cache vectors in this page, keyed by provider and text digest, not plaintext. */
+  async memorySimilarity(query: string, texts: readonly string[], signal?: AbortSignal) {
+    const model = this.embeddings;
+    if (!texts.length || !query.trim() || model?.posture !== "local-semantic") return;
+    signal?.throwIfAborted();
+    const embedding = { provider: model.id, dimensions: model.dimensions, posture: model.posture };
+    const keys = await Promise.all(texts.map(async (text) => model.id + ":" + await sha256(text)));
+    const vectors = keys.map((key) => this.memoryVectors.get(key));
+    const missing = keys.map((_, i) => i).filter((i) => !vectors[i]);
+    const [question] = await model.embed([query.slice(0, 4096)], signal);
+    for (let offset = 0; offset < missing.length; offset += 16) {
+      const batch = missing.slice(offset, offset + 16);
+      const rows = await model.embed(batch.map((i) => texts[i]!.slice(0, 4096)), signal);
+      if (rows.length !== batch.length) throw new Error("Incomplete local memory embedding batch.");
+      batch.forEach((index, i) => { vectors[index] = rows[i]!; });
+    }
+    signal?.throwIfAborted();
+    if (!question || model.id !== embedding.provider || model.posture !== embedding.posture) {
+      throw new Error("Local embedding provider changed during memory recall.");
+    }
+    this.memoryVectors.clear();
+    const scores = vectors.map((vector, i) => {
+      this.memoryVectors.set(keys[i]!, vector!);
+      const score = cosine(question, vector!);
+      return score >= SEMANTIC_DENSE_FLOOR ? Math.min(1, score) : 0;
+    });
+    return { scores, embedding };
+  }
   subscribeSemantic(listener: (state: SemanticProviderState) => void): (() => void) | undefined {
     return this.switchable?.subscribeSemantic(listener);
   }

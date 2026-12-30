@@ -78,11 +78,12 @@ test("says the folder is not copied, and admits that what the agent reads is in 
    * Every line below was a `toContainText` — which reads `textContent` — while
    * the whole tier sat inside a `<details>` that is closed on load. So this
    * spec asserted the corrected wording against characters nobody saw, which is
-   * the same defect one layer up from the one it was written for. Asking for a
-   * folder is what prints the terms now, and the picker opens on the press
-   * after them.
+   * the same defect one layer up from the one it was written for. The compact
+   * terms are visible before the direct picker; the full comparison remains
+   * available without becoming a mandatory interstitial.
    */
-  await panel.getByRole("button", { name: "Open a folder…" }).click();
+  await expectRenderedText(panel, "This Profile reads opened folders in place; Airship stores no copy");
+  await panel.getByRole("button", { name: "Folder terms" }).click();
   await expectRenderedText(panel, "stores no copy of the folder");
   await expectRenderedText(panel, "not in the Vault");
   await expectRenderedText(panel, "not off this device");
@@ -94,10 +95,11 @@ test("says the folder is not copied, and admits that what the agent reads is in 
   expect(drawn).not.toContain("copies the folder nowhere");
   expect(drawn).not.toContain("Airship keeps no copy");
   await expectNothingHiddenFromView(panel);
+  await panel.getByRole("button", { name: "Done" }).click();
 
-  await panel.getByRole("button", { name: "Choose a folder…" }).click();
+  await panel.getByRole("button", { name: "Open a folder…" }).click();
   await expectRenderedText(panel, `“${FOLDER}” is open at /workspace/local/${FOLDER}`, 20_000);
-  await expectRenderedText(panel, "Files the agent reads enter this conversation.");
+  await expectRenderedText(panel, "Files the agent reads enter that conversation.");
   await panel.getByRole("button", { name: "Folder details" }).click();
   await expectRenderedText(panel, "A file the agent reads becomes part of that conversation");
   await expectNothingHiddenFromView(panel);

@@ -73,6 +73,8 @@ export type AgentSignal =
 export type RunTurnOptions = {
   sessionId: string;
   content: string;
+  /** Only foreground speech gets the short spoken-answer style, never a worker. */
+  voiceSessionId?: string;
   /** Inline, bounded images prepared with prepareCanonicalImageInputs(). */
   images?: CanonicalMessage["images"];
   transport: InferenceTransport;
@@ -95,7 +97,7 @@ export type RunTurnOptions = {
    */
   retry?: InferenceRetryPolicy;
   /**
-   * The Profile-scoped workspace port, for the prime lane only.
+   * The Profile-scoped port for browser tool composition.
    *
    * `tools` is a registry that has already closed over a workspace, so
    * airship-core never needs this and ignores it. Prime does: its tool
@@ -155,10 +157,16 @@ const UNSAFE_OPERATION_ID = /[\u0000-\u001F\u007F]/u;
 const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F]+/gu;
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER = new TextDecoder();
+const NODECODE_RUNTIME_MISMATCH = "runtime selection mismatch: this session runs nodecode; fork the session to use the airship-core runtime.";
 const PRIME_RUNTIME_MISMATCH = "runtime selection mismatch: this session is prime-pinned by journal records; fork the session to use the airship-core runtime.";
 const TERMINAL_RECONCILIATION_FAILED = "The turn failed and its durable terminal state could not be reconciled.";
 
 export async function runTurn(options: RunTurnOptions): Promise<TurnResult> {
+  return runJournalLoop(options, "airship-core");
+}
+
+/** Browser engines share the approval, request-digest and terminal-event authority. */
+export async function runJournalLoop(options: RunTurnOptions, engine: "airship-core" | "nodecode"): Promise<TurnResult> {
   const maxSteps = options.maxSteps ?? 8;
   /*
    * Every provider call this turn makes — each step and the compaction
@@ -205,15 +213,18 @@ export async function runTurn(options: RunTurnOptions): Promise<TurnResult> {
   const currentToolDigest = await sha256(
     stableStringify(options.tools.definitions() as unknown as JsonValue),
   );
-  if (currentToolDigest !== session.manifest.toolManifestDigest && !rePinned) {
+  if (currentToolDigest !== session.manifest.toolManifestDigest && (engine === "nodecode" || !rePinned)) {
     throw new Error("The tool manifest changed. Fork the session before using a different tool set.");
   }
-  // Core's turn.requested is its engine claim. Refuse a Prime marker already
-  // present in the exact history this admission is about; the appendAtHead
-  // conflict path below covers the complementary ordering where Prime lands
-  // after this read but before Core's compare-and-set.
-  if (existingEvents.some((event) => event.type.startsWith("prime."))) {
+  const nodecodePinned = existingEvents.some((event) => event.type === "nodecode.session.runtime.selected");
+  if (nodecodePinned && engine !== "nodecode") throw new Error(NODECODE_RUNTIME_MISMATCH);
+  if (!nodecodePinned && existingEvents.some((event) => event.type.startsWith("prime."))) {
+    if (engine === "nodecode") throw new Error("runtime selection mismatch: this session runs prime; fork the session to use nodecode.");
     throw new Error(PRIME_RUNTIME_MISMATCH);
+  }
+  if (engine === "nodecode" && !nodecodePinned && existingEvents.some((event) =>
+    event.type.startsWith("turn.") || event.type.startsWith("inference."))) {
+    throw new Error("runtime selection mismatch: this session runs airship-core; fork the session to use nodecode.");
   }
   const unfinishedTurn = findUnfinishedProviderTurn(existingEvents);
   if (unfinishedTurn) {
@@ -289,20 +300,30 @@ export async function runTurn(options: RunTurnOptions): Promise<TurnResult> {
         digest: session.headDigest,
         ...(session.headIncarnation ? { incarnation: session.headIncarnation } : {}),
       },
-      [{
-        type: "turn.requested",
-        turnId,
-        payload: {
-          content: options.content,
-          ...(images.length ? { images: images as unknown as JsonValue } : {}),
-          ...(liveEnvironment ? { liveEnvironment: liveEnvironment as unknown as JsonValue } : {}),
+      [
+        // Pin Nodecode atomically with the first admitted request. A rejected
+        // provider, mismatched manifest or lost head race must leave no marker.
+        ...(engine === "nodecode" && !nodecodePinned ? [{
+          type: "nodecode.session.runtime.selected",
+          payload: { runtime: "nodecode", selectedBy: "runtime-gate", at: new Date().toISOString() },
+        }] : []),
+        {
+          type: "turn.requested",
+          turnId,
+          payload: {
+            content: options.content,
+            ...(options.voiceSessionId === session.id ? { inputMode: "voice" } : {}),
+            ...(images.length ? { images: images as unknown as JsonValue } : {}),
+            ...(liveEnvironment ? { liveEnvironment: liveEnvironment as unknown as JsonValue } : {}),
+          },
         },
-      }],
+      ],
       options.signal,
     );
   } catch (error) {
-    if (error instanceof JournalConflictError) {
+    if (error instanceof JournalConflictError && engine === "airship-core") {
       const currentEvents = await options.journal.readEvents(options.sessionId, 0, options.signal);
+      if (currentEvents.some((event) => event.type === "nodecode.session.runtime.selected")) throw new Error(NODECODE_RUNTIME_MISMATCH);
       if (currentEvents.some((event) => event.type.startsWith("prime."))) {
         throw new Error(PRIME_RUNTIME_MISMATCH);
       }
@@ -375,6 +396,7 @@ export async function runTurn(options: RunTurnOptions): Promise<TurnResult> {
         projectedUserContent: injectContextSelection(
           injectLiveEnvironment(options.content, liveEnvironment),
           contextSelection,
+          liveEnvironment,
         ),
         systemPrompt: session.manifest.systemPrompt,
         tools: session.manifest.tools,
@@ -545,11 +567,7 @@ export async function runTurn(options: RunTurnOptions): Promise<TurnResult> {
         async (usage) => {
           await append([{ type: "inference.usage", turnId, operationId: requestId, payload: usage }]);
         },
-        (phase) => {
-          if (phase === "reasoning") {
-            notifySignal(options.onSignal, { type: "status", turnId, status: "reasoning" });
-          }
-        },
+        (status) => notifySignal(options.onSignal, { type: "status", turnId, status }),
         (reasoningDelta) => {
           notifySignal(options.onSignal, {
             type: "reasoning-delta",
@@ -805,6 +823,7 @@ export async function runTurn(options: RunTurnOptions): Promise<TurnResult> {
             responseDigest,
           })
         : createLocalReceipt({
+            endpoint: transport.posture === "encrypted-unattested" ? completed.endpoint : undefined,
             sessionId: options.sessionId,
             turnId,
             provider: canonicalProviderId,
@@ -1230,19 +1249,19 @@ async function collectInference(
   onText: (text: string) => void,
   onToolCall: (call: ToolCall) => void,
   onUsage: (usage: JsonValue) => Promise<void>,
-  onProgress: (phase: "reasoning") => void,
+  onStatus: (status: string) => void,
   onReasoning?: (text: string) => void,
 ): Promise<
   | { completed: false }
-  | { completed: true; finishReason: "stop" | "tool-calls" | "length"; receipt?: ConversationReceipt }
+  | { completed: true; finishReason: "stop" | "tool-calls" | "length"; receipt?: ConversationReceipt; endpoint?: ConversationReceipt["endpointCheck"] }
 > {
   let terminal:
-    | { completed: true; finishReason: "stop" | "tool-calls" | "length"; receipt?: ConversationReceipt }
+    | { completed: true; finishReason: "stop" | "tool-calls" | "length"; receipt?: ConversationReceipt; endpoint?: ConversationReceipt["endpointCheck"] }
     | undefined;
   let responseBytes = 0;
   let toolCallCount = 0;
   let eventCount = 0;
-  for await (const event of transport.stream(request, signal)) {
+  for await (const event of transport.stream(request, signal, onStatus)) {
     throwIfAborted(signal);
     eventCount += 1;
     if (eventCount > MAX_INFERENCE_EVENTS_PER_STEP) {
@@ -1264,13 +1283,20 @@ async function collectInference(
       onToolCall(event.call);
     }
     if (event.type === "usage") await onUsage(event as unknown as JsonValue);
-    if (event.type === "progress") onProgress(event.phase);
+    if (event.type === "progress") onStatus(event.phase);
     if (event.type === "reasoning-delta") onReasoning?.(event.text);
     if (event.type === "completed") {
-      terminal = { completed: true, finishReason: event.finishReason, receipt: event.receipt };
+      terminal = { completed: true, finishReason: event.finishReason, receipt: event.receipt, endpoint: event.endpoint };
     }
   }
   return terminal ?? { completed: false };
+}
+
+/** Shared by send and receipt reconstruction. Never persisted in the transcript text. */
+export function foregroundText(content: string, mode: unknown): string {
+  return mode === "voice"
+    ? "Live voice turn. Answer directly in short, natural sentences. Use tools when useful. Keep code and long details in chat.\n\n" + content
+    : content;
 }
 
 export function materializeMessages(
@@ -1319,6 +1345,7 @@ export function materializeMessages(
       ? seed.messages.map((message) => structuredClone(message))
       : [];
   const requestMessageIndexes = new Map<string, number>();
+  let latestEnvironment: LiveEnvironmentSnapshot | undefined;
   const latestRequest = [...visibleEvents].reverse().find((event) =>
     event.type === "turn.requested" && event.turnId &&
     !nonActionableTurns.has(event.turnId) && !salvaged.has(event.turnId),
@@ -1349,6 +1376,7 @@ export function materializeMessages(
         payload.contextSelection === undefined || options.allowEmbeddedContext === false || contextSelection
       )) {
         const messageIndex = messages.length;
+        if (event.eventId === latestRequest?.eventId) latestEnvironment = liveEnvironment;
         /*
          * A slash-shaped prompt is transport-local (/reason and the demo's
          * teaching verbs): workspace context injection wraps the user text in
@@ -1361,7 +1389,7 @@ export function materializeMessages(
         messages.push({
           role: "user",
           content: options.injectLatestContext !== false && !slashLocal && event.eventId === latestRequest?.eventId
-            ? injectContextSelection(injectLiveEnvironment(payload.content, liveEnvironment), contextSelection)
+            ? injectContextSelection(injectLiveEnvironment(foregroundText(payload.content, payload.inputMode), liveEnvironment), contextSelection, liveEnvironment)
             : payload.content,
           ...(images.length ? { images: [...images] } : {}),
         });
@@ -1383,7 +1411,7 @@ export function materializeMessages(
       ) {
         messages[messageIndex] = {
           ...message,
-          content: injectContextSelection(message.content, contextSelection),
+          content: injectContextSelection(message.content, contextSelection, latestEnvironment),
         };
       }
     }

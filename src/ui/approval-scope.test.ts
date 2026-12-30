@@ -5,7 +5,7 @@ import { createProfileRevision } from "../profiles/domain";
 
 const source = readFileSync(new URL("./app.tsx", import.meta.url), "utf8");
 const changeApprovalMode = source.match(
-  /async function changeActiveApprovalMode\(nextMode: ApprovalMode\): Promise<void> \{[\s\S]*?\n  \}\n/u,
+  /async function changeActiveApprovalMode\([^)]+\): Promise<void> \{[\s\S]*?\n  \}\n/u,
 )?.[0] ?? "";
 
 /*
@@ -20,7 +20,7 @@ describe("approval policy scope is stated where it is changed", () => {
   it("keeps the profile-ownable default inside profile revisions", async () => {
     const catalog = await createBuiltInProfileCatalog();
     const general = catalog.profiles.find((profile) => profile.profileId === "general");
-    expect(general?.approvalMode).toBe("ask-first");
+    expect(general?.approvalMode).toBe("auto-approve");
     const revised = await createProfileRevision({
       ...general!,
       version: 3,
@@ -35,7 +35,7 @@ describe("approval policy scope is stated where it is changed", () => {
   });
 
   it("changes the conversation in place with a durable journal event", () => {
-    expect(changeApprovalMode).toContain("journal.setSessionApprovalMode(visibleSessionId, nextMode)");
+    expect(changeApprovalMode).toContain("journal.setSessionApprovalMode(visibleSessionId, nextMode, signal)");
     expect(changeApprovalMode).toContain("setActiveSessionRecord(updated)");
     // The very next call is governed by it: a running turn hot-swaps the live
     // controller, which is the point of the hot-swap branch continuing.

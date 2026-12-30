@@ -115,7 +115,7 @@ describe("PROFILE_BOUNDARY_NOTE", () => {
  *
  * The module's whole claim is "every label here is the label the *editor* uses,
  * so a value has one name at rest and the same name while you change it". While
- * the profile editor lives inline in `app.tsx` and spells its option labels by
+ * the profile editor lives in its own route and spells its option labels by
  * hand, that claim was asserted in a docblock and enforced by nothing: the maps
  * had no production reader, so either side could be re-worded and only the
  * screen would disagree. Reading the editor's own source is how the claim
@@ -123,7 +123,7 @@ describe("PROFILE_BOUNDARY_NOTE", () => {
  * `vault-provider-feasibility.test.ts` use for the other values app.tsx spells.
  */
 describe("the editor's own labels", () => {
-  const app = readFileSync(new URL("./app.tsx", import.meta.url), "utf8");
+  const app = readFileSync(new URL("./profile-manager-view.tsx", import.meta.url), "utf8");
 
   /** The `value → label` pairs of one `MenuSelect` in the profile editor. */
   function editorOptions(ariaLabel: string): Record<string, string> {
@@ -236,7 +236,7 @@ describe("the theme card's captions", () => {
     expect(routes.slice(previewStart, routes.indexOf("}", previewStart))).toContain("-webkit-line-clamp: 2");
     // The withdrawal is what turns the clamp into a summary rather than a cut.
     expect(routes).toContain(".profile-editor-disclosure[open] .profile-prompt-preview { display: none; }");
-    const editor = readFileSync(new URL("./app.tsx", import.meta.url), "utf8");
+    const editor = readFileSync(new URL("./profile-manager-view.tsx", import.meta.url), "utf8");
     expect(editor).toContain('<span class="profile-prompt-preview" aria-hidden="true">{draft.systemPrompt.trim() || "No instructions set"}</span>');
     expect(editor).toContain("<textarea rows={7} value={draft.systemPrompt}");
   });

@@ -1,12 +1,14 @@
 import {
   CUSTOM_SKILL_ID_PREFIX,
   MAX_CATALOG_SKILLS,
+  STYLESHEET_THEME_BASELINE,
   createGlobalSkillSettings,
   createProfileRevision,
   createSkillRevision,
   createThemeManifest,
   isCustomSkillId,
   type GlobalSkillSettings,
+  type HexColor,
   type ProfileRevision,
   type SkillMode,
   type SkillRevision,
@@ -353,28 +355,28 @@ export async function createBuiltInProfileCatalog(): Promise<ProfileCatalog> {
   }> = [
     {
       profileId: "general",
-      name: "General",
-      description: "A capable everyday agent for clear, useful work.",
+      name: "Echo",
+      description: "Write, plan, and answer questions.",
       systemPrompt: "Complete the operator's task clearly and directly. Inspect what matters, use the installed tools, verify consequential work, and report the result without ceremony. Keep browser-workspace capabilities distinct from unrestricted host access.",
-      themeId: "foundry",
+      themeId: "aurora",
       skillModes: { "delivery-loop": "on", "workspace-steward": "inherit" },
     },
     {
       profileId: "research",
-      name: "Research",
-      description: "Find, compare, and synthesize with sources in view.",
+      name: "Trace",
+      description: "Find sources and compare evidence.",
       systemPrompt: "Research the operator's question directly. Search available context, compare reliable sources, distinguish evidence from inference, and preserve dates and provenance. Use fetch_url as the sole web-request path and honor the Profile's Node-first or Browser-only setting. Never install a runtime or use execution tools merely to fetch a URL, and never claim manual Node has a different egress path. After an exhausted transient failure, retry once or use another source or canonical REST endpoint. Create a workspace artifact when it materially helps.",
-      themeId: "verdigris",
+      themeId: "dune",
       skillModes: { "memory-gardener": "on", "workspace-steward": "off" },
     },
     {
       profileId: "builder-systems",
       // Keep the shipped ID so pinned sessions and persisted profile history
       // continue to resolve while the user-facing built-in identity evolves.
-      name: "Developer",
-      description: "Build, test, and operate systems with disciplined follow-through.",
+      name: "Forge",
+      description: "Build, debug, and test code.",
       systemPrompt: "Build what the operator asked for. Inspect the relevant state, follow dependencies, use the installed tools, handle recoverable failures, and verify the result. Act instead of giving advice when the workspace supports the work, and never claim unrestricted host access.",
-      themeId: "blue-ledger",
+      themeId: "nightfall",
       skillModes: { "delivery-loop": "on", "workspace-steward": "on", "source-reviewer": "inherit" },
     },
   ];
@@ -395,8 +397,8 @@ export async function createBuiltInProfileCatalog(): Promise<ProfileCatalog> {
       // as `profile` did. Seeding the scope that is actually enforced keeps the
       // built-in catalog from advertising a boundary the runtime does not have.
       memoryScope: "profile",
-      approvalMode: profile.profileId === "builder-systems" ? "auto-approve" : "ask-first",
       webEgress: "node-first",
+      presentation: { density: "balanced" },
       theme: { themeId: theme.themeId, digest: theme.digest },
       skillModes: profile.skillModes,
       createdAt: `2026-07-18T00:0${index}:00.000Z`,
@@ -422,7 +424,7 @@ export async function createBuiltInProfileCatalog(): Promise<ProfileCatalog> {
  * A theme manifest is written inline on <html>, so it beats every stylesheet.
  * Two consequences bind this table:
  *
- * 1. `foundry` is the shipped default and must be byte-identical to the `:root`
+ * 1. `orbit` is the stylesheet baseline and must be byte-identical to the `:root`
  *    palette in `ui/tokens.css`. Where it agreed, the inline write was a no-op;
  *    where it drifted, the theme silently reverted the stylesheet — which is
  *    how `--ink-faint` shipped at 4.73:1 for a year while tokens.css carried
@@ -473,119 +475,105 @@ export async function createBuiltInProfileCatalog(): Promise<ProfileCatalog> {
  * theme must be, and it is not negotiable in a product whose whole claim is
  * that a verdict means something.
  */
+const standardType = { body: "system-sans", scale: "standard" } as const;
+const roundedLayout = { density: "comfortable", corners: "rounded" } as const;
+const subtleLayout = { density: "comfortable", corners: "subtle" } as const;
+
+// Surface ladder, text ladder, accents. Keep the role order in one place.
+function palette(
+  ground: HexColor, surface: HexColor, surfaceRaised: HexColor, surfaceSoft: HexColor,
+  ink: HexColor, inkMuted: HexColor, inkFaint: HexColor,
+  accent: HexColor, accentBright: HexColor,
+): ThemeManifestDraft["colors"] {
+  return { ground, surface, surfaceRaised, surfaceSoft, ink, inkMuted, inkFaint, accent, accentBright };
+}
+
 const themeDrafts: readonly ThemeManifestDraft[] = [
+  {
+    themeId: "orbit",
+    name: "Orbit",
+    description: "Midnight glass, cool white type and luminous sea green.",
+    colorScheme: "dark",
+    colors: STYLESHEET_THEME_BASELINE.dark,
+    typography: standardType,
+    layout: roundedLayout,
+  },
   {
     themeId: "nord",
     name: "Nord",
     description: "Curated · arctic blues on a calm polar-night grey.",
     colorScheme: "dark",
-    colors: {
-      ground: "#1f232c",
-      surface: "#232937",
-      surfaceRaised: "#272d39",
-      surfaceSoft: "#20242e",
-      ink: "#d8dee9",
-      inkMuted: "#bfcad8",
-      inkFaint: "#a6b4c4",
-      accent: "#81a1c1",
-      accentBright: "#8fbcbb",
-    },
-    typography: { body: "system-sans", scale: "standard" },
-    layout: { density: "comfortable", corners: "subtle" },
+    colors: palette(
+      "#1f232c", "#232937", "#272d39", "#20242e",
+      "#d8dee9", "#bfcad8", "#a6b4c4",
+      "#81a1c1", "#8fbcbb",
+    ),
+    typography: standardType,
+    layout: subtleLayout,
   },
   {
     themeId: "tokyo-night",
     name: "Tokyo Night",
     description: "Curated · midnight violet inks with electric blue signals.",
     colorScheme: "dark",
-    colors: {
-      ground: "#16161e",
-      surface: "#191a25",
-      surfaceRaised: "#20232f",
-      surfaceSoft: "#171723",
-      ink: "#c0caf5",
-      inkMuted: "#a9b2da",
-      inkFaint: "#929ac2",
-      accent: "#7aa2f7",
-      accentBright: "#9cbeff",
-    },
-    typography: { body: "system-sans", scale: "standard" },
-    layout: { density: "comfortable", corners: "subtle" },
+    colors: palette(
+      "#16161e", "#191a25", "#20232f", "#171723",
+      "#c0caf5", "#a9b2da", "#929ac2",
+      "#7aa2f7", "#9cbeff",
+    ),
+    typography: standardType,
+    layout: subtleLayout,
   },
   {
     themeId: "catppuccin-mocha",
     name: "Catppuccin Mocha",
     description: "Curated · warm cocoa surfaces with a soft mauve accent.",
     colorScheme: "dark",
-    colors: {
-      ground: "#171724",
-      surface: "#1c1c29",
-      surfaceRaised: "#242433",
-      surfaceSoft: "#181826",
-      ink: "#cdd6f4",
-      inkMuted: "#b6c1e6",
-      inkFaint: "#a0a8cf",
-      accent: "#cba6f7",
-      accentBright: "#d3bdfa",
-    },
-    typography: { body: "system-sans", scale: "standard" },
-    layout: { density: "comfortable", corners: "rounded" },
+    colors: palette(
+      "#171724", "#1c1c29", "#242433", "#181826",
+      "#cdd6f4", "#b6c1e6", "#a0a8cf",
+      "#cba6f7", "#d3bdfa",
+    ),
+    typography: standardType,
+    layout: roundedLayout,
   },
   {
     themeId: "gruvbox-dark",
     name: "Gruvbox Dark",
     description: "Curated · warm amber paper tones on deep retro brown.",
     colorScheme: "dark",
-    colors: {
-      ground: "#1d2021",
-      surface: "#252626",
-      surfaceRaised: "#282726",
-      surfaceSoft: "#202324",
-      ink: "#ebdbb2",
-      inkMuted: "#d5c4a1",
-      inkFaint: "#b3a190",
-      accent: "#8ec07c",
-      accentBright: "#b8bb26",
-    },
-    typography: { body: "system-sans", scale: "standard" },
-    layout: { density: "comfortable", corners: "subtle" },
+    colors: palette(
+      "#1d2021", "#252626", "#282726", "#202324",
+      "#ebdbb2", "#d5c4a1", "#b3a190",
+      "#8ec07c", "#b8bb26",
+    ),
+    typography: standardType,
+    layout: subtleLayout,
   },
   {
     themeId: "solarized-dark",
     name: "Solarized Dark",
     description: "Curated · deep cyan slate with measured blue-green accents.",
     colorScheme: "dark",
-    colors: {
-      ground: "#00232c",
-      surface: "#00252f",
-      surfaceRaised: "#062e39",
-      surfaceSoft: "#002631",
-      ink: "#eee8d5",
-      inkMuted: "#b9c4ba",
-      inkFaint: "#93a8a4",
-      accent: "#268bd2",
-      accentBright: "#2fae9f",
-    },
-    typography: { body: "system-sans", scale: "standard" },
-    layout: { density: "comfortable", corners: "subtle" },
+    colors: palette(
+      "#00232c", "#00252f", "#062e39", "#002631",
+      "#eee8d5", "#b9c4ba", "#93a8a4",
+      "#268bd2", "#2fae9f",
+    ),
+    typography: standardType,
+    layout: subtleLayout,
   },
   {
     themeId: "one-dark",
     name: "One Dark",
     description: "Curated · graphite greys with clear sky-blue signals.",
     colorScheme: "dark",
-    colors: {
-      ground: "#1c2026",
-      surface: "#232831",
-      surfaceRaised: "#282d36",
-      surfaceSoft: "#1f232a",
-      ink: "#d7dae0",
-      inkMuted: "#b5bdc9",
-      inkFaint: "#9aa1ad",
-      accent: "#61afef",
-      accentBright: "#8fc6f2",
-    },
-    typography: { body: "system-sans", scale: "standard" },
+    colors: palette(
+      "#1c2026", "#232831", "#282d36", "#1f232a",
+      "#d7dae0", "#b5bdc9", "#9aa1ad",
+      "#61afef", "#8fc6f2",
+    ),
+    typography: standardType,
     layout: { density: "comfortable", corners: "square" },
   },
   {
@@ -593,37 +581,33 @@ const themeDrafts: readonly ThemeManifestDraft[] = [
     name: "Dracula",
     description: "Curated · saturated violet and hot pink on slate.",
     colorScheme: "dark",
-    colors: {
+    colors: palette(
       // Dracula's own ANSI black and background, unchanged: #282a36 is the one
       // hex the scheme is recognised by, and it carries --copper at 4.92:1, so
       // there is no reason to move it.
-      ground: "#21222c",
-      surface: "#282a36",
+      "#21222c", "#282a36",
       // Upstream "current line" #44475a is the natural raised surface and it is
       // the one value that could not be kept: the fixed --copper and --v-failed
       // hexes read 3.1:1 against it, and a theme may not dim a verdict. This is
       // #282a36 lifted one rung instead, which holds both at 4.65:1.
-      surfaceRaised: "#2c2e3b",
-      surfaceSoft: "#24252f",
-      ink: "#f8f8f2",
+      "#2c2e3b", "#24252f",
+      "#f8f8f2",
       // Upstream "comment" #6272a4 is 3.03:1 on the background — a comment
       // colour doing a caption's job. Both ink tiers are that violet-grey
       // carried up its own hue until they clear the ladder rather than a
       // different colour: muted 8.58:1, faint 6.14:1.
-      inkMuted: "#c5c8db",
-      inkFaint: "#a5a9c2",
-      accent: "#bd93f9",
-      accentBright: "#ff79c6",
-    },
-    typography: { body: "system-sans", scale: "standard" },
-    layout: { density: "comfortable", corners: "rounded" },
+      "#c5c8db", "#a5a9c2",
+      "#bd93f9", "#ff79c6",
+    ),
+    typography: standardType,
+    layout: roundedLayout,
   },
   {
     themeId: "everforest",
     name: "Everforest",
     description: "Curated · warm sage and sand over soft forest grey.",
     colorScheme: "dark",
-    colors: {
+    colors: palette(
       /*
        * Everforest Dark Hard, shifted one rung down the author's own ladder.
        *
@@ -632,24 +616,19 @@ const themeDrafts: readonly ThemeManifestDraft[] = [
        * lower — bg_dim becomes the surface and bg0 the raised one — which keeps
        * every hex Everforest's own and puts --copper at 5.03:1.
        */
-      ground: "#1a1f22",
-      surface: "#1e2326",
-      surfaceRaised: "#232a2e",
-      surfaceSoft: "#1c2124",
+      "#1a1f22", "#1e2326", "#232a2e", "#1c2124",
       // Everforest's fg is a muted sand, not a near-white, so this palette sits
       // at 9.39:1 where the rest of the library runs 10.5–15:1. That is the
       // scheme's whole character and it clears AAA for body text; flattening it
       // toward white would produce something that is no longer Everforest.
-      ink: "#d3c6aa",
+      "#d3c6aa",
       // grey2 #9da9a0 is 5.97:1, below the 7:1 the middle tier owes; lifted
       // along its own hue. inkFaint is grey2 itself, which clears AA with room.
-      inkMuted: "#aebaaf",
-      inkFaint: "#9da9a0",
-      accent: "#a7c080",
-      accentBright: "#dbbc7f",
-    },
-    typography: { body: "system-sans", scale: "standard" },
-    layout: { density: "comfortable", corners: "subtle" },
+      "#aebaaf", "#9da9a0",
+      "#a7c080", "#dbbc7f",
+    ),
+    typography: standardType,
+    layout: subtleLayout,
   },
   /*
    * The two light palettes.
@@ -669,14 +648,11 @@ const themeDrafts: readonly ThemeManifestDraft[] = [
     name: "Rosé Pine Dawn",
     description: "Curated · warm ivory and rose; needs Paper mode.",
     colorScheme: "light",
-    colors: {
+    colors: palette(
       // base, and "surface"/"overlay" as the raised and recessed rungs. The
       // middle surface is interpolated between base and overlay because the
       // upstream ladder has no rung there.
-      ground: "#faf4ed",
-      surface: "#f7efe7",
-      surfaceRaised: "#fffaf3",
-      surfaceSoft: "#f2e9e1",
+      "#faf4ed", "#f7efe7", "#fffaf3", "#f2e9e1",
       /*
        * Dawn's whole ink ramp is below this product's floors, which is what
        * "low-contrast light theme" means in practice: text #575279 is 6.39:1,
@@ -686,44 +662,37 @@ const themeDrafts: readonly ThemeManifestDraft[] = [
        * a grey, so the palette still reads as Dawn and a caption is still
        * legible in daylight.
        */
-      ink: "#332e49",
-      inkMuted: "#494564",
-      inkFaint: "#5f5b73",
+      "#332e49", "#494564", "#5f5b73",
       // pine, upstream and untouched at 5.37:1.
-      accent: "#286983",
+      "#286983",
       // love #b4637a is 3.69:1 and, as the primary button's bed, would put
       // near-white ground text at 3.84:1; deepened until that pairing reads
       // 6.90:1. In a light palette the "bright" accent is the darker one —
       // the same inversion the light stylesheet makes.
-      accentBright: "#7d4256",
-    },
-    typography: { body: "system-sans", scale: "standard" },
-    layout: { density: "comfortable", corners: "rounded" },
+      "#7d4256",
+    ),
+    typography: standardType,
+    layout: roundedLayout,
   },
   {
     themeId: "modus-operandi",
     name: "Modus Operandi",
     description: "Curated · black on white at AAA; needs Paper mode.",
     colorScheme: "light",
-    colors: {
+    colors: palette(
       // Modus is the one well-known scheme designed to WCAG AAA from the
       // start, so it is the only entry here whose accents needed no lift at
       // all. It is in the library because nothing else in it is high-contrast:
       // black on white against nine soft palettes is the coverage.
-      ground: "#f7f7f7",
-      surface: "#f2f2f2",
-      surfaceRaised: "#ffffff",
-      surfaceSoft: "#e6e6e6",
-      ink: "#000000",
+      "#f7f7f7", "#f2f2f2", "#ffffff", "#e6e6e6",
+      "#000000",
       // fg-dim #595959 is 6.26:1 on this surface, just under the 7:1 the middle
       // tier owes; darkened to 7.55:1. inkFaint is a rung below it at 5.79:1 —
       // set against `surfaceSoft`, not `surface`, because the recessed surface
       // is the darkest bed a caption actually lands on and no test covers it.
-      inkMuted: "#4d4d4d",
-      inkFaint: "#5e5e5e",
-      accent: "#0031a9",
-      accentBright: "#3548cf",
-    },
+      "#4d4d4d", "#5e5e5e",
+      "#0031a9", "#3548cf",
+    ),
     // Large type, deliberately: this palette exists for legibility, and the
     // manifest's type scale is a real render input, so the option that promises
     // maximum contrast should not arrive at the same size as everything else.
@@ -735,56 +704,77 @@ const themeDrafts: readonly ThemeManifestDraft[] = [
     name: "Foundry",
     description: "Graphite surfaces with restrained brass and verdigris signals.",
     colorScheme: "dark",
-    colors: {
-      ground: "#101417",
-      surface: "#171c20",
-      surfaceRaised: "#1c2226",
-      surfaceSoft: "#14191c",
-      ink: "#ece8de",
-      inkMuted: "#b0b6b3",
-      inkFaint: "#949c99",
-      accent: "#c19a58",
-      accentBright: "#dfba72",
-    },
-    typography: { body: "system-sans", scale: "standard" },
-    layout: { density: "comfortable", corners: "subtle" },
+    colors: palette(
+      "#101417", "#171c20", "#1c2226", "#14191c",
+      "#ece8de", "#b0b6b3", "#949c99",
+      "#c19a58", "#dfba72",
+    ),
+    typography: standardType,
+    layout: subtleLayout,
   },
   {
     themeId: "verdigris",
     name: "Verdigris",
     description: "Deep spruce green with sage accents and warm paper ink.",
     colorScheme: "dark",
-    colors: {
-      ground: "#0c110f",
-      surface: "#131a15",
-      surfaceRaised: "#1b251e",
-      surfaceSoft: "#101711",
-      ink: "#e9ede3",
-      inkMuted: "#adbba9",
-      inkFaint: "#91a58b",
-      accent: "#68a37b",
-      accentBright: "#95d1a6",
-    },
-    typography: { body: "system-sans", scale: "standard" },
-    layout: { density: "comfortable", corners: "rounded" },
+    colors: palette(
+      "#0c110f", "#131a15", "#1b251e", "#101711",
+      "#e9ede3", "#adbba9", "#91a58b",
+      "#68a37b", "#95d1a6",
+    ),
+    typography: standardType,
+    layout: roundedLayout,
   },
   {
     themeId: "blue-ledger",
     name: "Blue Ledger",
     description: "Inky blue-black surfaces with blued steel and cool archival marks.",
     colorScheme: "dark",
-    colors: {
-      ground: "#0e131a",
-      surface: "#151c25",
-      surfaceRaised: "#1b2530",
-      surfaceSoft: "#111821",
-      ink: "#e9edf0",
-      inkMuted: "#a0aab3",
-      inkFaint: "#8a95a1",
-      accent: "#7895b9",
-      accentBright: "#a9c2df",
-    },
+    colors: palette(
+      "#0e131a", "#151c25", "#1b2530", "#111821",
+      "#e9edf0", "#a0aab3", "#8a95a1",
+      "#7895b9", "#a9c2df",
+    ),
     typography: { body: "system-sans", scale: "compact" },
     layout: { density: "compact", corners: "square" },
+  },
+  {
+    themeId: "aurora",
+    name: "Aurora",
+    description: "Cyan and lilac on deep ocean blue.",
+    colorScheme: "dark",
+    colors: palette(
+      "#081323", "#102032", "#192b40", "#0b192b",
+      "#eff8ff", "#b9cde4", "#94accb",
+      "#28def4", "#c3a4ff",
+    ),
+    typography: standardType,
+    layout: roundedLayout,
+  },
+  {
+    themeId: "dune",
+    name: "Dune",
+    description: "Amber and coral on dark clay.",
+    colorScheme: "dark",
+    colors: palette(
+      "#1c120f", "#281c18", "#352620", "#221713",
+      "#fff1db", "#dfc6af", "#bda38f",
+      "#ffb740", "#ff9279",
+    ),
+    typography: { body: "system-sans", scale: "large" },
+    layout: subtleLayout,
+  },
+  {
+    themeId: "nightfall",
+    name: "Nightfall",
+    description: "Dracula-inspired violet and mint on charcoal.",
+    colorScheme: "dark",
+    colors: palette(
+      "#191924", "#22222f", "#2b2c3b", "#1e1e29",
+      "#f8f8f2", "#ccc9e1", "#a9a7c6",
+      "#bd93f9", "#64f5ae",
+    ),
+    typography: standardType,
+    layout: { density: "compact", corners: "subtle" },
   },
 ];

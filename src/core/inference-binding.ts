@@ -244,7 +244,7 @@ export function assertValidSessionInferenceBinding(
     || !["oauth-pkce", "api-key", "local-none"].includes(String(record.authMethod))
     || !(version === 1
       ? ["e2ee-attestable", "provider-tls", "loopback-local"]
-      : ["provider-tls", "loopback-local"]
+      : ["provider-tls", "loopback-local", "loopback-proxy"]
     ).includes(String(record.transportBoundary))
     || !boundedBindingString(record.modelId, 512)
     || record.modelId !== model

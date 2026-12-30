@@ -27,10 +27,12 @@ test("Select all still means all when the rows arrive after the press", async ({
   });
 
   // The route is still reading the journal, and says so.
-  await expect(page.getByText("Reading journal…")).toBeVisible();
+  const refresh = page.getByRole("button", { name: "Refresh conversations" });
+  await expect(refresh).toBeDisabled();
+  await expect(refresh).toContainText("Reading");
   await page.getByRole("button", { name: "Move work" }).click();
   await expect(page.getByRole("heading", { name: "Move work in or out" })).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByText("Reading journal…")).toBeVisible();
+  await expect(refresh).toBeDisabled();
   const legend = page.locator(".work-bundle__set legend").first();
   await expect(legend).toHaveText("Conversations (0 of 0)");
 
@@ -39,6 +41,7 @@ test("Select all still means all when the rows arrive after the press", async ({
 
   // Now the read lands and the row the panel is about appears.
   await page.evaluate(() => globalThis.airshipSlowSessionListRelease());
+  await expect(refresh).toBeEnabled();
   await expect(page.locator(".work-bundle__title")).toHaveText("Only conversation");
 
   // The press meant "all", and all is what is selected.

@@ -44,7 +44,7 @@ test("sidebar, profile scope, and command palette navigation protect unsaved pro
   const cards = page.locator(".profile-card");
   await respondToDiscardPrompt(
     page,
-    () => cards.filter({ hasText: "Research" }).click(),
+    () => cards.filter({ has: page.getByTitle("Trace", { exact: true }) }).click(),
     "dismiss",
   );
   await expect(page).toHaveURL(/#profiles$/u);
@@ -54,11 +54,11 @@ test("sidebar, profile scope, and command palette navigation protect unsaved pro
   // the accepted transition is the one that actually changes the scope.
   await respondToDiscardPrompt(
     page,
-    () => cards.filter({ hasText: "Research" }).click(),
+    () => cards.filter({ has: page.getByTitle("Trace", { exact: true }) }).click(),
     "accept",
   );
   await expect(name).not.toHaveValue(draft);
-  await expect(page.locator(".profile-card.active")).toContainText("Research");
+  await expect(page.locator(".profile-card.active strong")).toHaveText("Trace");
   const researchOriginal = await name.inputValue();
   expect(researchOriginal).not.toBe(original);
   await name.fill(draft);

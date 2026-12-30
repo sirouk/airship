@@ -1,8 +1,12 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   PYODIDE_DISTRIBUTION_PINS,
+  stageRelease,
   assertPinnedPyodideDistribution,
   assertEveryStylesheetIsReferenced,
   RELEASE_BUDGETS,
@@ -87,6 +91,25 @@ import {
 } from "../extension/release-archive.mjs";
 
 describe("release gate", () => {
+  it("keeps the previous preview and manifest when a candidate fails validation", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "airship-preview-test-"));
+    const dist = join(parent, "dist");
+    try {
+      await mkdir(dist);
+      await writeFile(join(dist, "release-manifest.json"), "previous manifest");
+      await writeFile(join(dist, "index.html"), "previous page");
+      await expect(stageRelease(dist, async candidate => {
+        await mkdir(candidate);
+        await writeFile(join(candidate, "index.html"), "incomplete release");
+      })).rejects.toThrow();
+      expect(await readdir(parent)).toEqual(["dist"]);
+      expect(readFileSync(join(dist, "index.html"), "utf8")).toBe("previous page");
+      expect(readFileSync(join(dist, "release-manifest.json"), "utf8")).toBe("previous manifest");
+    } finally {
+      await rm(parent, { recursive: true, force: true });
+    }
+  });
+
   it("discloses only the embedding origin required by the WebContainer frame", () => {
     const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
     expect(html).toContain('<meta name="referrer" content="origin" />');
@@ -427,34 +450,75 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
     optionalSourceSelection: { inlinedInto: "assets/repository-admission-VdXZNZ78.js" },
   });
 
+  // Corrupt a known fixture in a copy of the real ledger. The tests exercise
+  // the full parser without making today's build weights part of the fixture.
+  const withBudget = (name, comment, rawKiB, gzipKiB) => {
+    const lines = gateSource().split("\n");
+    const index = lines.findIndex((line) => line.startsWith(`  ${name}: Object.freeze({ raw:`));
+    if (index < 0) throw new Error(`No such budget: ${name}`);
+    lines[index] = `\n${comment}\n  ${name}: Object.freeze({ raw: ${rawKiB} * 1024, gzip: ${gzipKiB} * 1024 }),`;
+    return lines.join("\n");
+  };
+  const onDemand = `  // Class 2 — on demand: opened by a user.
+  // Reviewed reading (Pages): 12,288 B raw / 4,096 B gzip.
+  // Previous reading: 12,288 B raw / 4,096 B gzip.
+  // Ceiling: raw leaves 4,096 B; gzip leaves 4,096 B.
+  // Ceiling margin: 4,096 B raw / 4,096 B gzip.`;
+  const approval = (comment = onDemand, rawKiB = 16) =>
+    withBudget("optionalApprovalDock", comment, rawKiB, 8);
+  const startup = `  // Class 1 — startup: fetched before first render.
+  // Reviewed reading (${REVIEWED_BUILD_VARIANTS.map(({ name }) => name).join(", ")}): 12,288 B raw / 3,960 B gzip.
+  // Previous reading: 12,288 B raw / 3,960 B gzip.
+  // Ceiling: 4 KiB gzip would have left 136 B.
+  // Ceiling margin: 1,024 B raw / 1,160 B gzip.`;
+  const entry = (comment = startup, gzipKiB = 5) => withBudget("entryJavaScript", comment, 13, gzipKiB);
+
   it("rejects budget comments that contradict or abandon the ceilings they justify", () => {
     const source = gateSource();
     expect(() => assertDocumentedBudgetMeasurements(source)).not.toThrow();
-
-    /*
-     * Enforcement is no longer opt-in. It named sixteen of fifty-nine budgets,
-     * and an auditor raised a ceiling from 24 KiB to 64 KiB on a 12.5 KiB pack
-     * with a green gate because the name was not on the list.
-     */
     expect(MEASUREMENT_JUSTIFIED_BUDGETS).toEqual(Object.keys(RELEASE_BUDGETS));
-    expect(MEASUREMENT_JUSTIFIED_BUDGETS.length).toBe(59);
-    for (const name of Object.keys(RELEASE_BUDGETS)) {
-      expect(MEASUREMENT_JUSTIFIED_BUDGETS, name).toContain(name);
-    }
+    expect(() => assertDocumentedBudgetMeasurements(approval())).not.toThrow();
+    expect(() => assertDocumentedBudgetMeasurements(entry())).not.toThrow();
 
-    // A figure the ceiling beside it would reject describes a build nobody shipped.
-    expect(() => assertDocumentedBudgetMeasurements(
-      source.replace("Reviewed reading (Docker defaults): 12,837 B raw / 4,576 B gzip.", "Reviewed reading (Docker defaults): 912,837 B raw / 4,576 B gzip."),
-    )).toThrow(/optionalApprovalDock: its reviewed reading of 912,837 B raw is above the 17\.00 KiB raw ceiling/u);
+    expect(() => assertDocumentedBudgetMeasurements(approval(onDemand.replace("12,288", "912,288"))))
+      .toThrow(/optionalApprovalDock: its reviewed reading of 912,288 B raw is above the 16\.00 KiB raw ceiling/u);
 
     // …and a raise cannot be laundered by deleting the number it contradicts.
     expect(() => assertDocumentedBudgetMeasurements(source.replaceAll("Reviewed reading (", "Earlier reading (")))
       .toThrow(/optionalApprovalDock: its comment records no "Reviewed reading/u);
 
-    // A reading nobody can rebuild is a number, not a measurement.
-    expect(() => assertDocumentedBudgetMeasurements(
-      source.replace("Reviewed reading (Docker defaults): 12,837 B raw / 4,576 B gzip.", "Reviewed reading (my laptop): 12,837 B raw / 4,576 B gzip."),
-    )).toThrow(/optionalApprovalDock: its comment attributes a reading to my laptop, which is not a reviewed build variant/u);
+    expect(() => assertDocumentedBudgetMeasurements(approval(onDemand.replace("(Pages)", "(my laptop)"))))
+      .toThrow(/optionalApprovalDock: its comment attributes a reading to my laptop, which is not a reviewed build variant/u);
+  });
+
+  it("checks every documented raw and gzip ceiling margin", () => {
+    const source = gateSource();
+    const entries = parseDocumentedBudgets(source).filter((entry) => entry.readings.length > 0);
+    expect(entries).toHaveLength(58); // every budget but the inlinable source-selection module
+    for (const entry of entries) {
+      const largest = Object.fromEntries(["raw", "gzip"].map((role) => [
+        role,
+        entry.readings.reduce((most, reading) => Math.max(most, reading[role]), 0),
+      ]));
+      const exact = {
+        raw: entry.budget.raw - largest.raw,
+        gzip: entry.budget.gzip - largest.gzip,
+      };
+      expect(entry.margins, entry.name).toEqual([exact]);
+      if (entry.currentCeilingMarginClaims.length > 0) {
+        expect(entry.currentCeilingMarginClaims, entry.name).toEqual([exact.raw, exact.gzip]);
+      }
+    }
+
+    const staleLabel = approval(onDemand.replace("Ceiling margin: 4,096 B raw / 4,096", "Ceiling margin: 4,095 B raw / 4,095"));
+    expect(() => assertDocumentedBudgetMeasurements(staleLabel))
+      .toThrow(/optionalApprovalDock: its comment records a 4,095 B raw ceiling margin, but .* 4,096 B/u);
+    expect(() => assertDocumentedBudgetMeasurements(staleLabel))
+      .toThrow(/optionalApprovalDock: its comment records a 4,095 B gzip ceiling margin, but .* 4,096 B/u);
+
+    const staleProse = approval(onDemand.replace("raw leaves 4,096 B", "raw leaves 4,095 B"));
+    expect(() => assertDocumentedBudgetMeasurements(staleProse))
+      .toThrow(/optionalApprovalDock: its current Ceiling prose says the raw margin leaves 4,095 B, but .* 4,096 B/u);
   });
 
   /*
@@ -475,39 +539,21 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
       "serviceWorker",
     ]);
 
-    expect(() => assertDocumentedBudgetMeasurements(source.replace("Class 1 — startup: the one module a browser", "Class 2 — on demand: the one module a browser")))
+    expect(() => assertDocumentedBudgetMeasurements(entry(startup.replace("Class 1 — startup", "Class 2 — on demand"))))
       .toThrow(/entryJavaScript: its comment declares Class 2, but RELEASE_BUDGET_CLASSES puts it in Class 1/u);
-    expect(() => assertDocumentedBudgetMeasurements(source.replace("Class 2 — on demand: fetched as the shell mounts", "Fetched as the shell mounts")))
+    expect(() => assertDocumentedBudgetMeasurements(approval(onDemand.replace("Class 2 — on demand", ""))))
       .toThrow(/optionalApprovalDock: its comment does not say which class it is in/u);
 
-    /*
-     * The deployment shape this repository's own Pages workflow publishes — a
-     * sub-path and a client ID — was measured by nobody, and nothing could
-     * notice because no list said what a full set of variants was.
-     */
     expect(REVIEWED_BUILD_VARIANTS.map((variant) => variant.name)).toContain("Pages Google-Drive-configured");
     for (const variant of REVIEWED_BUILD_VARIANTS) {
       expect(variant.environment, variant.name).toContain("npm run build:static");
     }
-    const droppedFromEntry = source.replace(
-      "Reviewed reading (Pages Google-Drive-configured): 385,478 B raw / 119,733 B gzip.\n",
-      "",
-    );
-    expect(droppedFromEntry).not.toBe(source);
-    expect(() => assertDocumentedBudgetMeasurements(droppedFromEntry))
+    const missing = entry(startup.replace(", Pages Google-Drive-configured", ""));
+    expect(() => assertDocumentedBudgetMeasurements(missing))
       .toThrow(/entryJavaScript: Class 1, so every reviewed variant must be recorded; missing Pages Google-Drive-configured/u);
 
-    // Class 2 needs one attributable reading, not all five. Prove the rule on a
-    // copy while the real release ledger keeps all five reviewed measurements.
-    const oneApprovalDockReading = source
-      .replace("  // Reviewed reading (Pages Google-Drive-configured): 12,837 B raw / 4,575 B gzip.\n", "")
-      .replace("  // Reviewed reading (Google-Drive-configured): 12,837 B raw / 4,575 B gzip.\n", "")
-      .replace("  // Reviewed reading (Pages): 12,837 B raw / 4,573 B gzip.\n", "")
-      .replace("  // Reviewed reading (canonical config-free): 12,837 B raw / 4,573 B gzip.\n", "");
-    const approvalDock = parseDocumentedBudgets(oneApprovalDockReading)
-      .find((entry) => entry.name === "optionalApprovalDock");
-    expect(approvalDock.readings).toHaveLength(1);
-    expect(() => assertDocumentedBudgetMeasurements(oneApprovalDockReading)).not.toThrow();
+    // One attributable reading suffices for a Class 2 budget.
+    expect(() => assertDocumentedBudgetMeasurements(approval())).not.toThrow();
   });
 
   /*
@@ -517,40 +563,14 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
    * KiB raise a green gate once accepted.
    */
   it("keeps Class 1 tight and refuses a Class 2 ceiling outside its headroom band", () => {
-    const source = gateSource();
-    const raised = source.replace(
-      "  entryJavaScript: Object.freeze({ raw: 378 * 1024, gzip: 118 * 1024 }),",
-      "  entryJavaScript: Object.freeze({ raw: 378 * 1024, gzip: 119 * 1024 }),",
-    );
-    expect(raised).not.toBe(source);
-    expect(() => assertDocumentedBudgetMeasurements(raised))
-      .toThrow(/entryJavaScript: the 119\.00 KiB gzip ceiling is above the smallest whole-KiB step/u);
+    expect(() => assertDocumentedBudgetMeasurements(entry(startup, 6)))
+      .toThrow(/entryJavaScript: the 6\.00 KiB gzip ceiling is above the smallest whole-KiB step/u);
+    expect(() => assertDocumentedBudgetMeasurements(entry(startup.replace("136 B", "999 B"))))
+      .toThrow(/entryJavaScript: .* record the matching tripwire arithmetic "4 KiB gzip would have left 136 B"/u);
 
-    /*
-     * Remove the arithmetic that pays for the step this file does take. The
-     * entry chunk used to be the example and stopped being one: its readings
-     * crossed the 117 KiB gzip line, so 118 KiB is now the smallest step that
-     * clears them and no further step is bought. The service worker still buys
-     * its gzip step this way — 4 KiB would have left 362 B, under the width of
-     * the compressor itself — and its comment states that arithmetic once, so
-     * removing the sentence really does remove the claim.
-     */
-    const untripped = source.replace("4 KiB gzip would have left 362 B", "4 KiB gzip would have left 999 B");
-    expect(untripped).not.toBe(source);
-    expect(() => assertDocumentedBudgetMeasurements(untripped))
-      .toThrow(/serviceWorker: .* record the matching tripwire arithmetic "4 KiB gzip would have left 362 B"/u);
-
-    for (const [ceiling, expected] of [
-      ["raw: 64 * 1024", /optionalApprovalDock: the 64\.00 KiB raw ceiling is outside the Class 2 headroom band/u],
-      ["raw: 24 * 1024", /optionalApprovalDock: the 24\.00 KiB raw ceiling is outside the Class 2 headroom band/u],
-      ["raw: 13 * 1024", /optionalApprovalDock: the 13\.00 KiB raw ceiling is outside the Class 2 headroom band/u],
-    ]) {
-      const moved = source.replace(
-        "  optionalApprovalDock: Object.freeze({ raw: 17 * 1024, gzip: 9 * 1024 }),",
-        `  optionalApprovalDock: Object.freeze({ ${ceiling}, gzip: 9 * 1024 }),`,
-      );
-      expect(moved, ceiling).not.toBe(source);
-      expect(() => assertDocumentedBudgetMeasurements(moved), ceiling).toThrow(expected);
+    for (const ceiling of [64, 24, 13]) {
+      expect(() => assertDocumentedBudgetMeasurements(approval(onDemand, ceiling)), String(ceiling))
+        .toThrow(/optionalApprovalDock: the .* raw ceiling is outside the Class 2 headroom band/u);
     }
   });
 
@@ -561,19 +581,18 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
    */
   it("refuses a gzip ceiling closer to its artifact than a compressor change moves", () => {
     const source = gateSource();
-    const shaved = source.replace(
-      "  optionalSessionManifest: Object.freeze({ raw: 10 * 1024, gzip: 7 * 1024 }),",
-      "  optionalSessionManifest: Object.freeze({ raw: 10 * 1024, gzip: 3 * 1024 }),",
-    );
-    expect(shaved).not.toBe(source);
+    const shaved = entry(startup, 4);
     expect(() => assertDocumentedBudgetMeasurements(shaved))
-      .toThrow(/optionalSessionManifest: the gzip ceiling leaves the reviewed reading only 35 B, under the 512 B a compressor change moves/u);
+      .toThrow(/entryJavaScript: the gzip ceiling leaves the reviewed reading only 136 B, under the 512 B a compressor change moves/u);
 
     const recorded = asBuilt(source);
     expect(() => assertDocumentedMeasurementsMatchBuild(source, recorded)).not.toThrow();
     expect(() => assertDocumentedMeasurementsMatchBuild(source, {
       ...recorded,
-      optionalSessionManifest: { raw: 5831, gzip: 7168 - 300 },
+      optionalSessionManifest: {
+        raw: recorded.optionalSessionManifest.raw,
+        gzip: RELEASE_BUDGETS.optionalSessionManifest.gzip - 300,
+      },
     })).toThrow(/optionalSessionManifest: the gzip ceiling leaves this build only 300 B, under the 512 B/u);
   });
 
@@ -581,62 +600,32 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
    * What a ceiling never told anybody: which change spent the headroom.
    */
   it("refuses a reading that jumped without a sentence naming what was added", () => {
-    const source = gateSource();
-    const grown = source
-      .replace(
-        "// Reviewed reading (Docker defaults): 12,837 B raw / 4,576 B gzip.",
-        "// Reviewed reading (Docker defaults): 16,837 B raw / 4,576 B gzip.",
-      )
-      .replace(
-        "  optionalApprovalDock: Object.freeze({ raw: 17 * 1024, gzip: 9 * 1024 }),",
-        "  optionalApprovalDock: Object.freeze({ raw: 21 * 1024, gzip: 9 * 1024 }),",
-      );
-    expect(grown).not.toBe(source);
-    expect(() => assertDocumentedBudgetMeasurements(grown))
-      .toThrow(/optionalApprovalDock: this reading is 4,000 B raw above the previous one, past the 3,209 B growth alarm\. Say what was added, as "Grew 4,000 B raw in one change: <what>\."/u);
+    const source = approval();
+    const grown = onDemand.replace("12,288", "16,384")
+      .replace("raw leaves 4,096", "raw leaves 5,120")
+      .replace("Ceiling margin: 4,096", "Ceiling margin: 5,120");
+    expect(() => assertDocumentedBudgetMeasurements(approval(grown, 21)))
+      .toThrow(/optionalApprovalDock: this reading is 4,096 B raw above the previous one, past the 3,072 B growth alarm/u);
 
-    // One sentence, and it has to state the bytes it is explaining.
-    const wrongFigure = grown.replace(
-      "// Previous reading: 12,837 B raw / 4,576 B gzip.",
-      "// Previous reading: 12,837 B raw / 4,576 B gzip. Grew 400 B raw in one change: a second decision row and the line that names it.",
-    );
-    expect(() => assertDocumentedBudgetMeasurements(wrongFigure)).toThrow(/past the 3,209 B growth alarm/u);
-    const declared = grown.replace(
-      "// Previous reading: 12,837 B raw / 4,576 B gzip.",
-      "// Previous reading: 12,837 B raw / 4,576 B gzip. Grew 4,000 B raw in one change: a second decision row and the line that names it.",
-    );
-    expect(() => assertDocumentedBudgetMeasurements(declared)).not.toThrow();
-
-    // And the ledger cannot be silenced by deleting the line it compares with.
-    const forgotten = source.replace("// Previous reading: 12,837 B raw / 4,576 B gzip.", "//");
-    expect(forgotten).not.toBe(source);
-    expect(() => assertDocumentedBudgetMeasurements(forgotten))
+    const explained = (bytes) => approval(`${grown}\n  // Grew ${bytes} B raw in one change: a second decision row and its label.`, 21);
+    expect(() => assertDocumentedBudgetMeasurements(explained("400"))).toThrow(/past the 3,072 B growth alarm/u);
+    expect(() => assertDocumentedBudgetMeasurements(explained("4,096"))).not.toThrow();
+    expect(() => assertDocumentedBudgetMeasurements(approval(onDemand.replace("Previous reading:", "Earlier reading:"))))
       .toThrow(/optionalApprovalDock: its comment records no "Previous reading:" line/u);
 
-    // The build side names it too, before the reading has been re-taken at all.
     const recorded = asBuilt(source);
     expect(() => assertDocumentedMeasurementsMatchBuild(source, {
       ...recorded,
-      optionalApprovalDock: { raw: 12837 + 5000, gzip: 4576 },
+      optionalApprovalDock: { raw: recorded.optionalApprovalDock.raw + 5000, gzip: recorded.optionalApprovalDock.gzip },
     })).toThrow(/optionalApprovalDock: .* Re-take the reading, and say what added 5,000 B raw/u);
   });
 
-  it("reads a budget justified in a block comment, not only a slash-slash one", () => {
-    const source = gateSource();
-    const entries = parseDocumentedBudgets(source);
-    // `optionalConfirmDialog` is documented in block form and states its class.
-    const blockDocumented = entries.find((entry) => entry.name === "optionalConfirmDialog");
-    expect(blockDocumented.declaredClass).toBe(2);
-    expect(blockDocumented.readings.length).toBeGreaterThan(0);
-    // …and it is held to the same rule as the slash-slash ones now that it is read.
-    expect(() => assertDocumentedBudgetMeasurements(source.replace("Weighed 1,010 B raw / 594 B gzip", "Measured 91,010 B raw / 594 B gzip")))
-      .toThrow(/optionalConfirmDialog: its comment records 91,010 B raw, above the 6\.00 KiB raw ceiling/u);
-
-    // A comment may still quote another surface's figure — several exist
-    // *because* the entry chunk breached its own ceiling, and saying so is the
-    // justification.
-    const overlays = entries.find((entry) => entry.name === "optionalShellOverlays");
-    expect(overlays.prose).toContain("110.54 KiB gzip");
+  it("reads the same budget claims in a block comment and in slash-slash comments", () => {
+    const asBlock = (claim) => withBudget("optionalConfirmDialog",
+      `  /*\n   * ${claim}\n${onDemand.replaceAll("  //", "   *")}\n   */`, 16, 8);
+    expect(() => assertDocumentedBudgetMeasurements(asBlock("The entry was 110.54 KiB gzip."))).not.toThrow();
+    expect(() => assertDocumentedBudgetMeasurements(asBlock("Measured 91,010 B raw / 594 B gzip.")))
+      .toThrow(/optionalConfirmDialog: its comment records 91,010 B raw, above the 16\.00 KiB raw ceiling/u);
   });
 
   /*
@@ -644,6 +633,33 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
    * thing a stale-high figure keeps satisfying. This is the pass that sees the
    * artifact, and it now sees every budget rather than sixteen of them.
    */
+  it("uses the actual GitHub chunk to select the right source and aggregate readings without extra size allowance", () => {
+    const source = gateSource();
+    const affected = ["optionalSourceControl", "firstPartyJavaScriptAndWorkers", "totalJavaScriptAndWorkers"];
+    const budgets = parseDocumentedBudgets(source).filter(({ name }) => affected.includes(name));
+    for (const configured of [false, true]) {
+      const paths = ["assets/sources-view-Ab12.js"];
+      if (configured) paths.push("assets/github-session-Xy34.js");
+      const measurements = asBuilt(source);
+      for (const { name, readings } of budgets) {
+        const matching = readings.filter(({ variants }) => variants.includes("GitHub-App-configured") === configured);
+        measurements[name] = {
+          raw: Math.max(...matching.map(({ raw }) => raw)),
+          gzip: Math.max(...matching.map(({ gzip }) => gzip)),
+        };
+      }
+      measurements.optionalSourceControl.paths = paths;
+      expect(() => assertDocumentedMeasurementsMatchBuild(source, measurements)).not.toThrow();
+      for (const name of affected) {
+        const reading = measurements[name];
+        expect(() => assertDocumentedMeasurementsMatchBuild(source, {
+          ...measurements,
+          [name]: { ...reading, raw: reading.raw + 769 },
+        })).toThrow(`${name}: its comment records at most`);
+      }
+    }
+  });
+
   it("refuses a recorded reading the build contradicts, in both directions", () => {
     const source = gateSource();
     expect(Object.keys(asRecorded(source))).toHaveLength(58); // every budget but the inlinable one
@@ -697,26 +713,31 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
    * the budget was not on the opt-in list.
    */
   it("refuses a superseded figure that is still phrased as a measurement", () => {
-    const source = gateSource();
-    const recorded = asBuilt(source);
-    const revived = source.replace(
-      "// Re-weighed at 240,348 B raw / 72,441 B gzip after legacy execution was",
-      "// Re-measured at 240,348 B raw / 72,441 B gzip after legacy execution was",
-    );
-    expect(revived).not.toBe(source);
-    expect(() => assertDocumentedMeasurementsMatchBuild(revived, recorded))
-      .toThrow(/optionalPrimePack: a sentence still phrased as a measurement states 240,348 B raw, which is neither this build .* nor any reviewed reading it records/u);
+    const recorded = asBuilt(approval());
+    const claim = (raw) => approval(`${onDemand}\n  // Measured ${raw} B raw / 4,096 B gzip.`);
+    expect(() => assertDocumentedMeasurementsMatchBuild(claim("13,057"), recorded))
+      .toThrow(/optionalApprovalDock: a sentence still phrased as a measurement states 13,057 B raw/u);
+    expect(() => assertDocumentedMeasurementsMatchBuild(claim("11,519"), recorded))
+      .toThrow(/optionalApprovalDock: the largest figure its prose still presents as a measurement is 11,519 B raw/u);
+  });
 
-    // The other direction: prose that still claims to measure a smaller chunk.
-    const understated = source.replace(
-      "* Weighed 1,010 B raw / 594 B gzip",
-      "* Measured 1,010 B raw / 594 B gzip",
-    );
-    expect(understated).not.toBe(source);
-    expect(() => assertDocumentedMeasurementsMatchBuild(understated, {
-      ...recorded,
-      optionalConfirmDialog: { raw: 1010 + 769, gzip: 594 },
-    })).toThrow(/optionalConfirmDialog: the largest figure its prose still presents as a measurement is 1,010 B raw/u);
+  it("classifies on-demand engines, providers and vaults without permitting HTML preloads", () => {
+    const families = [
+      [isOptionalAgentRuntimePath, ["inference-retry", "nodecode-browser", "tool-surface"]],
+      [isOptionalInferenceProviderPath, ["abortable", "chutes-e2ee", "venice-e2ee", "chatgpt-plan", "intel-tdx"]],
+      [isOptionalLocalDeviceVaultPath, ["vault-passkey", "passkey", "google-drive-workspace"]],
+      [isDeferredCapabilityPackPath, ["voice", "profile-manager-view", "context-menu"]],
+    ];
+    for (const [owns, stems] of families) {
+      for (const stem of stems) {
+        const path = `assets/${stem}-B_42.js`;
+        expect(families.filter(([match]) => match(path)).map(([match]) => match), path).toEqual([owns]);
+        expect(owns(`assets/${stem}.js`), path).toBe(false);
+        expect(() => assertOptionalPacksAreNotPreloaded(
+          `<link rel="modulepreload" href="/airship/${path}">`,
+        )).toThrow(/must not preload/iu);
+      }
+    }
   });
 
   it("classifies only the current deferred route, download, and semantic stems", () => {
@@ -747,6 +768,29 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
       ["assets/request-state-A.js", "assets/turn-recovery.js"],
       required,
     )).toThrow(/Request failure chunks do not match the required stems/u);
+  });
+
+  it("checks provider WASM filenames separately from JavaScript and requires both artifacts", () => {
+    const stems = ["dcap-qvl-web_bg", "chutes_e2ee_wasm_bg"];
+    const paths = stems.map((stem) => `assets/${stem}-B_42.wasm`);
+    const check = (observed) => assertExactChunkStems("Provider WebAssembly", observed, stems, "wasm");
+    expect(() => check(paths)).not.toThrow();
+    expect(() => check([paths[0], paths[0]])).toThrow(/required stems/u);
+    expect(() => check([paths[0], paths[1].replace(".wasm", ".js")])).toThrow(/required stems/u);
+    expect(() => check([...paths, "assets/unknown-B_42.wasm"])).toThrow(/required stems/u);
+  });
+
+  it("keeps deploy defaults distinct from absent variables and uses synthetic public client IDs", () => {
+    const variants = Object.fromEntries(REVIEWED_BUILD_VARIANTS.map(({ name, variables }) => [name, variables]));
+    expect(variants["canonical config-free"]).toEqual({});
+    expect(variants["Docker defaults"].VITE_GOOGLE_CLIENT_ID).toBe("");
+    expect(variants.Pages).not.toHaveProperty("VITE_GOOGLE_CLIENT_ID");
+    expect(variants["Google-Drive-configured"].VITE_GOOGLE_CLIENT_ID).toHaveLength(72);
+    expect(variants["GitHub-App-configured"].VITE_GITHUB_APP_CLIENT_ID).toMatch(/^Iv1\.[a-z0-9]{16}$/u);
+    expect(variants["Pages Google-Drive-configured"]).toEqual({
+      ...variants["Google-Drive-configured"],
+      AIRSHIP_PUBLIC_BASE_PATH: "/airship/",
+    });
   });
 
   /*
@@ -906,10 +950,15 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
     expect(isOptionalContextPolicyPath("assets/context-selection-Ab_12-CD.js")).toBe(false);
     expect(isOptionalAgentToolsPath("assets/tool-bundle-Ab_12-CD.js")).toBe(true);
     expect(isOptionalAgentToolsPath("assets/client-context-runtime-Ab_12-CD.js")).toBe(true);
+    expect(isOptionalAgentToolsPath("assets/semantic-browser-provider-Ab_12-CD.js")).toBe(true);
+    expect(isOptionalAgentToolsPath("assets/semantic-browser-provider-Ab_12-CD.css")).toBe(false);
     expect(isOptionalAgentToolsPath("assets/context-selection-Ab_12-CD.js")).toBe(true);
     expect(isOptionalAgentToolsPath("assets/repository-admission-Ab_12-CD.js")).toBe(true);
     expect(isOptionalAgentToolsPath("assets/tools-Ab_12-CD.js")).toBe(false);
     expect(isOptionalWorkspaceWorkbenchPath("assets/editor-view-Ab_12-CD.js")).toBe(true);
+    expect(isOptionalWorkspaceWorkbenchPath("assets/editor-location-Ab_12-CD.js")).toBe(true);
+    expect(isOptionalWorkspaceWorkbenchPath("assets/source-peek-Ab_12-CD.js")).toBe(true);
+    expect(isOptionalWorkspaceWorkbenchPath("assets/source-peek-Ab_12-CD.css")).toBe(false);
     expect(isOptionalWorkspaceWorkbenchPath("assets/workspace-tree-Ab_12-CD.js")).toBe(false);
     expect(isOptionalWorkspaceBindingPath("assets/workspace-binding-Ab_12-CD.js")).toBe(true);
     expect(isOptionalWorkspaceBindingPath("assets/workspace-bind-Ab_12-CD.js")).toBe(false);
@@ -918,6 +967,7 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
     expect(isOptionalRequestFailurePath("assets/request-state-Ab_12-CD.js")).toBe(true);
     expect(isOptionalRequestFailurePath("assets/request-status-Ab_12-CD.js")).toBe(false);
     expect(isOptionalSourceControlPath("assets/sources-view-Ab_12-CD.js")).toBe(true);
+    expect(isOptionalSourceControlPath("assets/github-session-Ab_12-CD.js")).toBe(true);
     expect(isOptionalSourceControlPath("assets/source-tree-Ab_12-CD.js")).toBe(false);
     expect(isOptionalSourceSelectionPath("assets/source-selection-Ab_12-CD.js")).toBe(true);
     expect(isOptionalSourceSelectionPath("assets/source-select-Ab_12-CD.js")).toBe(false);
@@ -1020,7 +1070,12 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
       '<link rel="modulepreload" href="/assets/tool-bundle-Ab12.js">',
     )).toThrow(/must not preload/iu);
     expect(() => assertOptionalPacksAreNotPreloaded(
+      '<link rel="modulepreload" href="/airship/assets/semantic-browser-provider-Ab12.js">',
+    )).toThrow(/must not preload/iu);
+    expect(() => assertOptionalPacksAreNotPreloaded(
       '<link rel="modulepreload" href="/assets/editor-view-Ab12.js">',
+      '<link rel="modulepreload" href="/assets/editor-location-Ab12.js">',
+      '<link rel="modulepreload" href="/assets/source-peek-Ab12.js">',
     )).toThrow(/must not preload/iu);
     expect(() => assertOptionalPacksAreNotPreloaded(
       '<link rel="modulepreload" href="/assets/workspace-binding-Ab12.js">',
@@ -1030,6 +1085,7 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
     )).toThrow(/must not preload/iu);
     expect(() => assertOptionalPacksAreNotPreloaded(
       '<link rel="modulepreload" href="/assets/sources-view-Ab12.js">',
+      '<link rel="modulepreload" href="/assets/github-session-Ab12.js">',
     )).toThrow(/must not preload/iu);
     expect(() => assertOptionalPacksAreNotPreloaded(
       '<link rel="modulepreload" href="/assets/source-selection-Ab12.js">',
@@ -1236,10 +1292,10 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
     expect(() => assertReleaseGateDocumentationMirrors(wrongTier))
       .toThrow(/"Optional approval dock" tier: the table says 1, the class is 2/u);
 
-    const wrongCeiling = doc.replace("| Optional approval dock | 2 | 17 KiB |", "| Optional approval dock | 2 | 64 KiB |");
+    const wrongCeiling = doc.replace(/\| Optional approval dock \| 2 \| \d+ KiB \|/u, "| Optional approval dock | 2 | 64 KiB |");
     expect(wrongCeiling).not.toBe(doc);
     expect(() => assertReleaseGateDocumentationMirrors(wrongCeiling))
-      .toThrow(/"Optional approval dock" raw: the table says 64\.00 KiB for optionalApprovalDock, the ceiling is 17\.00 KiB/u);
+      .toThrow(/"Optional approval dock" raw: the table says 64\.00 KiB for optionalApprovalDock, the ceiling is/u);
 
     const noTierColumn = doc.replace("| Class | Tier | Raw ceiling | Gzip ceiling |", "| Class | Raw ceiling | Gzip ceiling |");
     expect(() => assertReleaseGateDocumentationMirrors(noTierColumn))

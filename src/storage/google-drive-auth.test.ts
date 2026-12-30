@@ -221,7 +221,10 @@ describe("browser-only Google account authorization", () => {
     }, Date.now() - 3_600_000);
     await expect(provider.getAccessToken()).rejects.toBeInstanceOf(GoogleDriveAuthorizationRequiredError);
 
-    const pending = authorizer.reauthorize();
+    const identify = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({ sub: "original-account", email: "renamed@airship.test" }),
+    );
+    const pending = authorizer.reauthorize("original-account");
     expect(prompts).toEqual([""]);
     callbacks[0]?.({
       access_token: "replacement-google-token",
@@ -229,9 +232,42 @@ describe("browser-only Google account authorization", () => {
       scope: GOOGLE_ACCOUNT_SCOPES.join(" "),
     });
 
-    await expect(pending).resolves.toMatchObject({ accessToken: "replacement-google-token" });
+    try {
+      await expect(pending).resolves.toMatchObject({ accessToken: "replacement-google-token" });
+      expect(identify).toHaveBeenCalledOnce();
+    } finally { identify.mockRestore(); }
     await expect(provider.getAccessToken()).resolves.toMatchObject({ accessToken: "replacement-google-token" });
     expect(clients).toBe(1);
+  });
+
+  it.each(["different account", "disconnect"])("keeps a renewal out of the active store during identity verification: %s", async (scenario) => {
+    const provider = new MemoryOnlyGoogleAccessTokenProvider();
+    provider.replace({ accessToken: "original-test-grant", expiresInSeconds: 3_600, grantedScopes: GOOGLE_ACCOUNT_SCOPES });
+    let finish!: (response: Response) => void;
+    const identify = vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const authorizer = new GoogleIdentityServicesAuthorizer(
+      "123456789012-airship.apps.googleusercontent.com",
+      provider,
+      async () => ({ accounts: { oauth2: { initTokenClient: (options) => {
+        expect(options.login_hint).toBe("original-account");
+        expect(options.include_granted_scopes).toBe(false);
+        return { requestAccessToken: () => options.callback({
+          access_token: "unconfirmed-test-grant", expires_in: 3_600, scope: GOOGLE_ACCOUNT_SCOPES.join(" "),
+        }) };
+      } } } }),
+    );
+    try {
+      await authorizer.prepare();
+      const renewal = authorizer.reauthorize("original-account");
+      const declined = expect(renewal).rejects.toThrow(scenario === "disconnect" ? /cleared/ : /different Google account/);
+      await expect(provider.getAccessToken()).resolves.toMatchObject({ accessToken: "original-test-grant" });
+      expect(identify).toHaveBeenCalledOnce();
+      if (scenario === "disconnect") authorizer.reset();
+      finish(Response.json({ sub: scenario === "disconnect" ? "original-account" : "another-account", email: "same@airship.test" }));
+      await declined;
+      if (scenario === "disconnect") await expect(provider.getAccessToken()).rejects.toThrow(/authorization is required/);
+      else await expect(provider.getAccessToken()).resolves.toMatchObject({ accessToken: "original-test-grant" });
+    } finally { identify.mockRestore(); }
   });
 
   it("clears a synchronously blocked popup attempt so an explicit retry can succeed", async () => {
@@ -318,6 +354,17 @@ describe("browser-only Google account authorization", () => {
     const provider = new MemoryOnlyGoogleAccessTokenProvider();
     expect(() => provider.replace({ accessToken: "temporary-google-token", expiresInSeconds: 3_600, grantedScopes: ["openid", "email", "profile"] }))
       .toThrow("Drive file scope");
+  });
+
+  it("recognizes Google's exact UserInfo scope URLs without widening drive.file", async () => {
+    const provider = new MemoryOnlyGoogleAccessTokenProvider();
+    const identity = ["openid", "https://www.googleapis.com/auth/userinfo.email", "https://www.googleapis.com/auth/userinfo.profile"];
+    const grant = { accessToken: "synthetic-google-grant", expiresInSeconds: 3_600 };
+    expect(() => provider.replace({ ...grant, grantedScopes: [...identity, "https://www.googleapis.com/auth/drive"] }))
+      .toThrow("Drive file scope");
+    provider.replace({ ...grant, grantedScopes: [...identity, GOOGLE_DRIVE_FILE_SCOPE] });
+    await expect(readGoogleAccountIdentity(provider, undefined, async () =>
+      Response.json({ sub: "subject-1234", email: "pilot@example.test" }))).resolves.toMatchObject({ subject: "subject-1234" });
   });
 
   it("rejects an oversized chunked account response before parsing it", async () => {

@@ -2,6 +2,7 @@
 # the image; sending them from the host wastes time and can leak local state.
 node_modules
 dist
+.airship-build-*
 extension/build
 public/extension/releases
 .git

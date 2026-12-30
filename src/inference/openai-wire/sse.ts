@@ -27,7 +27,6 @@ export class BoundedSseParser {
       chunk = chunk.replace(/^\uFEFF/, "");
     }
     this.buffer += chunk;
-    if (this.buffer.length + this.eventChars > this.maxEventChars) this.limitExceeded();
 
     const messages: SseMessage[] = [];
     let cursor = 0;
@@ -39,12 +38,19 @@ export class BoundedSseParser {
       this.processLine(line, messages);
     }
     this.buffer = this.buffer.slice(cursor);
+    if (this.buffer.length + this.eventChars > this.maxEventChars) this.limitExceeded();
 
     if (final) {
       if (this.buffer.endsWith("\r")) this.processLine(this.buffer.slice(0, -1), messages);
-      else if (this.buffer) this.processLine(this.buffer, messages);
+      // EOF does not dispatch a pending SSE event. Treat loss of the empty
+      // delimiter as truncation even if the partial line happens to be JSON.
+      else if (this.buffer && !this.buffer.startsWith(":")) {
+        throw new OpenAiWireError("sse-truncated", "Stream ended in an event line.");
+      }
       this.buffer = "";
-      this.dispatch(messages);
+      if (this.dataLines.length || this.eventName) {
+        throw new OpenAiWireError("sse-truncated", "Stream ended before its event delimiter.");
+      }
     }
     return messages;
   }

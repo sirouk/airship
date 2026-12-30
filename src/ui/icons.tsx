@@ -2,6 +2,8 @@ import type { JSX } from "preact";
 
 export type IconName =
   | "airship"
+  | "mic"
+  | "waveform"
   | "chat"
   | "sessions"
   | "workspace"
@@ -33,7 +35,9 @@ export type IconName =
   | "storage-ephemeral";
 
 const paths: Record<IconName, JSX.Element> = {
-  airship: <path d="M6.5 12h11M12 6.5V12" />,
+  airship: <g><ellipse cx="12" cy="10" rx="10.5" ry="5.45"/><path d="M3.2 9.6Q12 5.8 20.8 9.6M9 15.4l.8 3.3h4.4l.8-3.3"/></g>,
+  mic: <g><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></g>,
+  waveform: <path d="M3 10v4m4.5-9v14M12 2v20m4.5-15v10M21 9v6" />,
   chat: <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v7a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.7A2.5 2.5 0 0 1 4 12.5z" />,
   sessions: <path d="M6 4h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4 3v-3H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm2 4h8M8 11h5M3 8H2v9a2 2 0 0 0 2 2" />,
   workspace: <path d="M3.5 6.5h7l2-2h8v15h-17zM3.5 9.5h17" />,

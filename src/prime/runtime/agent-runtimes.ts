@@ -3,8 +3,9 @@
  *
  * Two surfaces must never disagree about which engine owns a session: the
  * turn gate in `src/load-agent-runtime.ts`, which routes each turn onto an
- * engine, and whatever is rendered beside a conversation's title. Any
- * `prime.*` record pins the session to Prime, Airship turn-protocol records
+ * engine, and whatever is rendered beside a conversation's title. An explicit
+ * Nodecode marker pins Nodecode; otherwise any `prime.*` record pins Prime.
+ * Remaining Airship turn-protocol records
  * pin it to airship-core, and a journal with neither is unclaimed land that
  * runs the gate's unpinned selection. This module reads that same rule rather
  * than restating it. It also reports which record class carried the pin and
@@ -12,7 +13,7 @@
  * switch engines inside this history.
  */
 
-import { sessionRuntimeKind } from "../../load-agent-runtime";
+import { DEFAULT_AGENT_RUNTIME, sessionRuntimeKind, type AgentRuntimeKind } from "../../load-agent-runtime";
 import { PRIME_EVENT_TYPES } from "./prime-events";
 
 /**
@@ -20,7 +21,7 @@ import { PRIME_EVENT_TYPES } from "./prime-events";
  * journal carries no engine-selection record: the default engine runs, but
  * nothing is pinned until the first engine-producing record lands.
  */
-export type PinnedAgentEngine = "prime" | "airship-core";
+export type PinnedAgentEngine = AgentRuntimeKind;
 
 /**
  * `agent-runtimes` widens its ledger to *any* array of typed events, so both
@@ -44,6 +45,7 @@ export type AgentRuntimeStatusLedger = Readonly<{
  * handle old journals without presenting either marker as a trust claim.
  */
 export type AgentRuntimeStatusRecord =
+  | "nodecode-selection"
   | "selection-marker"
   | "legacy-selection-marker"
   | "prime-records"
@@ -81,7 +83,7 @@ export function getAgentRuntimeStatus(ledger: AgentRuntimeStatusLedger): AgentRu
   if (kind === "unpinned") {
     return Object.freeze({
       pinnedEngine: null,
-      defaultEngine: "prime",
+      defaultEngine: DEFAULT_AGENT_RUNTIME,
       recordType: "empty",
       canForkSwitch: false,
     });
@@ -90,11 +92,11 @@ export function getAgentRuntimeStatus(ledger: AgentRuntimeStatusLedger): AgentRu
     && ledger.events.some((event) => event.type === AGENT_RUNTIME_SELECTION_EVENT_TYPE);
   const hasLegacySelectionMarker = kind === "prime"
     && ledger.events.some((event) => event.type === LEGACY_AGENT_RUNTIME_SELECTION_EVENT_TYPE);
-  const other: PinnedAgentEngine = kind === "prime" ? "airship-core" : "prime";
+  const other: PinnedAgentEngine = kind === "nodecode" ? "airship-core" : DEFAULT_AGENT_RUNTIME;
   return Object.freeze({
     pinnedEngine: kind,
-    defaultEngine: "prime",
-    recordType: hasCurrentSelectionMarker
+    defaultEngine: DEFAULT_AGENT_RUNTIME,
+    recordType: kind === "nodecode" ? "nodecode-selection" : hasCurrentSelectionMarker
       ? "selection-marker"
       : hasLegacySelectionMarker
         ? "legacy-selection-marker"

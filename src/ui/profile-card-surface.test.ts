@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
 const routes = await readFile(new URL("./routes.css", import.meta.url), "utf8");
-const app = await readFile(new URL("./app.tsx", import.meta.url), "utf8");
+const app = await readFile(new URL("./profile-manager-view.tsx", import.meta.url), "utf8");
 
 function rule(selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");

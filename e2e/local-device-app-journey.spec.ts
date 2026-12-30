@@ -120,7 +120,7 @@ test.describe("Local Device Vault actual-app journey", () => {
 
       await navigatePrimary(page, "Vault");
       await selectVaultProvider(page, "Ephemeral");
-      await expect(page.getByText("No endpoint, credential authority, or workspace key is attached."))
+      await expect(page.getByText(/No cloud or device Vault is attached\./u))
         .toBeVisible({ timeout: 30_000 });
       await navigatePrimary(page, "Chat");
       const copiedRead = await runLocalCommand(page, "/read docs/local-device-context.txt");

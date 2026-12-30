@@ -192,6 +192,9 @@ export type ClientContextGenerationExport = Readonly<{
 export type ClientContextSearchHit = Readonly<SearchHit & {
   contentDigest: string;
   chunkIndex: number;
+  sourceLine?: number;
+  sourceOffset?: number;
+  ranking?: "bm25" | "hybrid";
   /**
    * Whether this row may be spoken of as a match. Every hit the ranking
    * produced is still returned; `weak` is a label, never a filter.
@@ -249,6 +252,7 @@ export type ClientContextSchedulingPolicy = Readonly<{
 export type ClientContextSearchOptions = Readonly<{
   limit?: number;
   signal?: AbortSignal;
+  ranking?: "bm25" | "hybrid";
 }>;
 
 export class ClientContextSupersededError extends Error {
@@ -433,7 +437,8 @@ export class ClientContextEngine {
     try {
       throwIfAborted(controller.signal);
       await this.assertWorkspaceSnapshot(active.key, controller.signal);
-      const hits = await active.indexer.search(normalizedQuery, limit, controller.signal);
+      const hits = await active.indexer.search(normalizedQuery, limit, controller.signal,
+        options.ranking === "bm25" ? "lexical" : options.ranking);
       throwIfAborted(controller.signal);
       await this.assertWorkspaceSnapshot(active.key, controller.signal);
       if (this.active !== active || this.state.phase !== "ready" || this.running || this.pending) {
@@ -444,7 +449,7 @@ export class ClientContextEngine {
         // The posture is read here rather than baked into the hit by the index:
         // the flat index scores, and only the engine knows which provider
         // produced the vectors it scored — which is the whole basis of the floor.
-        .map((hit) => enrichHit(hit, active.chunks, this.embeddings.posture));
+        .map((hit) => enrichHit(hit, active.chunks, this.embeddings.posture, options.ranking));
       const completedAt = this.now().toISOString();
       const durationMs = elapsed(this.clock(), startedAt);
       const queryDigest = await sha256(normalizedQuery);
@@ -876,6 +881,7 @@ function enrichHit(
   hit: SearchHit,
   chunks: ReadonlyMap<string, EmbeddedChunk>,
   posture: EmbeddingProvider["posture"],
+  ranking?: "bm25" | "hybrid",
 ): ClientContextSearchHit {
   const chunk = chunks.get(hit.chunkId);
   if (!chunk || chunk.path !== hit.path || chunk.revision !== hit.revision) {
@@ -885,6 +891,9 @@ function enrichHit(
     ...hit,
     contentDigest: chunk.contentDigest,
     chunkIndex: chunk.chunkIndex,
+    ...(chunk.sourceLine !== undefined && chunk.sourceOffset !== undefined
+      ? { sourceLine: chunk.sourceLine, sourceOffset: chunk.sourceOffset } : {}),
+    ...(ranking ? { ranking } : {}),
     ...classifyRetrievalHit(hit, posture),
   });
 }

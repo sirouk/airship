@@ -189,16 +189,32 @@ describe("Node WebContainer adapter", () => {
       async export() { return {}; },
     } as unknown as Pick<WebContainer, "export" | "fs" | "mount" | "spawn">;
 
-    await expect(executeNodeProject(container, {
-      runtime: "node-webcontainer",
-      workspace,
-      workspaceRoot: "/workspace",
-      command: "node",
-      args: ["index.js"],
-      timeoutMs: 20,
-      signal: new AbortController().signal,
-    })).rejects.toThrow(/Node execution exceeded \d+ ms/u);
-    expect(kill).toHaveBeenCalled();
+    // Exercise the output drain deadline, not a race between the workspace
+    // snapshot and 20 ms of wall time on a busy machine.
+    vi.useFakeTimers();
+    try {
+      let received!: () => void;
+      const firstOutput = new Promise<void>(resolve => { received = resolve; });
+      const execution = executeNodeProject(container, {
+        runtime: "node-webcontainer",
+        workspace,
+        workspaceRoot: "/workspace",
+        command: "node",
+        args: ["index.js"],
+        timeoutMs: 20,
+        signal: new AbortController().signal,
+        onOutput: () => received(),
+      });
+      const deadline = expect(execution).rejects.toThrow(/Node execution exceeded 20 ms.*partial output/u);
+      await firstOutput;
+      await vi.advanceTimersByTimeAsync(19);
+      expect(kill).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await deadline;
+      expect(kill).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not strand a completed npm process when the provider stream omits EOF", async () => {

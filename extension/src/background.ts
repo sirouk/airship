@@ -15,6 +15,8 @@ import {
   checkSender,
   destinationMatchPatterns,
   developmentCallers,
+  developmentDestinations,
+  withGitHubDevice,
 } from "./policy";
 import { type BridgeClock, type RelayFetch, createBridgeRelay } from "./relay";
 import { installUserAgentOverride } from "./user-agent";
@@ -22,6 +24,7 @@ import { type WebExtensionApi, resolveExtensionApi } from "./webextension";
 import { COMPANION_PORT_NAME, installCompanionPort } from "./companion";
 
 declare const __AIRSHIP_BRIDGE_CHANNEL__: string;
+declare const __AIRSHIP_GITHUB_APP_CLIENT_ID__: string;
 
 // The channel is a build-time define, so this ternary folds to one branch and
 // a release artifact does not carry the development origins at all.
@@ -91,6 +94,9 @@ api?.runtime.onConnect.addListener((port) => {
     return;
   }
   const relay = createBridgeRelay({
+    destinations: withGitHubDevice(__AIRSHIP_GITHUB_APP_CLIENT_ID__, __AIRSHIP_BRIDGE_CHANNEL__ === "development"
+      && (sender.origin === "http://127.0.0.1:4173" || sender.origin === "http://127.0.0.1:8080")
+      ? developmentDestinations() : undefined),
     fetchImpl: relayFetch,
     clock,
     resolveCapabilities,

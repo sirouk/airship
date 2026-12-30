@@ -301,6 +301,21 @@ describe("MountedLocalFolderWorkspace", () => {
     expect((await backing.list()).map(({ path }) => path)).toEqual(["/workspace/README.md"]);
   });
 
+  it("permanently refuses captured folder access after the mount is revoked", async () => {
+    const backing = new MemoryWorkspace();
+    await backing.write("README.md", "vault");
+    const composed = new MountedLocalFolderWorkspace(backing, port());
+
+    composed.revokeLocalFolderAuthority();
+
+    expect((await composed.list()).map(({ path }) => path)).toEqual(["/workspace/README.md"]);
+    expect((await composed.read("/workspace/README.md"))?.content).toBe("vault");
+    await expect(composed.read("/workspace/local/airship/README.md"))
+      .rejects.toMatchObject({ code: "permission-denied" });
+    await expect(composed.write("/workspace/local/airship/new.txt", "no"))
+      .rejects.toMatchObject({ code: "permission-denied" });
+  });
+
   it("carries the backing authority's encryption marker and nothing the folder cannot support", async () => {
     class Encrypted extends MemoryWorkspace { readonly encryptionBoundary = "airship-client-envelope-v1" as const; }
     expect(new MountedLocalFolderWorkspace(new Encrypted(), port()).encryptionBoundary)

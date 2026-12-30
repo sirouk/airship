@@ -661,37 +661,36 @@ describe("external deletion of an open document", () => {
       binary: false,
     })] as const));
 
-  it("drops the buffer with the tab, so no invisible dirty draft keeps beforeunload armed", () => {
-    const tabs = ["/workspace/gone.md", "/workspace/stay.md"];
+  it("evicts clean tabs and their buffers but keeps an externally removed dirty draft visible", () => {
+    const tabs = ["/workspace/gone.md", "/workspace/clean.md", "/workspace/stay.md"];
     const files: readonly WorkspaceEntry[] = [{ path: "/workspace/stay.md", revision: "revision-1", updatedAt: "2026-07-29T00:00:00.000Z", size: 4 }];
     const buffers = buffersFor([
       ["/workspace/gone.md", "durable", "unsaved work the user typed"],
+      ["/workspace/clean.md", "clean", "clean"],
       ["/workspace/stay.md", "clean", "clean"],
     ]);
 
-    const vanished = workbenchVanishedFilePaths(tabs, new Set(files.map((entry) => entry.path)));
-    expect(vanished).toEqual(["/workspace/gone.md"]);
+    const vanished = workbenchVanishedFilePaths(tabs, new Set(files.map((entry) => entry.path)), buffers);
+    expect(vanished).toEqual(["/workspace/clean.md"]);
 
-    // The refresh effect's two halves, applied to this fixture: the strip loses
-    // the tab through retainWorkbenchDocuments and the buffer map loses the draft.
+    // Evict the same paths in the strip and the buffer map. A draft with no
+    // tab would arm beforeunload without offering any way to recover the work.
     const documents = retainWorkbenchDocuments(
       { tabs, activeId: "/workspace/gone.md" },
       new Set(tabs.filter((tab) => !vanished.includes(tab))),
     );
     const remaining = Object.fromEntries(Object.entries(buffers).filter(([path]) => !vanished.includes(path)));
 
-    expect(documents.tabs).toEqual(["/workspace/stay.md"]);
-    expect(Object.keys(remaining)).toEqual(["/workspace/stay.md"]);
-    // The orphan dirty draft was the defect: it survived with no tab, kept the
-    // beforeunload guard armed, and resurrected as a stale draft if the path was
-    // ever recreated. After the purge nothing reports dirty at all.
-    expect(Object.values(remaining).some((candidate) => candidate.draft !== candidate.content)).toBe(false);
+    expect(documents.tabs).toEqual(["/workspace/gone.md", "/workspace/stay.md"]);
+    expect(documents.activeId).toBe("/workspace/gone.md");
+    expect(Object.keys(remaining)).toEqual(documents.tabs);
+    expect(remaining[documents.activeId].draft).toBe("unsaved work the user typed");
   });
 
   it("never treats diff documents or still-listed files as vanished", () => {
     const diffId = `airship-diff:${encodeURIComponent(JSON.stringify({ kind: "diff", source: "history", repositoryId: "repo", worktreeId: "wt", revision: "deadbeef" }))}`;
     const filePaths = new Set(["/workspace/kept.md"]);
-    expect(workbenchVanishedFilePaths([diffId, "/workspace/kept.md"], filePaths)).toEqual([]);
+    expect(workbenchVanishedFilePaths([diffId, "/workspace/kept.md"], filePaths, {})).toEqual([]);
   });
 
   /*

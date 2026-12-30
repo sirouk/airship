@@ -14,11 +14,13 @@ import { isRecord } from "../../core/records";
 
 export const BRIDGE_PROTOCOL_VERSION = 1;
 
-export type BridgeProviderId = "xai" | "anthropic";
+export type BridgeProviderId = "xai" | "anthropic" | "openai-jwks" | "github-device";
 
 export const BRIDGE_PROVIDER_IDS: readonly BridgeProviderId[] = Object.freeze([
   "anthropic",
   "xai",
+  "openai-jwks",
+  "github-device",
 ]);
 
 /**
@@ -36,6 +38,8 @@ export const BRIDGE_PROVIDER_IDS: readonly BridgeProviderId[] = Object.freeze([
 export const BRIDGE_DESTINATIONS: Readonly<Record<BridgeProviderId, readonly string[]>> =
   Object.freeze({
     xai: Object.freeze(["https://auth.x.ai/oauth2/", "https://api.x.ai/v1/"]),
+    "openai-jwks": Object.freeze(["https://auth.openai.com/.well-known/jwks.json"]),
+    "github-device": Object.freeze(["https://github.com/login/device/code", "https://github.com/login/oauth/access_token"]),
     anthropic: Object.freeze([
       "https://claude.ai/oauth/",
       "https://platform.claude.com/v1/oauth/",
@@ -350,6 +354,7 @@ export function isBridgeDestination(provider: BridgeProviderId, url: string): bo
   // transmitted — either one means the caller built a URL it did not intend.
   if (parsed.username || parsed.password || parsed.hash) return false;
   if (!BRIDGE_DESTINATION_PATH.test(parsed.pathname)) return false;
+  if (provider === "openai-jwks" || provider === "github-device") return BRIDGE_DESTINATIONS[provider].includes(url);
   return BRIDGE_DESTINATIONS[provider].some((prefix) => parsed.href.startsWith(prefix));
 }
 

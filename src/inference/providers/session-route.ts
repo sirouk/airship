@@ -2,6 +2,7 @@ import { deepFreeze } from "../../core/freeze";
 import type {
   InferenceAvailabilityLimits,
   InferenceAvailabilitySnapshot,
+  InferenceConnectionMetadata,
   InferenceModelDescriptor,
   PinnedRouteResolution,
   SessionInferenceRoutePin,
@@ -20,6 +21,20 @@ export type PinInferenceRouteInput = Readonly<{
   pinnedAt?: string;
 }>;
 
+// The page may have slept through the refresh window. Keep reporting the
+// expired access token, but allow the registry to renew it on the next use.
+export function needsChatGPTRenewal(connection: InferenceConnectionMetadata): boolean {
+  return connection.providerId === "chatgpt-plan"
+    && connection.authKind === "oauth-public-pkce"
+    && connection.refreshable
+    && connection.health.state === "expired"
+    && connection.health.code === "oauth-token-expired";
+}
+
+function canPrepareInference(connection: InferenceConnectionMetadata): boolean {
+  return connection.health.state === "ready" || connection.health.state === "degraded" || needsChatGPTRenewal(connection);
+}
+
 export function pinInferenceRoute(
   providers: InferenceProviderCatalog,
   connections: InferenceConnectionRegistry,
@@ -32,10 +47,7 @@ export function pinInferenceRoute(
   if (model.providerId !== connection.providerId) {
     throw new Error("The selected model was discovered through a different provider.");
   }
-  if (
-    connection.health.state !== "ready"
-    && connection.health.state !== "degraded"
-  ) {
+  if (!canPrepareInference(connection)) {
     throw new Error("The inference connection must pass a live health check before session pinning.");
   }
   if (connection.capabilities.invoke.state !== "available") {
@@ -115,7 +127,7 @@ export function resolvePinnedInferenceRoute(
     });
   }
   if (
-    (connection.health.state !== "ready" && connection.health.state !== "degraded")
+    !canPrepareInference(connection)
     || connection.capabilities.invoke.state !== "available"
   ) {
     return deepFreeze({

@@ -13,14 +13,14 @@ import {
 
 const RECORDED_AIRSHIP_LINE = "engine: airship-core (recorded selection — fork the session to switch)";
 const RECORDED_PRIME_LINE = "engine: prime (recorded selection — fork the session to switch)";
-const DEFAULT_LINE = "engine: prime (default)";
+const DEFAULT_LINE = "engine: nodecode (default)";
 const HISTORICAL_SELECTION_EVENT_TYPE = "prime.session.runtime.seal";
 
 describe("getAgentRuntimeStatus", () => {
   it("leaves an empty journal unpinned at the gate's default", () => {
     const status = getAgentRuntimeStatus({ sessionId: "s-empty", events: [] });
     expect(status.pinnedEngine).toBeNull();
-    expect(status.defaultEngine).toBe("prime");
+    expect(status.defaultEngine).toBe("nodecode");
     expect(status.recordType).toBe("empty");
     expect(status.canForkSwitch).toBe(false);
     expect(status.forkRemedy).toBeUndefined();
@@ -46,7 +46,7 @@ describe("getAgentRuntimeStatus", () => {
     expect(status.pinnedEngine).toBe("prime");
     expect(status.recordType).toBe("prime-records");
     expect(status.canForkSwitch).toBe(true);
-    expect(status.forkRemedy).toBe("fork the session to use the airship-core engine.");
+    expect(status.forkRemedy).toBe("fork the session to use the nodecode engine.");
     expect(formatAgentRuntimeStatusLine(status)).toBe(RECORDED_PRIME_LINE);
   });
 
@@ -58,7 +58,7 @@ describe("getAgentRuntimeStatus", () => {
     expect(status.pinnedEngine).toBe("airship-core");
     expect(status.recordType).toBe("airship-history");
     expect(status.canForkSwitch).toBe(true);
-    expect(status.forkRemedy).toBe("fork the session to use the prime engine.");
+    expect(status.forkRemedy).toBe("fork the session to use the nodecode engine.");
     expect(formatAgentRuntimeStatusLine(status)).toBe(RECORDED_AIRSHIP_LINE);
   });
 

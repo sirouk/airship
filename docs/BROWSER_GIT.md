@@ -12,8 +12,36 @@ and push when the remote boundary allows them. Operations use generation-bound
 writes and bounded input sizes.
 
 The GitHub snapshot importer is a separate path. It reads a repository tree at
-one immutable commit through GitHub's API and raw-file endpoints. A snapshot is
-not full Git history.
+one immutable commit. Public URL imports use GitHub's API and anonymous raw-file
+reads. Signed-in imports use the GitHub API for every read, including pinned
+blobs. A snapshot is not full Git history.
+
+## GitHub sign-in and repository picker
+
+Public URLs work without sign-in. To enable account selection:
+
+1. Register a **GitHub App**, not an OAuth App. Enable [device flow](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app).
+   Give it **Contents: read-only** and the required **Metadata: read-only**, no
+   other permissions. Install it only on the repositories you want to offer.
+2. Export `VITE_GITHUB_APP_CLIENT_ID` with the public GitHub App client ID
+   (starts with `Iv`) in the shell building **both** the page and
+   [Companion](../extension/README.md#build). Never use an app secret or a
+   token. The extension build reads the process environment, not Vite’s .env.
+   Install the matching Companion for your Airship origin, then reload.
+3. In Editor → Source Control → Advanced source controls → Import, choose
+   **Sign in with GitHub**. Enter the displayed code on GitHub, verify the app
+   and permissions, and approve there. Select a repository, then review the
+   destination and approve the import separately.
+
+The GitHub device exchange, including the token response, passes through
+Companion in memory only. The page reads the user and [installation repository lists](https://docs.github.com/en/rest/apps/installations)
+from `api.github.com`. After approval it checks the selected repository ID and
+reads the commit, tree and [blobs](https://docs.github.com/en/rest/git/blobs).
+The session cannot authorize Git push or agent tools. Closing the importer or
+disconnecting drops the local session; revoke the grant in GitHub settings to
+remove authorization at GitHub. Airship never saves or refreshes the token.
+Imported files and their source names remain in the workspace after disconnect,
+including private content. Workspace sharing and storage rules apply.
 
 ## Remote boundary
 

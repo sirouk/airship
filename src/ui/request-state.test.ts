@@ -11,6 +11,9 @@ describe("request state mapper", () => {
     expect(mapRequestFailure({ online: true, status: 401 }).kind).toBe("credential");
     expect(mapRequestFailure({ online: true, status: 500 }).kind).toBe("provider");
     expect(mapRequestFailure({ online: true, code: "NETWORK_TIMEOUT" }).kind).toBe("unreachable");
+    expect(mapUnknownRequestFailure({ code: "setup-interrupted", status: 503 }, true)).toMatchObject({
+      kind: "unreachable", message: expect.stringContaining("Provider setup was interrupted"),
+    });
   });
 
   it("extracts nested status and code without echoing raw errors", () => {

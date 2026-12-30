@@ -3,8 +3,10 @@ import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { WorkspaceRootKey } from "../storage/encrypted-envelope";
 import {
+  hasLocalDevicePasskey,
   importLocalDeviceWorkspaceRecoveryKey,
   openLocalDeviceWorkspaceKey,
+  passkeyWorkspaceKey,
   prepareLocalDeviceWorkspaceKeyEnrollment,
   type LocalDeviceWorkspaceKey,
   type LocalDeviceWorkspaceKeyEnrollment,
@@ -17,6 +19,8 @@ import type { LocalDeviceVaultStatus } from "../vault/local-device";
 import { importWorkspaceRecoveryKey } from "../vault/recovery";
 import { downloadBytes } from "./file-download";
 import { StatusMark, type StatusMarkState } from "./status-mark";
+import { LoopbackPasskeyHint, useVaultPasskey } from "./vault-passkey";
+import { lastVaultDestination } from "../vault/last-destination";
 import "./local-device-vault-setup.css";
 
 export const LOCAL_DEVICE_BACKUP_MAX_FILE_BYTES = 256 * 1024 * 1024;
@@ -174,6 +178,9 @@ export function LocalDeviceVaultSetup({
   const restoreRecoveryInput = useRef<HTMLTextAreaElement>(null);
   const restoreFileInput = useRef<HTMLInputElement>(null);
   const restoreAbort = useRef<AbortController>();
+  const unlockAbort = useRef<AbortController>();
+  const [returning] = useState(() => lastVaultDestination() === "local-device");
+  const passkey = useVaultPasskey(!status && operations === DEFAULT_OPERATIONS, partition);
 
   const ceremonyRegion = useRef<HTMLDivElement>(null);
   const commitButton = useRef<HTMLButtonElement>(null);
@@ -219,6 +226,7 @@ export function LocalDeviceVaultSetup({
     mounted.current = false;
     enrollmentGeneration.current += 1;
     restoreAbort.current?.abort(new DOMException("Local device Vault view closed.", "AbortError"));
+    unlockAbort.current?.abort();
     try {
       enrollment.current?.cancel();
     } catch {
@@ -287,7 +295,21 @@ export function LocalDeviceVaultSetup({
     setOperation("opening");
     setNotice(undefined);
     try {
-      const key = await operations.openExisting(partition);
+      let key: LocalDeviceWorkspaceKey | undefined;
+      if (passkey?.linked) {
+        const controller = new AbortController();
+        unlockAbort.current = controller;
+        const api = await import("../vault/passkey");
+        try {
+          key = passkeyWorkspaceKey((await api.unlockVaultPasskey(controller.signal, partition)).key);
+        } catch (error) {
+          if (mounted.current) setNotice({ kind: "error", message: api.passkeyMessage(error) });
+          return;
+        }
+      } else {
+        key = await operations.openExisting(partition);
+      }
+      if (!mounted.current) return;
       if (!key) {
         setNotice({
           kind: "info",
@@ -302,6 +324,7 @@ export function LocalDeviceVaultSetup({
     } catch (error) {
       if (mounted.current) setNotice({ kind: "error", message: publicError(error, "The Local Device Vault could not be opened.") });
     } finally {
+      unlockAbort.current = undefined;
       finishOperation();
     }
   }
@@ -344,6 +367,13 @@ export function LocalDeviceVaultSetup({
   async function continueReplacementToBackup(): Promise<void> {
     if (busy || replacementBusy || replacementStage !== "authority-warning") return;
     setNotice(undefined);
+    if (status) {
+      // The live handle can export a backup even when no auto-open handle is
+      // stored. A locked passkey is never evidence of a lost key.
+      setReplacementStage("backup-warning");
+      setReplacementBackupExported(false);
+      return;
+    }
     /*
      * The backup step exists only while an enrolled key copy can encrypt it.
      * Checking is cheap and local, so it happens before the stage is offered:
@@ -354,6 +384,11 @@ export function LocalDeviceVaultSetup({
     let enrolled: LocalDeviceWorkspaceKey | undefined;
     try {
       enrolled = await operations.openExisting(partition);
+      if (!enrolled && operations === DEFAULT_OPERATIONS && await hasLocalDevicePasskey(partition)) {
+        setReplacementStage("idle");
+        setNotice({ kind: "info", message: "Unlock with your passkey or recovery key before replacing this Vault." });
+        return;
+      }
     } catch (error) {
       if (mounted.current) {
         setNotice({ kind: "error", message: publicError(error, "The enrolled key copy could not be checked. Replacement was not started.") });
@@ -452,7 +487,9 @@ export function LocalDeviceVaultSetup({
       const key = await operations.importRecovery(partition, recoveryKey);
       await onActivate(key, "recovered");
       if (mounted.current) {
-        setNotice({ kind: "success", message: "Recovery key authenticated. This browser profile is enrolled." });
+        setNotice({ kind: "success", message: key.custody === "passkey"
+          ? "Recovery key authenticated. The passkey link is unchanged."
+          : "Recovery key authenticated. This browser profile is enrolled." });
       }
     } catch (error) {
       if (mounted.current) {
@@ -643,6 +680,10 @@ export function LocalDeviceVaultSetup({
       } else {
         const existing = await operations.openExisting(partition);
         const imported = await operations.importRecoveryKey(recoveryKey);
+        if (!existing && operations === DEFAULT_OPERATIONS && await hasLocalDevicePasskey(partition)) {
+          const { checkLocalRestoreKey } = await import("../vault/passkey");
+          await checkLocalRestoreKey(partition, imported);
+        }
         if (existing && !await equivalentWorkspaceKeys(existing.key, imported, partition)) {
           throw new Error("The recovery key conflicts with this browser profile's enrolled key.");
         }
@@ -695,16 +736,28 @@ export function LocalDeviceVaultSetup({
     }
   }
 
+  const openFirst = returning || passkey?.linked;
+  const openChoice = ceremony === "idle" ? <div class="local-device-vault__choice">
+    <div>
+      <strong>{passkey?.linked ? "Unlock this Vault" : "Already set up here?"}</strong>
+      <span>{passkey?.linked
+        ? passkey.reason ?? "Use your passkey or the recovery key below."
+        : "Open the Vault already saved in this browser."}</span>
+    </div>
+    <button type="button" class={openFirst ? "primary" : "local-device-vault__secondary"}
+      data-vault-unlock={passkey?.linked || undefined} onClick={() => void openExisting()}
+      disabled={busy || replacementBusy || Boolean(passkey?.linked && passkey.reason)}>
+      {operation === "opening" ? "Opening…" : passkey?.linked ? "Unlock with passkey" : "Open existing"}
+    </button>
+  </div> : null;
+
   return (
     <section class="local-device-vault" aria-labelledby="local-device-vault-title">
-      {/* One row, not a second title block. The eyebrow and the subtitle
-          sentence moved to the provider comparison on this same route, where
-          they are read at the moment the provider is chosen rather than after
-          it. `Device-owned durability` survives as this row's qualifier. */}
       <header class="local-device-vault__header">
         <h2 id="local-device-vault-title">Local Device Vault</h2>
-        <p class="local-device-vault__eyebrow">Device-owned durability</p>
-        <span data-ready={status ? "true" : "false"}>{status ? "Ready" : "Not opened"}</span>
+        {status ? <span data-ready="true">Ready</span> : <p class="local-device-vault__eyebrow">
+          {ceremony === "idle" ? "2. Create or reopen" : "3. Save your key and confirm"}
+        </p>}
       </header>
 
       {ceremony === "revealed" ? (
@@ -715,26 +768,19 @@ export function LocalDeviceVaultSetup({
 
       {status ? null : (
         <div class="local-device-vault__setup">
-          <div class="local-device-vault__choice">
+          {openFirst ? openChoice : null}
+          {!passkey?.linked && ceremony === "idle" ? <div class="local-device-vault__choice">
             <div>
-              <strong>Open this browser’s Vault</strong>
-              <span>Use the enrolled non-extractable key. No prompt or secret is required.</span>
+              <strong>First time here?</strong>
+              <span>Create an encrypted Vault in this browser.</span>
             </div>
-            <button type="button" onClick={() => void openExisting()} disabled={busy || replacementBusy}>
-              {operation === "opening" ? "Opening…" : "Open existing"}
+            <button type="button" class={returning ? "local-device-vault__secondary" : "primary"} data-vault-create onClick={() => void beginEnrollment()} disabled={busy || replacementBusy}>
+              {operation === "preparing" ? "Preparing…" : "Create new"}
             </button>
-          </div>
+          </div> : null}
+          {!openFirst ? openChoice : null}
 
-          <div class="local-device-vault__choice">
-            <div>
-              <strong>Create a new Vault</strong>
-              <span>Generate one recovery key before the first encrypted object is committed.</span>
-            </div>
-            <button type="button" class="local-device-vault__secondary" data-vault-create onClick={() => void beginEnrollment()} disabled={busy || replacementBusy}>
-              {operation === "preparing" ? "Preparing…" : ceremony === "idle" ? "Create new" : "Replace ceremony"}
-            </button>
-          </div>
-
+          {ceremony === "idle" ? <LoopbackPasskeyHint /> : null}
           {ceremony !== "idle" ? (
             <div
               class="local-device-vault__ceremony"
@@ -855,7 +901,7 @@ export function LocalDeviceVaultSetup({
           <details class="local-device-vault__recover">
             <summary>Recover an existing Vault</summary>
             <div>
-              <p>Recovery authenticates the Vault before enrolling this browser profile.</p>
+              <p>{passkey?.linked ? "Open for this visit without changing the passkey link." : "Recovery authenticates the Vault before enrolling this browser profile."}</p>
               <textarea
                 ref={recoveryInput}
                 class="local-device-vault__secret"

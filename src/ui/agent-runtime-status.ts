@@ -34,6 +34,7 @@ import {
  * a stored selection, not a statement about the engine's integrity or origin.
  */
 const RECORD_DETAIL: Readonly<Record<AgentRuntimeStatusRecord, string>> = Object.freeze({
+  "nodecode-selection": "Nodecode browser edition: bounded Lisp and approved workspace tools in this tab.",
   "selection-marker": "The journal records Prime as the selected engine for this session.",
   "legacy-selection-marker": "A historical journal marker records Prime as the selected engine for this session.",
   "prime-records": "Prime journal records select the Prime engine for this session.",
@@ -84,7 +85,7 @@ export type AgentRuntimeStatusTagProps = Readonly<{
 /**
  * The mounted tag: reads the session's journal once per revision and renders
  * the status. Until the read lands it renders nothing — an early tag saying
- * "prime (default)" beside a session whose airship history is still loading
+ * "nodecode (default)" beside a session whose airship history is still loading
  * is a wrong answer, and a wrong engine claim is worse than a brief absence,
  * because the pin, once written, never moves again.
  */

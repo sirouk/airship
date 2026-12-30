@@ -9,10 +9,7 @@ import { setProfilePresentationDensity } from "./support/density";
  */
 test("provider reasoning lands as its own collapsible part, summary first, full text one action away", async ({ page }) => {
   await page.goto("/#chat", { waitUntil: "domcontentloaded" });
-  // Reasoning is commentary under the Profile's density: at the house
-  // default — minimal — it unmounts outright. This journey is about its
-  // rendering, so it runs one rung up, where collapse vs. expand is the
-  // Profile's reasoning preference instead of the density's.
+  // Hold density at Balanced while testing the independent reasoning fold.
   await setProfilePresentationDensity(page, "Balanced");
   await page.goto("/#chat", { waitUntil: "domcontentloaded" });
 
@@ -46,8 +43,7 @@ test("provider reasoning lands as its own collapsible part, summary first, full 
 
 test("the Profile display preference opens reasoning by default without touching the turn", async ({ page }) => {
   await page.goto("/#chat", { waitUntil: "domcontentloaded" });
-  // Same premise as the first journey: the reasoning preference perches on
-  // top of the density rung, so both are exercised one above the default.
+  // Keep the same density while changing only the reasoning preference.
   await setProfilePresentationDensity(page, "Balanced");
   await page.goto("/#chat", { waitUntil: "domcontentloaded" });
 

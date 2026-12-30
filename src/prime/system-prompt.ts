@@ -174,6 +174,7 @@ function firstSentence(description: string): string {
 const SECURITY_POSTURE_TEXT: Readonly<Record<SecurityPosture, string>> = Object.freeze({
   local: "local — inference runs on this device; prompts do not leave it.",
   "plaintext-remote": "plaintext-remote — prompts travel to a remote provider over TLS.",
+  "encrypted-unattested": "Encrypted to a remote endpoint. No complete independent workload attestation.",
 });
 
 /** A pre-read project instruction file (the AGENTS.md equivalents upstream walks the filesystem for). */

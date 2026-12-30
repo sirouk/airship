@@ -31,7 +31,7 @@ test("the real browser runtime stays coherent across the required device classes
 
   await page.goto("/#chat");
   await expect(page.getByRole("main")).toBeVisible();
-  await expect(page.getByRole("heading", { name: /General/i }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: /Active session · Echo profile/u })).toBeVisible();
   await expect(page.getByText(/Inference local/i)).toHaveCount(0);
 
   // Derive the responsive contract from the same observable viewport that
@@ -45,7 +45,13 @@ test("the real browser runtime stays coherent across the required device classes
     const stageHeight = await page.locator(".session-bar").evaluate((element) => element.getBoundingClientRect().height);
     expect(stageHeight).toBeLessThan(150);
   } else {
-    await expect(page.getByText("Browser / Edge runtime", { exact: true })).toBeVisible({ timeout: 10_000 });
+    const brand = page.getByRole("button", { name: "Open session", exact: true });
+    await expect(brand).toBeVisible();
+    await expect(page.getByText(/Airship runs in your browser\./u)).toBeVisible();
+    // Compact rails keep the session button but drop the secondary wordmark.
+    const edition = brand.getByText("edge runtime", { exact: true });
+    if ((page.viewportSize()?.width ?? Infinity) > 1050) await expect(edition).toBeVisible();
+    else await expect(edition).toBeHidden();
   }
 
   const message = page.getByRole("combobox", { name: "Message Airship" });
@@ -102,8 +108,8 @@ test("high-value controls remain usable without credentials on every device clas
   await profileTrigger.click();
   const profileMenu = page.getByRole("listbox", { name: "Agent profile" });
   await expect(profileMenu).toBeVisible();
-  await profileMenu.getByRole("option", { name: /Developer/ }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(/Developer profile/u);
+  await profileMenu.getByRole("option", { name: "Forge", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(/Forge profile/u);
 
   await page.goto("/#profiles");
   const cards = page.locator(".profile-card");
@@ -122,14 +128,14 @@ test("high-value controls remain usable without credentials on every device clas
   await approvals.getByRole("option", { name: "Ask First", exact: true }).click();
 
   page.on("dialog", (dialog) => void dialog.accept());
-  await cards.filter({ hasText: "Research" }).click();
-  await expect(cards.filter({ hasText: "Research" })).toHaveClass(/active/u);
+  await cards.filter({ has: page.getByTitle("Trace", { exact: true }) }).click();
+  await expect(cards.filter({ has: page.getByTitle("Trace", { exact: true }) })).toHaveClass(/active/u);
   const danger = page.locator("details.profile-danger-disclosure");
   if ((await danger.getAttribute("open")) === null) await danger.locator("summary").click();
   const remove = page.getByRole("button", { name: "Remove profile" });
   await expect(remove).toBeEnabled();
   await remove.click();
-  await expect(cards.filter({ hasText: "Research" })).toHaveCount(0);
+  await expect(cards.filter({ has: page.getByTitle("Trace", { exact: true }) })).toHaveCount(0);
   await expect(page.getByText(/Removed from new work/u)).toBeVisible();
   await expectContainedLayout(page);
 
@@ -153,12 +159,14 @@ test("high-value controls remain usable without credentials on every device clas
   await expect(page).toHaveURL(/#connection$/u);
   await expect(page.locator(".topbar-destination")).toHaveText("Providers");
   await expect(page.getByRole("heading", { name: "Cloud and local models", level: 2 })).toBeVisible();
-  await expect(page.getByText(/Keep multiple providers in page memory\./u)).toBeVisible();
+  await expect(page.getByText("No provider is connected. Add any cloud or local provider below.", { exact: true })).toBeVisible();
+  await expect(page.getByText("API key · page memory", { exact: true })).toHaveCount(5);
   for (const name of ["OpenAI", "Anthropic", "xAI", "Chutes"] as const) {
     const card = page.locator(`#provider-setup-${name === "xAI" ? "xai" : name.toLowerCase()}`);
     await expect(card.getByRole("heading", { name, exact: true, level: 4 })).toBeVisible();
     await expect(card.getByLabel(`${name} API key · page memory only`, { exact: true })).toBeVisible();
   }
+  await page.locator(".provider-custom-disclosure > summary").click();
   await expect(page.locator("form.provider-setup-card--custom")).toBeVisible();
   await expect(page.getByRole("main").getByRole("tablist")).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: "Choose a model" })).toHaveCount(0);

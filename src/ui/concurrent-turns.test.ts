@@ -32,7 +32,7 @@ describe("turns run per conversation, not per page", () => {
     // The page-wide boolean is gone from the shell component. `ProfileManagerView`
     // further down keeps one of its own — that one is a form's save latch, not
     // a turn, and it is scoped to a component that renders one profile.
-    const shell = app.slice(0, app.indexOf("function ProfileManagerView({"));
+    const shell = app.slice(0, app.indexOf("function RouteBar("));
     expect(shell).not.toContain("const [busy, setBusy] = useState(false)");
     expect(shell).not.toContain("setBusy(true)");
   });
@@ -40,9 +40,9 @@ describe("turns run per conversation, not per page", () => {
   it("keeps one controller and one prompt per conversation", async () => {
     const app = await appSource();
     expect(app).toContain("const activeTurns = useRef(new Map<string, AbortController>());");
-    expect(app).toContain("const activePrompts = useRef(new Map<string, string>());");
+    expect(app).toContain("const activeComposerIntents = useRef(new Map<string, ActiveComposerIntent>());");
     expect(app).toContain("activeTurns.current.set(turnSessionId, controller);");
-    expect(app).toContain("activePrompts.current.set(turnSessionId, content);");
+    expect(app).toContain("activeComposerIntents.current.set(turnSessionId, outgoingComposerIntent);");
   });
 
   it("admits a send against this conversation's turn, not the page's", async () => {
@@ -246,7 +246,7 @@ describe("an approval belongs to the conversation that raised it", () => {
     const dock = await readFile(new URL("./approval-dock.tsx", import.meta.url), "utf8");
     expect(app).toContain("conversationName={conversationDisplayName}");
     expect(app).toContain("function conversationDisplayName(id: string): string {");
-    expect(dock).toContain("Capability request \u00b7 {conversationName(current.sessionId)} \u00b7 {current.risk}");
+    expect(dock).toContain("{conversationName(current.sessionId)} \u00b7 {current.risk}");
     // One row per waiting request, each naming its own conversation: the bar
     // used to print `deferred[0]` and count the rest, so a second request had
     // no name a person could read and no control that answered it.

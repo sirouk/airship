@@ -18,7 +18,7 @@ browser is a privileged daemon. The app combines:
 - direct provider connections and per-turn provenance;
 - a real virtual workspace with editor, terminal, and Git surfaces;
 - client-side encrypted durability you can place on infrastructure you control;
-- recursive PRIME agents and capability-gated tools;
+- browser-native Nodecode Lisp, joined agent forks, and capability-gated tools;
 - static hosting on ordinary web infrastructure.
 
 ## Non-negotiable rules
@@ -31,8 +31,9 @@ browser is a privileged daemon. The app combines:
    data are encrypted before leaving the browser.
 4. **History is append-only.** Airship records immutable conversation events and
    exact per-turn provenance.
-5. **No provider is privileged.** Chutes is one ordinary OpenAI-compatible
-   provider entry, not a special transport or trust tier.
+5. **No provider is privileged.** Each route declares the protocol it actually
+   uses. The official Chutes and Venice routes require payload encryption;
+   a provider name or model suffix never establishes trust.
 6. **Concurrency is per session.** One running conversation does not globally
    freeze navigation, composition, or other sessions.
 7. **Claims stay honest.** Airship labels remote inference `provider-tls` and
@@ -44,7 +45,7 @@ browser is a privileged daemon. The app combines:
 ### Providers
 
 Airship supports direct browser connections for OpenAI, Anthropic, xAI,
-Chutes, custom OpenAI-compatible endpoints, and loopback local providers such
+Chutes, Venice, custom OpenAI-compatible endpoints, and loopback local providers such
 as Ollama and LM Studio. Credentials stay in page memory. Model lists come from
 each provider's own directory.
 
@@ -86,8 +87,9 @@ continues by fork. See [`WORK_BUNDLE.md`](WORK_BUNDLE.md).
 ### Workspace and execution
 
 The app includes a virtual workspace, editor, terminal, browser Git, approvals,
-execution packs, and optional local semantic indexing. PRIME is the default
-agent engine.
+execution packs, and optional local semantic indexing. [Nodecode](NODECODE.md)
+is the default for new conversations. PRIME and airship-core histories keep
+their recorded runtime; neither substitutes for Nodecode on failure.
 
 ### Distribution
 

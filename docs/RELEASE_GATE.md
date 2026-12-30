@@ -1,7 +1,10 @@
 # Static release gate
 
-Airship ships as a static client. `npm run build` therefore ends by validating
-`dist/` rather than preparing a server release.
+Airship ships as a static client. `npm run build` validates a staged build and
+writes its release manifest before replacing `dist/`. A failed build or gate
+leaves the previous preview intact. `npm run build:static` is the raw Vite
+command for measurements; it does not generate a launchable release manifest.
+Use `-- --outDir <scratch-directory>` for measurements during a live preview.
 
 ## The release gate blocks on
 
@@ -17,6 +20,8 @@ Airship ships as a static client. `npm run build` therefore ends by validating
 - a Pyodide distribution that is not the pinned bytes: the five shipped files
   are matched by SHA-256 and byte length, and no sixth file may sit beside
   them;
+- an unclassified JavaScript file, or a missing, duplicate or unexpected
+  provider WebAssembly file;
 - a stylesheet no shipped script or document references;
 - any document the release did not review: `.html`, `.htm`, `.xhtml`, `.shtml`,
   `.svg` and `.xml` ship only from an exact list, and `404.html` must be a byte
@@ -45,13 +50,13 @@ the chunks awaited before first render, and the service worker. These stay
 hard: the ceiling is the smallest whole-KiB step that clears the reading, one
 further step is available only against written `<n> KiB <role> would have left
 <m> B` arithmetic, and every reviewed build variant has to be recorded. Today
-that is about 163 KiB gzip of JavaScript and 25 KiB gzip of CSS, and it should
+that is about 165 KiB gzip of JavaScript and 25 KiB gzip of CSS, and it should
 stay there.
 
 **Class 2 — what a route or a feature costs when somebody opens it, plus the
 aggregates.** Nobody waits for these before the first screen. Their ceilings
 are set with deliberate headroom — the reading plus twice a stated headroom,
-rounded up — so ordinary honest work does not have to re-measure five builds to
+rounded up — so ordinary honest work does not have to re-measure all builds to
 change a sentence. What replaces the tight step is stricter measurement rather
 than looser enforcement: every ceiling states a reading, every reading names
 the reviewed variant that reproduces it, a ceiling above three headrooms is
@@ -79,16 +84,21 @@ build shapes this release reviews; `scripts/release-gate.mjs` exports them as
 | Pages | `AIRSHIP_PUBLIC_BASE_PATH=/airship/ VITE_AIRSHIP_DEFAULT_VAULT_PROVIDER=ephemeral` |
 | Google-Drive-configured | `VITE_GOOGLE_CLIENT_ID=<web client id> VITE_AIRSHIP_DEFAULT_VAULT_PROVIDER=google-drive` |
 | Pages Google-Drive-configured | `AIRSHIP_PUBLIC_BASE_PATH=/airship/ VITE_GOOGLE_CLIENT_ID=<web client id> VITE_AIRSHIP_DEFAULT_VAULT_PROVIDER=google-drive` |
+| GitHub-App-configured | `VITE_GITHUB_APP_CLIENT_ID=<GitHub App client id>` |
 
-The last row is the shape this repository's own Pages workflow publishes when
-the `VITE_GOOGLE_CLIENT_ID` repository variable is set, and until now no
-comment measured it. A base path is inlined beside every asset URL, so each of
-its characters costs about 9 raw bytes across the first-party aggregate, which
-makes it the largest of the five. `VITE_GOOGLE_CLIENT_ID` is listed even when
-empty because empty and absent are different builds: Vite inlines `""` for one
-and `undefined` for the other, and the first-party and installed aggregates
-measure 32 raw bytes more when it is absent. The Dockerfile's `ENV` line always
-defines it.
+Docker's empty ID and an absent ID are distinct build inputs. The measurement
+command ignores local `.env` files and uses synthetic public client IDs for
+Drive and GitHub builds. It does not sign in or require any accounts.
+
+After `npm run build:extension`, use
+`node scripts/release-gate.mjs --measure-variants` to build all six shapes
+in isolated temporary directories and print raw and gzip bytes by budget.
+Use `node scripts/release-gate.mjs --measure [directory]` to inspect one
+existing build (default: `dist`). Both commands retain artifact inventory
+and security checks but skip budget approval, do not change the ledger and
+never write a manifest. Review changed readings, previous peaks and growth
+explanations in the script, mirror changed ceilings below, then run
+`npm run build` to enforce the complete release gate.
 
 ## Executable asset ceilings
 
@@ -111,23 +121,43 @@ touched. Several gzip ceilings therefore take a further whole-KiB step with the
 arithmetic written beside them: that step is not slack, it is the width of the
 measuring instrument.
 
-A few roles are declared absolute backstops rather than headroom claims — the
-pinned Pyodide distribution, which is a byte set verified against recorded
-SHA-256 digests, and the general WASM ceilings, which govern a class this build
-does not emit. They still record a reading and are still compared with the
-artifact. Entry and baseline raw bytes are *not* on that list: being called a
-backstop removed every shape rule, and a 377 KiB entry ceiling could be rewritten
-to 512 KiB with a green gate. Both raw roles take the same whole-KiB step rule as
-their gzip halves.
+Only the pinned Pyodide distribution has absolute size backstops instead of
+headroom bands. Its readings are still compared with the shipped bytes.
+The two lazy provider WebAssembly files, Intel DCAP verification and Chutes
+encryption, have Class 2 limits both individually and together. The agent
+runtime budget includes NodeCode, its tool surface and the shared inference
+retry policy. The provider budget includes private inference, abort handling
+and ChatGPT Plan. The Local Device Vault row includes shared passkey and
+Drive workspace code. Voice, the profile
+editor and context menus load independently on demand. Each must appear
+once, count against deferred capabilities and stay out of HTML preloads.
+Moving the profile editor off startup allowed tighter entry and baseline
+JavaScript limits. Expanded NodeCode, workspace actions, endpoint checks
+and deferred controls use the minimum permitted Class 2 reserve wherever
+the previous ceiling no longer supplied it. Conversation actions, recovery
+controls and the mobile terminal added 8 KiB to the first-party and 12 KiB
+to the installed raw script ceilings to preserve both 32 KiB reserves.
+Deferred controls required 1 KiB more gzip allowance. Provider sign-in,
+agent identity and approval changes required only the minimum Class 2
+increases for the two script totals and the optional agent runtime.
+Startup limits did not change.
+The shared browser model provider used by Voice and retrieval counts once
+against the agent tool bundle, including in builds without the optional model
+assets. Workspace's budget combines
+the editor, the shared file location helpers and the on-demand source preview.
+GitHub App configuration adds a session chunk to Source Control. Compare
+that budget and both JavaScript totals against readings with the same
+session-chunk presence; the common ceilings still cover both configurations.
+These families must remain absent from the HTML's module preloads.
 
 | Class | Tier | Raw ceiling | Gzip ceiling |
 | --- | ---: | ---: | ---: |
-| HTML-referenced entry JavaScript | 1 | 378 KiB | 118 KiB |
-| Baseline JavaScript/workers, including pre-render chunks | 1 | 491 KiB | 160 KiB |
-| Deferred advanced capability bundle | 2 | 292 KiB | 87 KiB |
-| First-party and other non-vendor JS/workers | 2 | 2038 KiB | 683 KiB |
+| HTML-referenced entry JavaScript | 1 | 381 KiB | 120 KiB |
+| Baseline JavaScript/workers, including pre-render chunks | 1 | 500 KiB | 165 KiB |
+| Deferred advanced capability bundle | 2 | 292 KiB | 92 KiB |
+| First-party and other non-vendor JS/workers | 2 | 2280 KiB | 756 KiB |
 | Browser Git + Terminal vendor runtime aggregate | 2 | 749 KiB | 248 KiB |
-| Absolute installed JavaScript/worker backstop | 2 | 2723 KiB | 873 KiB |
+| Absolute installed JavaScript/worker backstop | 2 | 2972 KiB | 949 KiB |
 | Service worker | 1 | 12 KiB | 5 KiB |
 | Companion install-hub script | 2 | 8 KiB | 6 KiB |
 | Optional execution broker | 2 | 6 KiB | 5 KiB |
@@ -141,16 +171,16 @@ their gzip halves.
 | Optional shared route primitives | 2 | 23 KiB | 12 KiB |
 | Optional request-failure vocabulary | 2 | 9 KiB | 6 KiB |
 | Optional slash commands | 2 | 19 KiB | 9 KiB |
-| Optional agent runtime | 2 | 74 KiB | 22 KiB |
+| Optional agent runtime | 2 | 125 KiB | 42 KiB |
 | Optional agent runtime status | 2 | 6 KiB | 5 KiB |
 | Optional multimodal parts | 2 | 5 KiB | 5 KiB |
 | Optional context policy | 2 | 8 KiB | 6 KiB |
 | Optional agent tool bundle | 2 | 162 KiB | 52 KiB |
-| Optional Workspace workbench | 2 | 112 KiB | 36 KiB |
+| Optional Workspace workbench | 2 | 112 KiB | 37 KiB |
 | Optional workspace binding | 2 | 5 KiB | 5 KiB |
 | Optional workspace codec | 2 | 5 KiB | 5 KiB |
 | Optional folder on this device | 2 | 20 KiB | 10 KiB |
-| Optional Source Control | 2 | 50 KiB | 17 KiB |
+| Optional Source Control | 2 | 59 KiB | 20 KiB |
 | Optional source selection store | 2 | 2 KiB | 1 KiB |
 | Optional browser Git engine | 2 | 326 KiB | 103 KiB |
 | Optional Sessions route | 2 | 84 KiB | 25 KiB |
@@ -173,14 +203,14 @@ their gzip halves.
 | Optional approval dock | 2 | 17 KiB | 9 KiB |
 | Optional Terminal | 2 | 488 KiB | 145 KiB |
 | Optional semantic worker | 2 | 13 KiB | 8 KiB |
-| Optional inference/provider + Companion protocol packs | 2 | 182 KiB | 53 KiB |
+| Optional inference/provider + Companion protocol packs | 2 | 295 KiB | 96 KiB |
 | Optional prime runtime pack | 2 | 290 KiB | 86 KiB |
 | Optional Companion observation | 2 | 7 KiB | 6 KiB |
-| Optional Local Device Vault | 2 | 76 KiB | 22 KiB |
+| Optional Local Device Vault | 2 | 99 KiB | 31 KiB |
 | Pinned same-origin Pyodide distribution | 2 | 16384 KiB | 8192 KiB |
-| HTML-referenced entry CSS | 1 | 144 KiB | 26 KiB |
-| Each general WASM artifact, excluding separately capped engine WASM | 2 | 1024 KiB | 350 KiB |
-| All general WASM, excluding separately capped engine WASM | 2 | 1024 KiB | 350 KiB |
+| HTML-referenced entry CSS | 1 | 149 KiB | 27 KiB |
+| Each general WASM artifact, excluding separately capped engine WASM | 2 | 1117 KiB | 490 KiB |
+| All general WASM, excluding separately capped engine WASM | 2 | 1379 KiB | 604 KiB |
 
 ## Main local commands
 

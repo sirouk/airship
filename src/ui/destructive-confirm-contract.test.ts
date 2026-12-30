@@ -19,7 +19,9 @@ import { describe, expect, it } from "vitest";
  * its line here — which is the only way a debt list stays honest.
  */
 const NATIVE_CONFIRM_HOLDOUTS = Object.freeze([
-  "app.tsx",
+  "app.tsx", // Leaving the profile draft via another route.
+  "profile-manager-view.tsx", // Switching drafts inside the editor.
+  "profile-manager-view.tsx", // Archiving a profile.
 ]);
 
 async function* uiSources(directory: URL): AsyncGenerator<URL> {
@@ -31,11 +33,11 @@ async function* uiSources(directory: URL): AsyncGenerator<URL> {
 }
 
 describe("destructive confirmation", () => {
-  it("uses no native browser confirm outside the file still owed a pass", async () => {
+  it("keeps the exact number of native browser confirms in the profile flow", async () => {
     const offenders: string[] = [];
     for await (const file of uiSources(new URL("./", import.meta.url))) {
       const source = await readFile(file, "utf8");
-      if (/\bwindow\.confirm\(/u.test(source)) offenders.push(file.pathname.split("/").at(-1) ?? "");
+      for (const _ of source.matchAll(/\bwindow\.confirm\(/gu)) offenders.push(file.pathname.split("/").at(-1) ?? "");
     }
     expect(offenders.sort()).toEqual([...NATIVE_CONFIRM_HOLDOUTS].sort());
   });

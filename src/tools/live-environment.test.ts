@@ -8,6 +8,20 @@ import { createAirshipToolRegistry } from "./airship-tools";
 import { createToolLiveEnvironmentProvider } from "./live-environment";
 
 describe("tool live environment provider", () => {
+  it("reports only observed semantic backends and distinguishes bootstrap indexing", async () => {
+    const runtime = contextRuntime(await sha256("generation"), await sha256("workspace"));
+    const generation = await runtime.refreshNow();
+    const provider = createToolLiveEnvironmentProvider({
+      contextRuntime: { ...runtime, getSemanticState: () => ({ phase: "ready", backend: "webgpu" }) } as never,
+      browser: async () => probeBrowserRuntimeCapabilities(),
+      execution: () => [],
+    });
+    const request = { sessionId: "test", signal: new AbortController().signal };
+    expect((await provider.capture(request)).workspaceIndex.detail).toContain("no semantic acceleration");
+    generation.lineage.embeddingPosture = "local-semantic";
+    expect((await provider.capture(request)).workspaceIndex.detail).toContain("local semantic on webgpu");
+  });
+
   it("composes browser, execution, index, and freshly evaluated App status", async () => {
     const browser = await probeBrowserRuntimeCapabilities({
       now: () => new Date("2026-07-28T12:00:00.000Z"),

@@ -3,7 +3,7 @@ import type { JsonValue, SessionProfileBinding, Tool, ToolContext } from "../cor
 import { sha256 } from "../core/hash";
 import { randomUuid } from "../core/id";
 import { findDedupCandidates, findDuplicateClusters } from "../retrieval/dedup";
-import { rankProfileMemories } from "../retrieval/memory-ranking";
+import { rankScopedMemories } from "../retrieval/memory-ranking";
 import type { EventJournal } from "../core/journal";
 import type { WorkspacePort } from "../workspace/contracts";
 import type { ToolRegistry } from "./registry";
@@ -132,14 +132,16 @@ export function registerMemoryTools(
       // An empty query is a browse, not a search: keep the newest records. A real
       // query uses the same ranker as automatic turn injection, so the agent's
       // fallback can never be worse than the lane that already ran.
-      const selected = query
-        ? rankProfileMemories(records, query, { limit }).map((candidate) => candidate.record)
+      const search = query ? await rankScopedMemories(records, query, context.signal, registry.getContextRuntime(), limit) : undefined;
+      const selected = search
+        ? search.ranked.map((candidate) => candidate.record)
         : records.slice(-limit).reverse();
       const sourceDigest = file ? await sha256(file.content) : null;
       const searchMetadata: JsonValue = {
         count: selected.length,
         total: records.length,
-        ranking: query ? "bounded-bm25-recent-v1" : "reverse-chronological",
+        ranking: search?.embedding ? "bounded-bm25-dense-recent-v1" : query ? "bounded-bm25-recent-v1" : "reverse-chronological",
+        ...(search?.embedding ? { embedding: search.embedding } : {}),
         duplicatesClusterCount: 0,
         scope: memoryScope,
         profileId: profile.profileId,

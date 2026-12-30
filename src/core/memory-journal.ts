@@ -2,6 +2,7 @@ import {
   JournalConflictError,
   lastRecencyAdvancingEvent,
   projectedSessionPins,
+  projectedArchive,
   projectedSessionTitle,
   type DurableEvent,
   type JournalAppendOptions,
@@ -78,6 +79,7 @@ export class MemoryJournalBackend implements JournalBackend {
     const updated: SessionRecord = {
       ...session,
       title: projectedSessionTitle(events, session.title),
+      ...projectedArchive(events),
       // A replay grants nothing; see `JournalAppendOptions`.
       ...(options?.replay ? {} : projectedSessionPins(events, session)),
       /* The head is the head — it always advances. `updatedAt` is a

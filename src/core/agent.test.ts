@@ -4,6 +4,18 @@ import { materializeMessages } from "./agent";
 import type { DurableEvent } from "./journal";
 
 describe("materializeMessages", () => {
+  it("keeps live speech guidance out of typed turns, summaries and prior history", () => {
+    const events = eventSequence([
+      draft("turn.requested", "spoken", { content: "Read my file", inputMode: "voice" }),
+      draft("assistant.completed", "spoken", { message: { role: "assistant", content: "Done." }, finishReason: "stop" }),
+      draft("turn.completed", "spoken", {}),
+      draft("turn.requested", "typed", { content: "Now explain." }),
+    ]);
+    const spoken = events.slice(0, -1);
+    expect(materializeMessages(spoken)[0]?.content).toMatch(/^Live voice turn.*\n\nRead my file$/u);
+    expect(materializeMessages(spoken, { injectLatestContext: false })[0]?.content).toBe("Read my file");
+    expect(materializeMessages(events).map(m => m.content)).toEqual(["Read my file", "Done.", "Now explain."]);
+  });
   it("materializes bounded inline images as part of the canonical user message", () => {
     const image = {
       type: "image" as const,

@@ -3,7 +3,7 @@ import type { InferenceRequest, InferenceTransport } from "./contracts";
 /**
  * In-turn provider resilience.
  *
- * A turn used to be destroyed by one 429 or one dropped connection:
+ * A turn used to be destroyed by one 429 or one dropped setup connection:
  * `collectInference` let the transport error out, `runTurn` wrote `turn.failed`,
  * and recovery was the human pressing Retry — after twenty steps that may
  * already have written files. This wraps the transport the turn was handed so a
@@ -28,12 +28,10 @@ import type { InferenceRequest, InferenceTransport } from "./contracts";
  * replaying the request would duplicate it into the assistant message. So a
  * failure after the first event is always terminal, whatever its code says.
  *
- * What this deliberately does not do: it never redelivers a request whose
- * effects it cannot see. It also does not journal its attempts. `runTurn`
- * records one `inference.started` per logical request, bound to an
- * `idempotencyKey` that every attempt reuses; an attempt is a redelivery of
- * that request, not a second one, and inventing durable events for it would
- * make the journal disagree with the digest it already committed.
+ * The journal's idempotency key identifies one logical step locally. It is
+ * not provider-side deduplication. Even before the first visible delta a POST
+ * can have consumed quota or started a tool call. Never infer non-delivery
+ * from a failed fetch, timeout, gateway error or incomplete stream.
  */
 
 export type InferenceRetryPolicy = Readonly<{
@@ -65,38 +63,6 @@ export type NamedTransportFailure = Readonly<{
   retryAfter?: string;
 }>;
 
-/**
- * Codes that describe the *carriage* of the request rather than a verdict on
- * its content. `stream-truncated`/`stream-interrupted` are here because a body
- * that stopped arriving before any event is exactly the dropped connection this
- * exists for; one that stopped after an event is caught by the observed-attempt
- * bound instead.
- */
-const RETRYABLE_TRANSPORT_CODES: ReadonlySet<string> = new Set([
-  "network-or-cors",
-  "offline",
-  "timeout",
-  "stream-truncated",
-  "stream-interrupted",
-  // How the local providers spell `network-or-cors`. Both codes name the same
-  // event — a `fetch` that rejected before any response existed — and neither
-  // browser will say whether that was a refused preflight or a model server
-  // that dropped the connection, which is why both names concede the
-  // ambiguity. Only the cloud spelling was listed, so the identical dropped
-  // socket destroyed a turn against Ollama or LM Studio while surviving it
-  // against OpenAI. A CORS refusal really is permanent, and it now costs three
-  // attempts inside the first couple of seconds before the same diagnostic
-  // surfaces — the price the cloud lane has always paid for the same guess.
-  "cors-or-private-network-access",
-]);
-
-/**
- * "The provider answered with an HTTP status" — the one code whose
- * retryability is decided by the status rather than by the code alone. An
- * `http` raised without a status stays terminal.
- */
-const HTTP_FAILURE_CODES: ReadonlySet<string> = new Set(["http"]);
-
 export function withInferenceRetry(
   transport: InferenceTransport,
   policy: InferenceRetryPolicy | undefined = DEFAULT_INFERENCE_RETRY_POLICY,
@@ -105,13 +71,13 @@ export function withInferenceRetry(
   return {
     id: transport.id,
     posture: transport.posture,
-    async *stream(request: InferenceRequest, signal: AbortSignal) {
+    async *stream(request: InferenceRequest, signal: AbortSignal, onSetup?: (status: string) => void) {
       let previousDelayMs = 0;
       for (let attempt = 1; ; attempt += 1) {
         signal.throwIfAborted();
         let observed = false;
         try {
-          for await (const event of transport.stream(request, signal)) {
+          for await (const event of transport.stream(request, signal, onSetup)) {
             observed = true;
             yield event;
           }
@@ -123,6 +89,10 @@ export function withInferenceRetry(
           if (waitMs === undefined) throw error;
           previousDelayMs = waitMs;
           await abortableDelay(waitMs, signal);
+          // Do not burn the remaining attempts during a Wi-Fi/cellular handoff.
+          // Only wait between eligible retries, never after output or a tool call.
+          if (transport.posture !== "local" && typeof window !== "undefined"
+            && window.navigator.onLine === false) await waitForNetwork(window, signal);
         }
       }
     },
@@ -150,13 +120,10 @@ export function retryWaitMs(
 }
 
 export function isRetryableTransportFailure(failure: NamedTransportFailure): boolean {
-  if (!HTTP_FAILURE_CODES.has(failure.code)) return RETRYABLE_TRANSPORT_CODES.has(failure.code);
-  const status = failure.status;
-  if (status === undefined) return false;
-  // 408 and 429 are the provider asking for the same request again; 5xx is the
-  // provider failing to answer it. Every other 4xx is a verdict on the request
-  // itself, and repeating it would only spend the user's quota.
-  return status === 408 || status === 429 || (status >= 500 && status <= 599);
+  if (failure.code === "setup-interrupted") return true;
+  // Explicit incomplete request, rate limit or service unavailable. A generic
+  // 5xx (especially a proxy losing an upstream reply) is not a refusal.
+  return failure.code === "http" && [408, 429, 503].includes(failure.status ?? 0);
 }
 
 /**
@@ -220,22 +187,29 @@ function plainRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-async function abortableDelay(milliseconds: number, signal: AbortSignal): Promise<void> {
+export function waitForNetwork(target: EventTarget, signal: AbortSignal, timeoutMs = 45_000) {
+  return abortableDelay(timeoutMs, signal, target);
+}
+
+export async function abortableDelay(milliseconds: number, signal: AbortSignal, reconnect?: EventTarget): Promise<void> {
   signal.throwIfAborted();
   if (milliseconds <= 0) return;
   await new Promise<void>((resolve, reject) => {
     const settle = () => {
       clearTimeout(timer);
       signal.removeEventListener("abort", abort);
+      reconnect?.removeEventListener("online", resume);
     };
     const abort = () => {
       settle();
       reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
     };
-    const timer = setTimeout(() => {
+    const resume = () => {
       settle();
       resolve();
-    }, milliseconds);
+    };
+    const timer = setTimeout(resume, milliseconds);
+    reconnect?.addEventListener("online", resume, { once: true });
     signal.addEventListener("abort", abort, { once: true });
   });
 }

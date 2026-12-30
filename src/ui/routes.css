@@ -1836,6 +1836,13 @@
   .brand-mark {
     width: 22px;
     height: 22px;
+    margin-right: 0;
+  }
+
+  :root[data-rail] .topbar .brand {
+    padding: 0;
+    min-width: var(--touch-target);
+    justify-content: center;
   }
 
   .brand-name {
@@ -2361,6 +2368,32 @@
     flex: 0 1 auto;
   }
 
+  .session-record {
+    display: flex;
+    gap: var(--sp-2);
+    align-items: center;
+    justify-content: space-between;
+    padding-top: var(--sp-2);
+    font-size: var(--fs-meta);
+  }
+
+  .session-bar__instruments .session-status-chip {
+    min-width: var(--touch-target);
+  }
+
+  @media (max-width: 480px) {
+    .session-bar__instruments { gap: 0; }
+    .session-bar .session-runtime { max-width: clamp(46px, calc(100vw - 332px), 132px); }
+  }
+
+  @media (max-width: 380px) {
+    .chat-stage .session-bar { grid-template-columns: minmax(5rem, 1fr) auto; }
+    .session-bar .profile-monogram {
+      position: absolute;
+      clip-path: inset(50%);
+    }
+  }
+
   /* The verb that is pinned outside the strip that scrolls. Rename left this
      list when the title became its own control: a reading you scroll to is
      still a reading, a verb you scroll to is a verb nobody finds, and the
@@ -2390,6 +2423,8 @@
   /* The third pinned verb. Its own rule rather than a fourth selector on the
      44px list above, so the contract that pins that list stays readable. */
   .session-bar__switch.menu-select.compact .menu-select-trigger {
+    justify-content: center;
+    padding: 0;
     width: var(--touch-target);
     min-width: var(--touch-target);
     height: var(--touch-target);
@@ -2664,6 +2699,9 @@
   :root[data-density] .composer-wrap {
     padding-block: var(--sp-1) var(--sp-2);
   }
+
+  /* Both rows already reserve a full touch target. */
+  .composer { padding-block: 0; }
 
   /* `--fs-field` is the iOS zoom guard: anything smaller and focusing the
      composer zooms the whole page. The 24px leading is shared with desktop so
@@ -3635,6 +3673,7 @@
    */
   .compact-callout > summary,
   .skill-details > summary,
+  .profile-form-row input,
   .toggle-control,
   .profile-hub-scope .menu-select-trigger,
   .skills-toolbar .menu-select-trigger,

@@ -195,6 +195,9 @@ export function parseBridgeRequest(
   // than left to `selectRequestHeaders`: counting with an early exit means an
   // absurdly large header object costs the cap and not its own size.
   const rawHeaders = raw.headers ?? {};
+  if (provider === "openai-jwks" && (method !== "GET" || raw.stream || Object.keys(rawHeaders).length > 0)) {
+    return refuse(id, "malformed-request", "Public signing keys require a headerless, non-streaming GET.");
+  }
   const headers: Record<string, string> = {};
   let count = 0;
   for (const name in rawHeaders) {

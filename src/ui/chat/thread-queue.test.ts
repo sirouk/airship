@@ -89,12 +89,25 @@ describe("thread queue surface contract", () => {
     expect(app).toContain("}, [busy, inferenceConnected, messageQueue, online, queuePaused, sessionId]);");
   });
 
-  it("hands a refused fork-retry regeneration back to the branch composer", () => {
+  it("keeps a refused fork retry with its branch until the whole composer is empty", () => {
     const dispatch = app.slice(app.indexOf("void sendMessage(pending.prompt, pending.attachments)"));
     expect(dispatch).toContain(".then((admitted) =>");
     expect(dispatch).toContain("if (admitted) return;");
-    expect(dispatch).toContain("setInput((current) => (current.trim() ? current : pending.prompt));");
-    expect(dispatch).toContain("setAttachments((current) => (current.length ? current : pending.attachments));");
+    expect(dispatch).toContain("latestInput.current.trim()");
+    expect(dispatch).toContain("latestAttachments.current.length");
+    expect(dispatch).toContain("pendingForkRetry.current = pending;");
+    expect(dispatch).toContain("setPendingForkRetryRevision((value) => value + 1);");
+    expect(dispatch).toContain("setInput(pending.prompt);");
+    expect(dispatch).toContain("setAttachments(pending.attachments);");
+  });
+
+  it("does not clear composer intent added while a clean fork is activating", () => {
+    const fork = app.slice(app.indexOf("async function forkFromMessage"), app.indexOf("function consumeAdmittedResendDraft"));
+    expect(fork).toContain("const retryIntentRevision = composerIntentRevision.current");
+    expect(fork).toContain("attachments.length > 0");
+    expect(fork).toContain("composerIntentRevision.current === retryIntentRevision");
+    const edit = app.slice(app.indexOf("function editQueuedMessage"), app.indexOf("function sendQueuedMessageNow"));
+    expect(edit).toContain("invalidatePendingResend()");
   });
 
   it("refuses a full queue without clearing the composer, and states the real count", () => {
@@ -106,12 +119,14 @@ describe("thread queue surface contract", () => {
     expect(enqueue.indexOf("if (!admitted)")).toBeLessThan(enqueue.indexOf('setInput("");'));
   });
 
-  it("restores an aborted prompt only into an empty composer", () => {
-    // Read from the stopped conversation's own entry: with turns running in
-    // parallel there is no single "the aborted prompt", and restoring another
-    // thread's into this composer would be worse than restoring nothing.
-    expect(app).toContain("const stoppingPrompt = stoppingSessionId ? activePrompts.current.get(stoppingSessionId) : undefined");
-    expect(app).toContain("setInput((current) => current.trim() ? current : stoppingPrompt)");
+  it("restores an aborted composer intent only while its revision still owns the composer", () => {
+    // Read the stopped conversation's prompt and attachments as one intent.
+    // With turns running in parallel there is no ambient "aborted prompt", and
+    // a newer human writer invalidates the old intent before Stop can restore it.
+    expect(app).toContain("activeComposerIntents.current.get(stoppingSessionId)");
+    expect(app).toContain("composerIntentRevision.current === stoppingIntent.revision");
+    expect(app).toContain("setInput(stoppingIntent.prompt)");
+    expect(app).toContain("setAttachments(stoppingIntent.attachments)");
   });
 
   it("keeps a stopped queue paused across conversation switches and reconnects", () => {

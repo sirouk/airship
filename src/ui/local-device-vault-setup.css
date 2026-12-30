@@ -20,7 +20,7 @@
   align-items: baseline;
   flex-wrap: wrap;
   gap: var(--sp-2) var(--sp-3);
-  min-height: 44px;
+  min-height: 0;
 }
 
 .local-device-vault__header h2 { font-size: var(--fs-lead); }
@@ -84,6 +84,13 @@
   border-left-width: 3px;
   background: color-mix(in srgb, var(--v-caution) 8%, var(--surface-soft));
 }
+
+.local-device-vault__choice {
+  padding: var(--sp-2) 0;
+  border: 0;
+  background: none;
+}
+.local-device-vault__choice span { font-size: var(--fs-meta); }
 
 .local-device-vault__replacement > div:first-child {
   display: grid;

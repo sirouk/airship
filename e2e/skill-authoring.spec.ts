@@ -66,23 +66,23 @@ test("a profile override does not permanently disable removal", async ({ page })
   await openSkills(page, "skill-authoring-profile");
   await createSkill(page);
 
-  // Research, not the active General: changing the ACTIVE profile's skill policy
+  // Trace, not the active Echo: changing the ACTIVE profile's skill policy
   // deliberately opens a new pinned conversation and navigates to Chat
   // (`setProfileSkill`), so this route would be gone before the second half of
   // the claim could be measured. The defect is about the stored mode, not about
   // which profile stores it.
   await page.getByLabel("Skill scope").click();
-  await page.getByRole("option", { name: "Research", exact: true }).click();
+  await page.getByRole("option", { name: "Trace", exact: true }).click();
   const scoped = card(page);
   await expect(scoped).toBeVisible();
 
-  const mode = scoped.getByLabel(`Research mode for ${SKILL_NAME}`);
+  const mode = scoped.getByLabel(`Trace mode for ${SKILL_NAME}`);
   await mode.click();
   await page.getByRole("option", { name: "Always on", exact: true }).click();
   // While a profile genuinely decides on this skill, Remove refuses — and says
   // which profile, where the refused control is rather than in a tooltip.
   await expect(scoped.getByRole("button", { name: "Remove", exact: true })).toBeDisabled();
-  await expect(scoped).toContainText("Research");
+  await expect(scoped).toContainText("Trace");
 
   await mode.click();
   await page.getByRole("option", { name: "Inherit global", exact: true }).click();

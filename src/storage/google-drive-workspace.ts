@@ -17,6 +17,10 @@ export type GoogleDriveWorkspace = Readonly<{
 
 type DriveFile = { id: string; name: string; mimeType: string; webViewLink?: string; appProperties?: Record<string, string> };
 
+export function googleDriveNamespace(key: WorkspaceRootKey): Promise<string> {
+  return key.opaqueObjectId("airship/google-drive-workspace/v1");
+}
+
 /** Locates one app-created, user-visible workspace hierarchy using drive.file. */
 export class GoogleDriveWorkspaceManager {
   private readonly fetchImplementation: typeof fetch;
@@ -31,7 +35,7 @@ export class GoogleDriveWorkspaceManager {
 
   async connectOrCreate(name = "Airship Workspace", signal?: AbortSignal): Promise<GoogleDriveWorkspace> {
     const workspaceName = validFolderName(name);
-    const namespaceId = await this.key.opaqueObjectId("airship/google-drive-workspace/v1");
+    const namespaceId = await googleDriveNamespace(this.key);
     const workspace = await this.findOrCreateFolder(workspaceName, "root", "workspace", namespaceId, signal);
     const root = await this.findOrCreateFolder("root", workspace.id, "root", namespaceId, signal);
     const segments = await this.findOrCreateFolder("segments", root.id, "segments", namespaceId, signal);
@@ -48,7 +52,7 @@ export class GoogleDriveWorkspaceManager {
    * therefore uses this fail-closed path exclusively.
    */
   async connectExisting(signal?: AbortSignal): Promise<GoogleDriveWorkspace> {
-    const namespaceId = await this.key.opaqueObjectId("airship/google-drive-workspace/v1");
+    const namespaceId = await googleDriveNamespace(this.key);
     const workspace = await this.findFolder("root", "workspace", namespaceId, signal);
     if (!workspace) throw workspaceNotFoundError();
     const root = await this.findFolder(workspace.id, "root", namespaceId, signal);
@@ -101,9 +105,10 @@ export class GoogleDriveWorkspaceManager {
     url.searchParams.set("spaces", "drive");
     url.searchParams.set("pageSize", "10");
     url.searchParams.set("orderBy", "createdTime");
-    url.searchParams.set("fields", "files(id,name,mimeType,webViewLink,appProperties)");
+    url.searchParams.set("fields", "files(id,name,mimeType,webViewLink,appProperties),nextPageToken,incompleteSearch");
     const response = await this.authorizedFetch(url, { signal });
-    const body = await driveJson<{ files?: DriveFile[] }>(response, "locate Google Drive workspace folder", signal);
+    const body = await driveJson<{ files?: DriveFile[]; nextPageToken?: string; incompleteSearch?: boolean }>(response, "locate Google Drive workspace folder", signal);
+    if (body.nextPageToken || body.incompleteSearch) throw new Error("Google Drive folder search was incomplete. Retry before opening this Vault.");
     const matches = (body.files ?? []).filter((file) => file.appProperties?.airshipNamespace === namespaceId && file.appProperties.airshipRole === role);
     for (const file of matches) assertFolder(file);
     if (matches.length > 1) throw ambiguousFolderError(role, matches.length);

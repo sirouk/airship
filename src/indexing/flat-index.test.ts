@@ -39,6 +39,27 @@ async function seed(index: FlatClientIndex): Promise<void> {
 }
 
 describe("FlatClientIndex lexical scoring", () => {
+  it("switches before top-k and ranks BM25 with no dense vector", async () => {
+    const index = new FlatClientIndex();
+    await seed(index);
+    const dense = Float32Array.from([0, 1, 0, 0]);
+    expect((await index.search(dense, ["kestrel"], 1))[0]?.chunkId).toBe("b");
+    const keyword = await index.search(new Float32Array(0), ["kestrel"], 1, "lexical");
+    expect(keyword[0]?.chunkId).toBe("a");
+    expect(keyword[0]?.score).toBe(keyword[0]?.lexicalScore);
+    expect((await index.search(dense, ["kestrel"], 1))[0]?.chunkId).toBe("b");
+  });
+
+  it("keeps stable same-path ties and only the highest-ranked window", async () => {
+    const index = new FlatClientIndex();
+    const chunks = Array.from({ length: 120 }, (_, i) => ({
+      ...chunk(String(i), "same words", [1, 0, 0, 0]), path: "group-" + (i % 6),
+    }));
+    await index.upsert(chunks);
+    const hits = await index.search(NEUTRAL, ["same"], 5);
+    expect(hits.map((hit) => hit.chunkId)).toEqual(["0", "6", "12", "18", "24"]);
+  });
+
   it("ranks by a term that discriminates, not by one every document shares", async () => {
     const index = new FlatClientIndex("lexical");
     await seed(index);

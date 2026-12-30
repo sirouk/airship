@@ -253,11 +253,15 @@ test.describe("a conversation you deleted is not a conversation you lost", () =>
     expect((await readLedgerIds(page)).length).toBe(2);
 
     await page.goto(`/?airshipLabNamespace=${namespace}#vault`);
-    const wipe = page.getByRole("button", { name: "Wipe storage" }).first();
+    await expect(page.getByText(/Unsent drafts can survive a reload in this tab/).filter({ visible: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Erase continuity record" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Wipe storage" })).toHaveCount(0);
+    await page.getByText("Storage controls · erase activity or wipe this tab").click();
+    await expect(page.getByRole("button", { name: "Erase continuity record" })).toBeVisible();
+    const wipe = page.getByRole("button", { name: "Wipe storage" });
     await expect(wipe).toBeVisible({ timeout: 20_000 });
     await wipe.click();
-    // The danger zone confirms before it destroys: "Wipe Ephemeral? Reloading
-    // this page forgets every conversation, draft and intermediate…".
+    await expect(page.getByRole("dialog")).toContainText("Unsent drafts can survive in this tab");
     await page.getByRole("button", { name: "Yes, wipe it", exact: true }).click();
 
     /*

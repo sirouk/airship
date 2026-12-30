@@ -2,11 +2,12 @@ import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
 import { createBuiltInProfileCatalog } from "../profiles/catalog";
+import { themeCssVariables } from "../profiles/domain";
 import { applyPreferenceOverrides, DEFAULT_PREFERENCES, STYLESHEET_PRESENTATION_DEFAULTS } from "./platform-shell";
 import { themePresentation, themePresentationSummary } from "./profile-theme-swatch";
 
 const tokens = await readFile(new URL("./tokens.css", import.meta.url), "utf8");
-const builtInThemes = (await createBuiltInProfileCatalog()).themes;
+const { profiles, themes: builtInThemes } = await createBuiltInProfileCatalog();
 
 function fakeRoot() {
   return { dataset: {} as Record<string, string>, style: {} as { colorScheme?: string } };
@@ -19,9 +20,25 @@ function theme(themeId: string) {
 }
 
 describe("theme presentation reaches the document", () => {
+  it.each([
+    ["general", "#28def4", "#c3a4ff", "default", "comfortable"],
+    ["research", "#ffb740", "#ff9279", "large", "comfortable"],
+    ["builder-systems", "#bd93f9", "#64f5ae", "default", "compact"],
+  ])("applies %s's own accents and spacing without overriding Paper mode or larger text", (id, accent, bright, typeScale, density) => {
+    const selected = theme(profiles.find((profile) => profile.profileId === id)!.theme.themeId);
+    const base = themePresentation(selected);
+    const root = fakeRoot();
+    applyPreferenceOverrides(DEFAULT_PREFERENCES, root as unknown as HTMLElement, base);
+    expect(root.dataset).toMatchObject({ typeScale, density });
+    expect(themeCssVariables(selected, DEFAULT_PREFERENCES.mode))
+      .toMatchObject({ "--accent": accent, "--accent-bright": bright });
+    applyPreferenceOverrides({ ...DEFAULT_PREFERENCES, mode: "light", typeScale: "x-large", density: "compact" }, root as unknown as HTMLElement, base);
+    expect(root.dataset).toMatchObject({ mode: "light", typeScale: "x-large", density: "compact" });
+    expect(Object.values(themeCssVariables(selected, "light")).every((value) => !value)).toBe(true);
+  });
+
   it("lets a theme establish type scale, density, corners and body font under default preferences", () => {
-    // Blue Ledger is the only built-in whose manifest asks for anything other
-    // than the stylesheet baseline. Before the preference layer took a base,
+    // Blue Ledger requests compact type and spacing. Before the preference layer took a base,
     // these four assertions were all "comfortable/subtle/default/system-sans":
     // the theme wrote them and the preference layer overwrote them one
     // statement later, which made ThemeManifest.typography/.layout dead.

@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useId, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { trapFocus } from "./focus-trap";
 
 /**
@@ -354,6 +354,16 @@ export function Popover({
    * out from under a reader who is doing nothing but reading.
    */
   const openRef = useRef(false);
+  /**
+   * A control mounted underneath a stationary pointer has not been hovered.
+   *
+   * Folder attachment swaps its action row while the native picker is closing.
+   * The new Details trigger can land under the old Open button's pointer and
+   * receives a synthetic `pointerenter` without any travel. Arm that fresh host
+   * only once the pointer has actually left it; hosts mounted elsewhere start
+   * armed and keep ordinary hover disclosure.
+   */
+  const hoverIntentArmed = useRef(true);
 
   function cancelIntent() {
     if (intent.current !== undefined) window.clearTimeout(intent.current);
@@ -362,8 +372,16 @@ export function Popover({
 
   useEffect(() => cancelIntent, []);
   useEffect(() => { openRef.current = open; }, [open]);
+  useLayoutEffect(() => {
+    hoverIntentArmed.current = !(hostRef.current?.matches(":hover") ?? false);
+  }, []);
 
-  useEffect(() => {
+  /*
+   * Measurement and dismissal listeners must exist before the open panel paints.
+   * A passive effect left one frame where Escape reached no listener; the panel
+   * then measured itself as a sheet and stayed over the route indefinitely.
+   */
+  useLayoutEffect(() => {
     if (!open) return;
     const host = hostRef.current;
     if (host) {
@@ -566,7 +584,12 @@ export function Popover({
       data-side={side}
       data-intent={openIntent}
       onPointerEnter={(event) => {
-        if (event.pointerType !== "mouse") return;
+        if (event.pointerType !== "mouse" || !hoverIntentArmed.current) return;
+        const priorTarget = event.relatedTarget;
+        if (priorTarget instanceof Node && !priorTarget.isConnected) {
+          hoverIntentArmed.current = false;
+          return;
+        }
         cancelIntent();
         intent.current = window.setTimeout(() => {
           // Only an open that was still closed is a glance. Re-entering the
@@ -578,6 +601,7 @@ export function Popover({
       }}
       onPointerLeave={(event) => {
         if (event.pointerType !== "mouse") return;
+        hoverIntentArmed.current = true;
         cancelIntent();
         // `:focus-within` pins the panel open: a keyboard user reading it must
         // not lose it because the mouse happened to move.

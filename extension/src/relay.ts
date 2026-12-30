@@ -20,6 +20,7 @@ import {
   type BridgeMethod,
   type BridgeRuntimeCapabilities,
   type HeaderReader,
+  allowedGitHubDeviceRequest,
   describeProviderAvailability,
   destinationRequiresUserAgentOverride,
   resolveDestination,
@@ -169,6 +170,10 @@ export function createBridgeRelay(options: BridgeRelayOptions): BridgeRelay {
     const destination = resolveDestination(request.provider, request.path, limits, destinations);
     if (!destination.ok) {
       fail(request.id, entry, "destination-refused", destination.message);
+      return;
+    }
+    if (request.provider === "github-device" && !allowedGitHubDeviceRequest(destination.destination, request)) {
+      fail(request.id, entry, "malformed-request", "Only the configured GitHub App's device requests are allowed.");
       return;
     }
     const capabilities = await options.resolveCapabilities();

@@ -5,6 +5,7 @@ import { assertValidSessionInferenceBinding } from "../core/inference-binding";
 import {
   JournalConflictError,
   projectedSessionPins,
+  projectedArchive,
   projectedSessionTitle,
   type DurableEvent,
   type JournalAppendOptions,
@@ -285,6 +286,7 @@ export class EncryptedObjectJournalBackend implements JournalBackend {
       const updated: SessionRecord = {
         ...current,
         title: projectedSessionTitle(events, current.title),
+        ...projectedArchive(events),
         // A replay grants nothing; see `JournalAppendOptions`.
         ...(options?.replay ? {} : projectedSessionPins(events, current)),
         /* Bookkeeping does not make a conversation recent; see
@@ -750,6 +752,7 @@ function validateSession(value: unknown): asserts value is SessionRecord {
   if (!isRecord(value) || !isRecord(value.manifest)) throw new Error("Encrypted session record is invalid.");
   requiredString(value.id, "session ID");
   requiredString(value.title, "session title");
+  if (value.archived !== undefined && typeof value.archived !== "boolean") throw new Error("Invalid archive state.");
   requiredString(value.createdAt, "session creation time");
   requiredString(value.updatedAt, "session update time");
   requiredInteger(value.headSequence, "session head sequence", true);
@@ -802,7 +805,7 @@ function validateManifest(value: Record<string, unknown>): asserts value is Sess
       !["oauth-pkce", "api-key", "local-none"].includes(String(binding.authMethod)) ||
       !(binding.version === 1
         ? ["e2ee-attestable", "provider-tls", "loopback-local"]
-        : ["provider-tls", "loopback-local"]
+        : ["provider-tls", "loopback-local", "loopback-proxy"]
       ).includes(String(binding.transportBoundary)) ||
       !Number.isFinite(Date.parse(String(binding.boundAt)))
     ) throw new Error("Encrypted session inference binding is invalid.");

@@ -24,8 +24,8 @@ test("the source conversation names the fork point of every alternate", async ({
   /*
    * The actions toolbar arms `pointer-events` only under a live hover, and
    * a hover anchored while the answer is still streaming dies with it: turn
-   * settlement reflows the transcript (the idle load strip unmounts at the
-   * house rung; completion chrome mounts above it), the card slides out
+   * settlement reflows the transcript (the idle strip unmounts at
+   * Minimal; completion chrome mounts above it), the card slides out
    * from under the anchored pointer, and the eventual hit test lands on
    * `.message-body`. Enabled, then hover the settled card, then click — the
    * order a person's hand does it in.

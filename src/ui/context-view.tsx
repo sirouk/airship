@@ -24,7 +24,7 @@ export type ContextViewProps = Readonly<{
   sharedSearch?: FederatedMemorySearchState;
   onGenerationChange?: (generationDigest?: string) => void;
   /** Opens an indexed source in the editor. Unwired hosts get no button. */
-  onOpenFile?: (path: string) => void;
+  onOpenFile?: (path: string, hit?: ClientContextSearchHit) => void;
   /**
    * How this view renders a lineage chip.
    *
@@ -663,7 +663,7 @@ function candidateRank(candidate: ClientContextCandidate): number {
 function ContextCandidateRow({ candidate, generationDigest, onOpenFile, renderProvenance }: Readonly<{
   candidate: ClientContextCandidate;
   generationDigest: string;
-  onOpenFile?: (path: string) => void;
+  onOpenFile?: (path: string, hit?: ClientContextSearchHit) => void;
   renderProvenance: ContextViewProps["renderProvenance"];
 }>) {
   const degraded = candidate.status !== "indexed";
@@ -711,14 +711,14 @@ function ContextHitRow({ hit, rank, generationDigest, onOpenFile, renderProvenan
   hit: ClientContextSearchHit;
   rank: number;
   generationDigest: string;
-  onOpenFile?: (path: string) => void;
+  onOpenFile?: (path: string, hit?: ClientContextSearchHit) => void;
   renderProvenance: ContextViewProps["renderProvenance"];
 }>) {
   const [expanded, setExpanded] = useState(false);
   const bytes = new TextEncoder().encode(hit.text).byteLength;
   const rows: ProvenanceRow[] = [
-    noteRow("72% deterministic dense score · 28% lexical overlap. Hybrid score within this corpus only; never comparable across groups."),
-    factRow("Scores", `Dense ${formatScore(hit.denseScore)} · Lexical ${formatScore(hit.lexicalScore)} · Combined ${formatScore(hit.score)}`),
+    noteRow(hit.ranking === "bm25" ? "BM25 keyword score. No dense vectors scored." : "72% dense score · 28% BM25. Hybrid score within this corpus only; never comparable across groups."),
+    factRow("Scores", hit.ranking === "bm25" ? "BM25 " + formatScore(hit.score) : `Dense ${formatScore(hit.denseScore)} · Lexical ${formatScore(hit.lexicalScore)} · Combined ${formatScore(hit.score)}`),
     inheritedRow("Path", hit.path, "this hit's name"),
     factRow("Chunk index", String(hit.chunkIndex)),
     factRow("Retrieved", formatBytes(bytes)),
@@ -732,8 +732,8 @@ function ContextHitRow({ hit, rank, generationDigest, onOpenFile, renderProvenan
       <div class="context-hit-heading">
         <span>{String(rank).padStart(2, "0")}</span>
         <strong>{displayPath(hit.path)}</strong>
-        <small>chunk {hit.chunkIndex} · hybrid {formatScore(hit.score)} · {formatBytes(bytes)} retrieved</small>
-        {onOpenFile ? <button class="context-open" type="button" onClick={() => onOpenFile(hit.path)}>Open in editor</button> : null}
+        <small>chunk {hit.chunkIndex} · {hit.ranking === "bm25" ? "BM25" : "hybrid"} {formatScore(hit.score)} · {formatBytes(bytes)} retrieved</small>
+        {onOpenFile ? <button class="context-open" type="button" onClick={() => onOpenFile(hit.path, hit)}>Open in editor</button> : null}
         {renderProvenance(workspaceBaseName(hit.path), rows)}
       </div>
       <p class="context-hit__why" data-confidence={hit.confidence}><span>{humanKind(hit.path)}</span>{whyMatched(hit)}</p>

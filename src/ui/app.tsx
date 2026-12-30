@@ -1,7 +1,8 @@
 import { formatBytes } from "../core/bytes";
+import { ChatSources, type SourceReference } from "./chat/workspace-reference";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { isReclaimableObjectStore } from "../storage/object-store";
-import { ApprovalBroker, redactForDisplay } from "../approvals/broker";
+import { ApprovalBroker, redactForDisplay, type PendingApproval } from "../approvals/broker";
 // Type only: erased at build time, so the dock's code is still fetched rather
 // than pulled back into the entry chunk.
 import type { ApprovalDockProps } from "./approval-dock";
@@ -49,7 +50,6 @@ import type {
 // pull a fixture-only Git backend into the startup chunk.
 import type { BrowserGitClient } from "../git/client";
 import type { GitOperation, GitOperationDescriptor } from "../git/types";
-import type { WorkspaceGitRepositorySeed } from "../git/workspace-adapter";
 import type { VaultContextFabricPort } from "../vault/context-fabric-port";
 import type { ExecutionCapability } from "../execution/runtime-registry";
 import {
@@ -67,10 +67,8 @@ import {
   type ProfileCatalogCheckpoint,
   type ProfileCatalogStore,
 } from "../profiles/persistence";
-import {
-  PROFILE_BOUNDARY_NOTE,
-  PROFILE_MEMORY_SCOPE_LABELS,
-} from "./profiles-governance";
+import { PROFILE_DRAFT_DISCARD_PROMPT } from "./profiles-governance";
+import type { ProfileEditorDraft } from "./profile-manager-view";
 import type { VNode } from "preact";
 import type { QuarantineReportProps, ResumeReportProps } from "./chat/resume-report";
 import { providerBoundaryLabel } from "../inference/transport-boundary-label";
@@ -83,10 +81,8 @@ import {
   resolveProfileWebBodies,
   resolveProfileWebEgress,
   resolveProfileForSession,
-  resolveSkillDecisions,
   themeCssVariables,
   type ProfileRevision,
-  type ResolvedSkillDecision,
   type SkillMode,
   type SkillRevisionDraft,
   type ThemeColorScheme,
@@ -101,7 +97,6 @@ import {
   type SessionForkResult,
   type SessionLibraryDetail,
   type SessionLifecycle,
-  type SessionListItem,
 } from "../sessions";
 import {
   forkActivationManifestMatches,
@@ -137,6 +132,7 @@ import {
   type VaultSnapshot,
 } from "../vault/coordinator";
 import type { LocalDeviceWorkspaceKey } from "../storage/local-device-keyring";
+import { rememberVaultDestination } from "../vault/last-destination";
 import {
   type LocalDeviceVaultHandle,
   type LocalDeviceVaultStatus,
@@ -165,6 +161,7 @@ import { useBottomFloor } from "./bottom-floor";
 import { LOCAL_LAB_BUILD } from "../local-lab-build";
 import { loadRetryableChunk } from "./chunk-recovery";
 import { MenuSelect } from "./menu-select";
+import { contextActions } from "./context-actions";
 import { MobileNavigation } from "./mobile-navigation";
 import { ModelControl } from "./model-control";
 import { DeferredRunDetails } from "./chat/deferred-run-details";
@@ -192,7 +189,6 @@ import {
   type VaultBackend,
 } from "./platform-shell";
 import { Rail } from "./rail";
-import { collapseLineageBranches } from "./recent-lineage";
 import {
   isRailToggleChord,
   loadRailPreference,
@@ -260,7 +256,11 @@ import type {
  * failed turn must still say something rather than throwing inside its own
  * error handler.
  */
-const loadTurnRecovery = () => import("./chat/turn-recovery");
+const loadTurnRecovery = () => loadRetryableChunk(
+  "turn-recovery",
+  () => import("./chat/turn-recovery"),
+  developmentChunkEntry("chat/turn-recovery.ts"),
+);
 // One owner for everything a turn says out loud. Before it, the in-flight
 // utterance named a storage operation, arrival quoted an empty stream buffer,
 // and the local-command lane was silent in both directions.
@@ -273,8 +273,7 @@ import {
   useTurnNarration,
   workingAnnouncement,
 } from "./chat/turn-narration";
-import { claimThreadDraftHydration, readThreadDraft, writeThreadDraft } from "./chat/thread-draft";
-import { readDurableDraft, writeDurableDraft } from "./chat/durable-draft";
+import { claimThreadDraftHydration, readThreadDraft, threadDraftKey, writeThreadDraft } from "./chat/thread-draft";
 import { publishReloadRisk } from "./reload-risk";
 import type { UnrecoveredWork } from "./chat/return-ledger";
 import { browserReturnLedgerStorage } from "./chat/ledger-storage";
@@ -296,7 +295,7 @@ import {
   transcriptIntroNote,
 } from "./chat/transcript-intro";
 import { DeferredTabPresenceNote } from "./deferred-tab-presence";
-import { ProfileThemeSwatch, themePresentation, themePresentationSummary } from "./profile-theme-swatch";
+import { profileBadgeStyle, profileMonogram, profileThemeFor, themePresentation } from "./profile-theme-swatch";
 import { durabilityLabel, durabilityStatusMark, durabilityShort, type DurabilityState } from "./durability-indicator";
 import { DeferredRouteFailure } from "./deferred-route-failure";
 import { RouteSkeleton } from "./route-skeleton";
@@ -309,9 +308,36 @@ import {
 } from "./connectivity";
 
 type View = NavigationView;
+type ActiveComposerIntent = Readonly<{
+  prompt: string;
+  attachments: readonly ComposerAttachment[];
+  revision: number;
+}>;
+
+function sameComposerAttachments(
+  left: readonly ComposerAttachment[],
+  right: readonly ComposerAttachment[],
+): boolean {
+  return left.length === right.length && left.every((attachment, index) => (
+    attachment.id === right[index]?.id && attachment.file === right[index]?.file
+  ));
+}
+
+type PreAdmissionResend = {
+  prompt: string;
+  profileId: string;
+  invalidated: boolean;
+  threadDraft: string | null;
+  workspace?: Runtime["workspace"];
+  durableClaim: string;
+  durableWrite: Promise<string | undefined>;
+};
+
 type UiMessage = {
   id: string;
   role: "user" | "assistant";
+  /** Durable turn identity; absent only before the journal admits the turn. */
+  turnId?: string;
   content: string;
   /**
    * Set only on a conversation seed — the message that states what runtime the
@@ -424,27 +450,8 @@ type QueuedComposerItem = Readonly<{
   attachments: readonly ComposerAttachment[];
 }>;
 
-/** The conversation rail is intentionally a light index, rather than a
- * miniature session inspector.  It carries just enough local metadata to let
- * a person re-find a thread without exposing runtime pins or credentials. */
-type RecentConversation = Readonly<{
-  id: string;
-  profileId: string;
-  title: string;
-  preview: string;
-  updatedAt: string;
-  favorite: boolean;
-  durableEventCount: number;
-  /** A turn is in flight in this conversation. Page state, never journal state. */
-  running?: boolean;
-  /** Branches of this row's lineage the shortcut collapsed behind it. */
-  hiddenBranchCount: number;
-  open(): void;
-  toggleFavorite(): void;
-  moveFavorite(beforeSessionId?: string): void;
-}>;
-
-type RecentConversationCacheEntry = Readonly<{ preview: string; updatedAt: string }>;
+type RecentConversation = import("./recent-lineage").RecentConversation;
+type RecentConversationCacheEntry = import("./recent-lineage").RecentConversationCacheEntry;
 
 type Runtime = {
   /**
@@ -523,6 +530,7 @@ type DurableAdoptionDescriptor = Readonly<{
   label: string;
   kind: "cloud" | "local-device";
   source: "migrate-active" | "target-authoritative";
+  creatingLocalVault?: boolean;
 }>;
 
 type EditorScreenComponent = typeof import("./editor-view").EditorView;
@@ -537,21 +545,7 @@ type SessionsScreenComponent = typeof import("./sessions-route").SessionsView;
 type VaultScreenComponent = typeof import("./vault-view").VaultView;
 type ProviderConnectionsScreenComponent = typeof import("./provider-connections-view").ProviderConnectionsView;
 const WORKSPACE_EDITOR_BYTE_LIMIT = 128 * 1024;
-type ProfileEditorDraft = {
-  profileId: string;
-  name: string;
-  description: string;
-  systemPrompt: string;
-  themeId: string;
-  workspaceBinding: "active-workspace" | "workspace-id";
-  workspaceId: string;
-  memoryScope: "session" | "profile" | "workspace";
-  approvalMode: "ask-first" | "auto-approve" | "full-access";
-  webEgress: "node-first" | "browser-only";
-  webBodies: "any" | "text-only";
-  reasoningVisibility: "collapsed" | "expanded";
-  density: "minimal" | "balanced" | "instrumented";
-};
+type ProfileScreenComponent = typeof import("./profile-manager-view").ProfileManagerView;
 
 /**
  * The return ledger, fetched rather than shipped at first paint.
@@ -766,7 +760,14 @@ const welcomeMessage: UiMessage = {
   content: TRANSCRIPT_SEED_BODY,
 };
 
-const PROFILE_DRAFT_DISCARD_PROMPT = "Discard unsaved profile edits?";
+/** The first-run guide isn't an agent reply. Retain only session-specific notices. */
+function withoutWelcome(rows: UiMessage[]): UiMessage[] {
+  const first = rows[0];
+  if (!first?.seed || first.marker) return rows;
+  const content = transcriptIntroNote(first.content, TRANSCRIPT_SEED_BODY);
+  return content ? [{ ...first, content, seed: undefined }, ...rows.slice(1)] : rows.slice(1);
+}
+
 
 /**
  * Why Send and Enter wait out a model or storage transition.
@@ -909,6 +910,8 @@ function uiMessageRevision(message: UiMessage): string {
     message.parts?.map(messagePartRevision).join("|") ?? "",
     message.status ?? "",
     message.receipt?.receiptId ?? "",
+    message.turnId ?? "",
+    message.history?.turnStatus ?? "",
     message.error ? "error" : "ok",
   ].join(":");
 }
@@ -1032,6 +1035,7 @@ function transcriptMessagesFromPresentation(presentation: SessionMessagePresenta
     return {
       id: row.id,
       role: row.role,
+      turnId: row.turnId,
       content: messagePlainText(row.parts),
       parts: row.parts,
       ...(row.receipt ? { receipt: row.receipt } : {}),
@@ -1097,126 +1101,6 @@ async function findPresentSessions(
 }
 
 /** `localStorage`, or nothing where a private mode refuses it. */
-async function loadRecentConversations(
-  library: SessionLibrary,
-  open: (sessionId: string) => void,
-  setFavorite: (sessionId: string, favorite: boolean) => void,
-  moveFavorite: (sessionId: string, beforeSessionId?: string) => void,
-  signal: AbortSignal,
-  profileId: string,
-  cache: Map<string, RecentConversationCacheEntry>,
-  activeSessionId: string | undefined,
-): Promise<readonly RecentConversation[]> {
-  const [page, favorites] = await Promise.all([
-    library.list({ sort: "updated-desc", limit: 200, profileId }, signal),
-    library.favorites(profileId, signal),
-  ]);
-  if (signal.aborted) return Object.freeze([]);
-  const favoriteOrder = new Map(favorites.map((favorite, index) => [favorite.sessionId, index]));
-  const indexed = [...page.items];
-  const indexedIds = new Set(indexed.map((item) => item.id));
-  const missingFavorites = new Set(favorites.map((favorite) => favorite.sessionId).filter((id) => !indexedIds.has(id)));
-  // The shortcut is bounded to ten rows, but an old favorite must not vanish
-  // merely because more than one 200-item ledger page was created afterward.
-  for (let offset = page.limit; missingFavorites.size > 0 && offset < page.total; offset += page.limit) {
-    const next = await library.list({ sort: "updated-desc", limit: page.limit, offset, profileId }, signal);
-    if (signal.aborted) return Object.freeze([]);
-    for (const item of next.items) {
-      if (!missingFavorites.delete(item.id)) continue;
-      indexed.push(item);
-    }
-  }
-  const itemById = new Map(indexed.map((item) => [item.id, item] as const));
-  // Every favorite stays in the shortcut, even after it falls outside the
-  // ordinary recency window. Non-favorites fill the remaining ten-row budget;
-  // if a profile has more than ten favorites the scrollable tree shows all of
-  // them rather than silently dropping the oldest star.
-  const favoriteItems = favorites.flatMap((favorite) => {
-    const item = itemById.get(favorite.sessionId);
-    return item ? [item] : [];
-  });
-  // One row per lineage, not one row per branch. Edit & branch and Retry both
-  // produce peer sessions, so a question retried three times used to take four
-  // of the ten rows and push four unrelated conversations out of the shortcut
-  // entirely. The collapse happens *before* the ten-row budget is applied, so
-  // the rows it frees go to those unrelated conversations rather than being
-  // lost. The active conversation is pinned through it: withdrawing the row a
-  // person is currently reading would be a worse defect than the flooding.
-  const recentGroups = collapseLineageBranches(
-    indexed
-      .filter((item) => !favoriteOrder.has(item.id))
-      .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt)),
-    new Map(indexed.map((item) => [item.id, item.sourceSessionId] as const)),
-    new Set(activeSessionId ? [activeSessionId] : []),
-  ).slice(0, Math.max(0, 10 - favoriteItems.length));
-  const branchCounts = new Map(recentGroups.map((group) => [group.item.id, group.hiddenBranchCount] as const));
-  const selected = [...favoriteItems, ...recentGroups.map((group) => group.item)];
-  const conversations = await Promise.all(selected.map(async (item) => recentConversationFor(
-    item,
-    library,
-    open,
-    signal,
-    cache,
-    favoriteOrder.has(item.id),
-    setFavorite,
-    moveFavorite,
-    profileId,
-    branchCounts.get(item.id) ?? 0,
-  )));
-  if (signal.aborted) return Object.freeze([]);
-  return Object.freeze(conversations);
-}
-
-async function recentConversationFor(
-  item: SessionListItem,
-  library: SessionLibrary,
-  open: (sessionId: string) => void,
-  signal: AbortSignal,
-  cache: Map<string, RecentConversationCacheEntry>,
-  favorite: boolean,
-  setFavorite: (sessionId: string, favorite: boolean) => void,
-  moveFavorite: (sessionId: string, beforeSessionId?: string) => void,
-  profileId: string,
-  hiddenBranchCount: number,
-): Promise<RecentConversation> {
-  const cached = cache.get(item.id);
-  let preview = cached?.updatedAt === item.updatedAt ? cached.preview : undefined;
-  if (!preview) {
-    preview = "No messages yet";
-    try {
-      const detail = await library.inspect(item.id, undefined, signal);
-      const lastMessage = detail.transcript.messages.at(-1);
-      if (lastMessage) preview = conversationPreview(lastMessage.content, lastMessage.role);
-    } catch (error) {
-      if (signal.aborted) throw error;
-      // The index should stay useful even if an old record cannot be materialized.
-      preview = "Conversation ready";
-    }
-    cache.set(item.id, Object.freeze({ preview, updatedAt: item.updatedAt }));
-  }
-  return Object.freeze({
-    id: item.id,
-    profileId,
-    title: item.title,
-    preview,
-    updatedAt: item.updatedAt,
-    favorite,
-    durableEventCount: item.headSequence,
-    hiddenBranchCount,
-    open: () => open(item.id),
-    toggleFavorite: () => setFavorite(item.id, !favorite),
-    moveFavorite: (beforeSessionId) => moveFavorite(item.id, beforeSessionId),
-  });
-}
-
-function conversationPreview(value: string, role: "user" | "assistant"): string {
-  const clean = value.replace(/\s+/gu, " ").trim();
-  if (!clean) return role === "assistant" ? "Airship replied" : "You sent a message";
-  const prefix = role === "assistant" ? "Airship: " : "You: ";
-  const maximum = 72 - prefix.length;
-  return `${prefix}${clean.length > maximum ? `${clean.slice(0, Math.max(1, maximum - 1))}…` : clean}`;
-}
-
 function formatConversationTime(value: string): string {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return "";
@@ -1246,15 +1130,12 @@ const MINTED_ADDRESS_PREFIX = "airship.minted-chat-address.v1:";
  */
 const RESUME_SETTLE_CEILING_MS = 8_000;
 
-/**
- * The encrypted copy costs an authenticated envelope write, so it settles on a
- * slower clock than the tab copy. A composer left mid-sentence is idle for far
- * longer than this before a tab is closed.
- */
-const DRAFT_DURABLE_PERSIST_MS = 700;
-
 export function App() {
-  const [view, setView] = useState<View>(() => readViewHash());
+  const [requestedView, setView] = useState<View>(() => readViewHash());
+  const [localDeviceLocked, setLocalDeviceLocked] = useState(false);
+  // Render the unlock controls in place. The bookmark is still the requested
+  // conversation, not the temporary page-memory journal created during boot.
+  const view = localDeviceLocked && requestedView === "chat" ? "vault" : requestedView;
   const accessReconnectIntent = view === "access" && typeof window !== "undefined"
     ? parseAccessReconnectIntent(window.location.hash)
     : undefined;
@@ -1369,6 +1250,10 @@ export function App() {
     ...recentPaletteSessions.filter((session) => session.id === sessionId),
   ]), [recentPaletteSessions, sessionId]);
   const [recentProfileConversations, setRecentProfileConversations] = useState<readonly RecentConversation[]>([]);
+  const [railDeletion, setRailDeletion] = useState<import("./recent-lineage").RailDeletion>();
+  const canDeleteConversation = (id: string) => profileAuthorityId.current === profileId
+    && !activeTurns.current.has(id) && !localCommandAdmission.current.has(id)
+    && !preAdmissionResends.current.has(id) && !queuedMessagesBySession.current.has(id);
   const recentDurableEventCount = recentProfileConversations.reduce(
     (total, conversation) => total + conversation.durableEventCount,
     0,
@@ -1381,7 +1266,18 @@ export function App() {
   const [messages, setMessages] = useState<UiMessage[]>([welcomeMessage]);
   const [unreadTurnCount, setUnreadTurnCount] = useState(0);
   const [input, setInput] = useState("");
+  const [voice, setVoice] = useState<{ session: string; call: boolean; Panel: typeof import("./chat/voice").VoicePanel }>();
+  const voiceOwner = useRef(0);
+  useEffect(() => {
+    voiceOwner.current++;
+    setVoice(undefined);
+  }, [view, sessionId, profileId]);
+  const latestInput = useRef(input);
+  latestInput.current = input;
+  const composerIntentRevision = useRef(0);
   const [attachments, setAttachments] = useState<readonly ComposerAttachment[]>([]);
+  const latestAttachments = useRef(attachments);
+  latestAttachments.current = attachments;
   const [composerNotice, setComposerNotice] = useState<string>();
   /*
    * The compression gate before an in-place model switch. When the chosen
@@ -1437,8 +1333,35 @@ export function App() {
   const [slashRegistry, setSlashRegistry] = useState<SlashCommandRegistry>();
   const [slashSelection, setSlashSelection] = useState(0);
   const [slashMenuDismissedFor, setSlashMenuDismissedFor] = useState<string>();
-  const [files, setFiles] = useState<WorkspaceEntry[]>([]);
   const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceEntry[]>([]);
+  const [peek, setPeek] = useState<{
+    file: WorkspaceFile;
+    line: number;
+    Panel: typeof import("./chat/source-peek").SourcePeek;
+    workspace: WorkspacePort;
+    session: string;
+  }>();
+  const peekRequest = useRef(0);
+  const closePeek = useCallback(() => { peekRequest.current++; setPeek(undefined); }, []);
+  useEffect(closePeek, [view, profileId, sessionId]);
+  const chatSources = useMemo(() => ({
+    entries: new Map(workspaceFiles.map(entry => [entry.path, entry])),
+    async show({ path, line }: SourceReference) {
+      const workspace = runtime.current?.workspace;
+      if (!workspace || !sessionId || isWorkspaceControlPlanePath(path)) return;
+      const request = ++peekRequest.current;
+      try {
+        const [{ SourcePeek }, file] = await Promise.all([
+          import("./chat/source-peek"), readWorkspaceFileBounded(workspace, path, WORKSPACE_EDITOR_BYTE_LIMIT),
+        ]);
+        if (request !== peekRequest.current || workspace !== runtime.current?.workspace) return;
+        if (!file) { setRuntimeStatus("File no longer in this workspace."); return; }
+        setPeek({ Panel: SourcePeek, file, line, workspace, session: sessionId });
+      } catch {
+        if (request === peekRequest.current) setRuntimeStatus("Workspace preview unavailable. Try again from the editor.");
+      }
+    },
+  }), [workspaceFiles, sessionId]);
   const [selectedFileSelection, setSelectedFileSelection] = useState<EditorSelection>();
   const selectedFile = selectedFileSelection?.profileId === profileId
     ? selectedFileSelection.file
@@ -1566,6 +1489,8 @@ export function App() {
   const [capabilitiesViewError, setCapabilitiesViewError] = useState<string>();
   const [MemoryScreen, setMemoryScreen] = useState<MemoryScreenComponent>();
   const [memoryViewError, setMemoryViewError] = useState<string>();
+  const [ProfileScreen, setProfileScreen] = useState<ProfileScreenComponent>();
+  const [profileViewError, setProfileViewError] = useState<string>();
   const [SkillsScreen, setSkillsScreen] = useState<SkillsScreenComponent>();
   const [skillsViewError, setSkillsViewError] = useState<string>();
   const [GoogleDriveSetupScreen, setGoogleDriveSetupScreen] = useState<GoogleDriveSetupComponent>();
@@ -1768,6 +1693,7 @@ export function App() {
    * draft store and the ledger posture need.
    */
   const durableAuthorityAdopted = runtime.current?.storageId.startsWith("vault+") === true;
+  const tabDraftEnabled = !durableAuthorityAdopted && preferences.vaultBackend === "ephemeral";
   /*
    * Deliberately not `durableAuthorityAdopted`. Adoption publishes the runtime
    * ref several awaits before it publishes the journal, and Preact flushes a
@@ -1777,7 +1703,7 @@ export function App() {
    * draft onto a throwaway conversation on one reload in two. The explicit flag
    * is set after the adoption has published everything.
    */
-  const resumeAuthoritySettled = durableAuthoritySettled
+  const resumeAuthoritySettled = (durableAuthoritySettled && !localDeviceLocked)
     // Ephemeral is a decision, not a wait: nothing durable is coming.
     || preferences.vaultBackend === "ephemeral"
     // A cloud backend that is not configured in this tab is waiting on a person
@@ -2061,8 +1987,8 @@ export function App() {
    * holds as many as there are conversations with work in flight.
    */
   const activeTurns = useRef(new Map<string, AbortController>());
-  /** The prompt each running turn was admitted with, for Stop's restore. */
-  const activePrompts = useRef(new Map<string, string>());
+  /** The exact composer intent each running turn owns, for Stop/failure restore. */
+  const activeComposerIntents = useRef(new Map<string, ActiveComposerIntent>());
 
   /**
    * Abort every running turn. For the transitions that invalidate all of them
@@ -2124,7 +2050,7 @@ export function App() {
   const draftHydrationIdentity = useRef<string>();
   /** The conversation whose encrypted draft has been read back, and is therefore
    *  safe to write over. See the durable hydration effect. */
-  const durableDraftIdentity = useRef<string>();
+  const durableDraft = useRef<ReturnType<typeof import("./chat/durable-draft").createDurableDraftWriter>>();
   const preserveComposerForDraftIdentity = useRef<string>();
   const pendingForkRetry = useRef<Readonly<{
     sessionId: string;
@@ -2133,6 +2059,9 @@ export function App() {
     prompt: string;
     attachments: readonly ComposerAttachment[];
   }>>();
+  const preAdmissionResends = useRef(new Map<string, PreAdmissionResend>());
+  const consumedResendClaims = useRef(new Map<string, Map<string, Set<string>>>());
+  const consumedResendClaimRevision = useRef(0);
   const chatRouteOpening = useRef<string>();
   /*
    * Conversation addresses this page wrote into the URL itself.
@@ -2226,17 +2155,14 @@ export function App() {
   const pendingReasoning = useRef<{ messageId: string; text: string }>();
   const pendingReasoningFrame = useRef<number>();
   /**
-   * Every running turn's answer row, addressed as the journal addresses it.
+   * Every running durable turn, keyed by the conversation that owns it.
    *
-   * `messages` belongs only to the conversation on screen and is replaced when
-   * another one opens. This map survives that replacement and is keyed by the
-   * conversation that owns each turn, so parallel turns cannot overwrite one
-   * shared "live row" slot. It keeps the active answer's stream slots live
-   * after navigation and tells both rows in that turn that INCOMPLETE is a live
-   * state, not a replay warning.
+   * `messages` is replaced when another conversation opens. A turn ID survives
+   * that projection and identifies both of its rows without guessing from a
+   * virtualized slice, while the conversation key keeps parallel turns apart.
    */
-  const liveTurnRows = useRef(new Map<string, string>());
-  const liveTurnRowOnScreen = busy && sessionId ? liveTurnRows.current.get(sessionId) : undefined;
+  const liveTurnIds = useRef(new Map<string, string>());
+  const liveTurnIdOnScreen = busy && sessionId ? liveTurnIds.current.get(sessionId) : undefined;
   const pendingToolOutput = useRef<{ messageId: string; updates: Map<string, PendingToolOutputUpdate> }>();
   const pendingToolOutputFrame = useRef<number>();
   const profileOperation = useRef(0);
@@ -2253,6 +2179,7 @@ export function App() {
   }, []);
   const liveEnvironmentSource = useMemo<LiveEnvironmentSupplementSource>(() => async ({ signal }) => {
     signal.throwIfAborted();
+    const profile = activeProfileRef.current;
     const extension = await observeExtensionBridge();
     signal.throwIfAborted();
     const providers = combinedInferenceAvailability(
@@ -2261,6 +2188,7 @@ export function App() {
       runtime.current?.inferenceBinding,
     );
     return Object.freeze({
+      agent: profile && { profileId: profile.profileId, name: profile.name },
       providers: liveProviderEntries(providers),
       storage: liveStorageEntries(
         // Durability is a property of the storage authority, which is also what
@@ -2281,19 +2209,21 @@ export function App() {
       ]),
     });
   }, []);
-  const searchMemoryForUi = useMemo(() => async (query: string, signal: AbortSignal): Promise<FederatedMemoryResult> => {
+  const searchMemoryForUi = useMemo(() => async (query: string, signal: AbortSignal, memoryRanking?: "bm25" | "hybrid"): Promise<FederatedMemoryResult> => {
     const active = runtime.current;
     const authoritySessionId = activeSessionIdentity.current ?? sessionId;
     if (!active || !authoritySessionId) throw new Error("The active accountable session is not ready.");
     const tool = active.tools.get("search_memory");
     if (!tool || tool.definition.effect !== "read") throw new Error("Federated memory search is not installed in this agent runtime.");
     const operationId = `memory-ui-${randomUuid()}`;
-    const response = await tool.execute({ query, limitPerGroup: 8 }, {
+    const searchContext = {
       sessionId: authoritySessionId,
       turnId: operationId,
       operationId,
       signal,
-    });
+      memoryRanking,
+    };
+    const response = await tool.execute({ query, limitPerGroup: 8 }, searchContext);
     if (response.isError) throw new Error(response.content || "Federated memory search failed safely.");
     return JSON.parse(response.content) as FederatedMemoryResult;
   }, [sessionId]);
@@ -2464,7 +2394,7 @@ export function App() {
       : undefined;
   const activeExternalConnection = pinnedExternalRoute
     && activeExternalResolution?.state === "ready"
-      ? pinnedExternalRoute
+      ? inferenceFabric.current?.preflight(pinnedExternalRoute.pin)
       : undefined;
   /** Keep a connected catalog visible until one model owns a conversation. */
   const standbyExternalConnections = useMemo(
@@ -2491,24 +2421,12 @@ export function App() {
   const activeExternalModel = activeExternalConnection?.models.find((model) =>
     model.id === activeInferenceBinding?.modelId
   );
-  const inferenceStatusLabel = activeExternalConnection
-    ? `${activeExternalConnection.pin.provider.label} · ${compactModelLabel(activeExternalModel?.label ?? activeExternalConnection.pin.model.id)}`
-    : pinnedExternalRoute
-      ? `${pinnedExternalRoute.pin.provider.label} · disconnected`
-      : activeInferenceBinding
-        ? `${activeInferenceBinding.providerLabel} · disconnected`
-        : "Connect a model";
-  const inferenceStatusDetail = activeExternalConnection
-    ? `${activeExternalConnection.pin.model.id} · route checked · ${providerBoundaryLabel(activeExternalConnection.pin.provider.transportBoundary)}`
-    : pinnedExternalRoute && activeExternalResolution && activeExternalResolution.state !== "ready"
-      ? `${pinnedExternalRoute.pin.model.id} remains pinned to this conversation. ${activeExternalResolution.detail}`
-      : activeInferenceBinding
-        ? `${activeInferenceBinding.modelId} remains as a read-only pin. Reconnect its exact provider connection to continue.`
-        : "Connect a cloud provider, Ollama, or LM Studio. Local slash commands remain available without inference.";
+
   const imageInputCapability = activeExternalModel
     ? providerModelCapability(activeExternalModel, "image-input")
     : "unsupported";
-  const activeRemoteInference = activeInferenceBinding?.transportBoundary === "provider-tls";
+  const activeRemoteInference = activeInferenceBinding?.transportBoundary === "provider-tls"
+    || activeInferenceBinding?.transportBoundary === "loopback-proxy";
   /** The manifest every route comparison, refusal and fork on this page reads. */
   const routeAuthority = (): SessionManifest | undefined =>
     authoritySession.current?.manifest ?? routeAuthorityManifest.current;
@@ -2602,6 +2520,7 @@ export function App() {
       switchTo: () => { void requestProfileChange(profile.profileId); },
     })),
     runCommand: (command) => {
+      invalidatePendingResend();
       // A palette command used to replace the composer outright, and the
       // debounced draft writer then persisted the command over the stored
       // draft — one palette visit destroyed an unsent message. With a draft
@@ -2645,7 +2564,7 @@ export function App() {
     Boolean(inferenceConnected && activeRemoteInference),
     Boolean(composerPlan && composerPlan.kind !== "chat"),
   );
-  const composerUsesDemo = !inferenceConnected && (!composerPlan || composerPlan.kind === "chat");
+  const composerUsesDemo = !activeInferenceBinding && !inferenceConnected && (!composerPlan || composerPlan.kind === "chat");
   /** Attachments staged, nothing typed: the one disabled Send that needs a reason. */
   const attachmentsAwaitText = attachments.length > 0 && !input.trim();
   /*
@@ -2723,7 +2642,7 @@ export function App() {
       // The one case the sentence is true about: no row in this conversation
       // carries that turn id, so there is nothing to land on. Said of a merely
       // unmounted card it blamed local commands for what virtualization did.
-      setRuntimeStatus("That turn has no card in this transcript — a local command mints no receipt, so there is no id to land on. The conversation is open.");
+      setRuntimeStatus("Conversation open. Local commands have no receipt to jump to.");
       return;
     }
     let frame: number | undefined;
@@ -2751,7 +2670,7 @@ export function App() {
         frame = requestAnimationFrame(land);
         return;
       }
-      setRuntimeStatus("That turn is in this conversation, but its card did not mount in time to land on. Scroll up, or reopen it from All conversations.");
+      setRuntimeStatus("Couldn’t scroll to that turn. Scroll up or reopen the conversation.");
     };
     frame = requestAnimationFrame(land);
     return () => { if (frame !== undefined) cancelAnimationFrame(frame); };
@@ -2953,7 +2872,7 @@ export function App() {
     setComposerNotice(undefined);
   }, [sessionId]);
   useEffect(() => {
-    if (view !== "chat" || chatRouteRequest || !sessionId) return;
+    if (view !== "chat" || chatRouteRequest || !sessionId || !resumeAuthoritySettled) return;
     // A hash navigation can land between this effect being scheduled and
     // committed. Do not let a stale chat render rewrite a newer route such as
     // #sessions back to its canonical conversation URL.
@@ -2963,7 +2882,7 @@ export function App() {
       rememberMintedAddress(sessionId);
       window.history.replaceState({ view: "chat", sessionId }, "", target);
     }
-  }, [chatRouteRequest, sessionId, view]);
+  }, [chatRouteRequest, resumeAuthoritySettled, sessionId, view]);
   useEffect(() => {
     if (!sessionLibrary || !profileId) { setRecentProfileConversations([]); return; }
     const controller = new AbortController();
@@ -2977,7 +2896,7 @@ export function App() {
       ) return;
       setRuntimeStatus(error instanceof Error ? error.message : "The conversation preference could not be saved.");
     };
-    void loadRecentConversations(
+    void loadDeferredCapabilities().then(({ loadRecentConversations }) => loadRecentConversations(
       sessionLibrary,
       openConversationFromList,
       (targetSessionId, favorite) => {
@@ -2992,7 +2911,15 @@ export function App() {
       profileId,
       recentConversationPreviewCache.current,
       sessionId,
-    ).then(setRecentProfileConversations).catch((error) => {
+      {
+        changed: () => {
+          setSessionRevision((value) => value + 1);
+          setRuntimeStatus("Archived. Restore it from All conversations.");
+        },
+        remove: setRailDeletion,
+        error: presentMutationFailure,
+      },
+    )).then(setRecentProfileConversations).catch((error) => {
       if (!controller.signal.aborted) setRuntimeStatus(error instanceof Error ? error.message : "Recent conversations are unavailable.");
     });
     return () => controller.abort();
@@ -3149,44 +3076,54 @@ export function App() {
       return;
     }
     try {
-      const stored = readThreadDraft(draftSessionId, sessionStorage);
+      const stored = tabDraftEnabled ? readThreadDraft(draftSessionId, sessionStorage) : "";
       setInput((current) => (bootClaim && current ? current : stored));
     } catch {
       setInput((current) => (bootClaim && current ? current : ""));
     }
     setAttachments((current) => (bootClaim && current.length ? current : []));
   }, [chatRouteRequest, sessionId]);
-  /*
-   * The durable half of draft hydration.
-   *
-   * A browser restart empties `sessionStorage`, so the tab-scoped copy above is
-   * exactly as durable as page memory — right for a page-memory session, wrong
-   * for one whose journal the person has paid to keep. Measured with the Vault
-   * active: "and one more thing I still need to check before Friday" before the
-   * restart, `""` after, same URL, same conversation restored, no notice.
-   *
-   * It is a second effect rather than a branch of the first because the two
-   * hydrations arrive on different clocks: the tab copy is there at first paint
-   * and the Vault is adopted a second or two later, so a single fence keyed on
-   * the conversation would claim hydration before the durable store existed and
-   * never look again.
-   */
+  // Bind a writer only after reading this exact Profile workspace. A boot
+  // placeholder and the page behind a locked Vault never own a Vault draft.
+  const draftPort = durableAuthorityAdopted && (preferences.vaultBackend !== "local-device" || localDeviceStatus)
+    ? runtime.current?.workspace : undefined;
   useEffect(() => {
-    const draftSessionId = chatRouteRequest ?? sessionId;
-    const durablePort = durableAuthorityAdopted ? runtime.current?.workspace : undefined;
-    if (!draftSessionId || !durablePort || durableDraftIdentity.current === draftSessionId) return;
-    // Until the read lands this conversation has no established durable draft,
-    // and the writer below must not persist an empty composer over one.
-    durableDraftIdentity.current = undefined;
+    const draftSessionId = sessionId;
+    const draftProfileId = profileId;
+    const durablePort = draftPort;
+    if (!draftSessionId || !draftProfileId || !durablePort || (chatRouteRequest && chatRouteRequest !== sessionId)) return;
     let cancelled = false;
-    void readDurableDraft(durablePort, draftSessionId).then((carried) => {
-      if (cancelled) return;
-      durableDraftIdentity.current = draftSessionId;
-      // Never over anything typed while the read was in flight.
-      if (carried) setInput((current) => current || carried);
-    });
-    return () => { cancelled = true; };
-  }, [chatRouteRequest, durableAuthorityAdopted, sessionId]);
+    void loadTurnRecovery()
+      .then(async ({ clearClaimedDurableDraft, readDurableDraftRecord, createDurableDraftWriter }) => ({
+        clearClaimedDurableDraft, createDurableDraftWriter,
+        record: await readDurableDraftRecord(durablePort, draftSessionId),
+      }))
+      .then(({ clearClaimedDurableDraft, createDurableDraftWriter, record }) => {
+        if (cancelled) return;
+        let prompt = record.prompt;
+        if (
+          record.claim
+          && consumedResendClaims.current.get(draftProfileId)?.get(draftSessionId)?.has(record.claim)
+        ) {
+          void clearClaimedDurableDraft(durablePort, draftSessionId, record.claim);
+          prompt = "";
+        }
+        const writer = createDurableDraftWriter(durablePort, draftSessionId, prompt, () => {
+          const pending = preAdmissionResends.current.get(draftSessionId);
+          return !pending || pending.invalidated;
+        });
+        durableDraft.current = writer;
+        // Preserve a keystroke or an explicit enrollment handoff during the read.
+        if (latestInput.current) writer.update(latestInput.current);
+        else if (prompt) setInput((current) => current || prompt);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      durableDraft.current?.close();
+      durableDraft.current = undefined;
+    };
+  }, [chatRouteRequest, draftPort, profileId, sessionId]);
   /**
    * Moves an unsent draft off a conversation address that can never resolve.
    *
@@ -3197,6 +3134,7 @@ export function App() {
    * the dead key is dropped so the text is never restored twice.
    */
   function adoptDraftFromUnresolvableAddress(unresolvableSessionId: string): void {
+    if (!tabDraftEnabled) return;
     const liveSessionId = activeSessionIdentity.current ?? sessionId;
     if (!liveSessionId || liveSessionId === unresolvableSessionId) return;
     try {
@@ -3214,14 +3152,21 @@ export function App() {
     const pending = pendingForkRetry.current;
     if (!pending || busy || sessionNavigationChanging.current) return;
     if (
-      pending.sessionId !== sessionId
-      || pending.runtime !== runtime.current
+      pending.runtime !== runtime.current
       || pending.profileId !== profileAuthorityId.current
-      || activeSessionIdentity.current !== pending.sessionId
     ) {
       pendingForkRetry.current = undefined;
       return;
     }
+    // Navigation within this profile pauses the clean retry. Keep its File
+    // handles with the branch instead of leaking them into the arriving
+    // composer or discarding them before the person returns.
+    if (
+      pending.sessionId !== sessionId
+      || activeSessionIdentity.current !== pending.sessionId
+      || input.trim()
+      || attachments.length
+    ) return;
     pendingForkRetry.current = undefined;
     void sendMessage(pending.prompt, pending.attachments).then((admitted) => {
       // A pre-admission refusal (offline, pinned route, image capability)
@@ -3230,25 +3175,40 @@ export function App() {
       // the prompt nowhere. Hand it back to the branch composer — but never
       // over anything typed in the meantime.
       if (admitted) return;
-      setInput((current) => (current.trim() ? current : pending.prompt));
-      setAttachments((current) => (current.length ? current : pending.attachments));
+      if (
+        runtime.current !== pending.runtime
+        || profileAuthorityId.current !== pending.profileId
+      ) return;
+      if (activeSessionIdentity.current !== pending.sessionId) {
+        pendingForkRetry.current = pending;
+        setPendingForkRetryRevision((value) => value + 1);
+        return;
+      }
+      const exactRetryRestored = latestInput.current.trim() === pending.prompt.trim()
+        && sameComposerAttachments(latestAttachments.current, pending.attachments);
+      if (latestInput.current.trim() || latestAttachments.current.length) {
+        if (!exactRetryRestored) {
+          pendingForkRetry.current = pending;
+          setPendingForkRetryRevision((value) => value + 1);
+        }
+        return;
+      }
+      invalidatePendingResend();
+      latestInput.current = pending.prompt;
+      latestAttachments.current = pending.attachments;
+      setInput(pending.prompt);
+      setAttachments(pending.attachments);
     });
-  }, [busy, pendingForkRetryRevision, profileId, sessionId]);
+  }, [attachments, busy, input, pendingForkRetryRevision, profileId, sessionId]);
   useEffect(() => {
     const draftSessionId = chatRouteRequest ?? sessionId;
     if (!draftSessionId) return;
-    /*
-     * The tab copy writes synchronously with the keystroke. A `setItem` costs
-     * less than a frame even for a page-long draft, and the 160 ms debounce it
-     * replaced bought nothing except a window in which navigation could race
-     * hydration: type, tap a thread, and the going-away conversation's stored
-     * draft was still the previous keystroke's — hydration then overwrote the
-     * live composer with the stale copy and the line was gone. "Preserve
-     * input" admits no clock here; the encrypted copy below keeps its slower
-     * one because an authenticated envelope genuinely costs one.
-     */
+    // Ephemeral drafts write synchronously so a quick chat switch cannot
+    // replace the latest keystroke with an older copy from the same tab.
     try {
-      writeThreadDraft(draftSessionId, input, sessionStorage);
+      // Never leave an unencrypted shadow of a Vault draft in the tab. Also
+      // retire a shadow written by an older build for this exact address.
+      writeThreadDraft(draftSessionId, tabDraftEnabled ? input : "", sessionStorage);
       // Text in the composer is the plainest evidence that this tab has been
       // worked in, so from here on a lost address is a lost conversation and
       // is reported as one. See `rememberMintedAddress`.
@@ -3256,23 +3216,8 @@ export function App() {
     } catch {
       // Draft persistence is optional; the live composer remains authoritative.
     }
-    /*
-     * The encrypted copy runs on its own, slower clock: the tab write is a
-     * `sessionStorage.setItem`, this one is an authenticated envelope through
-     * the Vault's workspace port, and a keystroke is not worth one of those.
-     * It is fenced on the durable read having already answered for this
-     * conversation, or the empty composer of the frame after a restart would
-     * erase the very text it is one tick away from restoring.
-     */
-    const durablePort = durableAuthorityAdopted ? runtime.current?.workspace : undefined;
-    const durableTimer = durablePort ? window.setTimeout(() => {
-      if (durableDraftIdentity.current !== draftSessionId) return;
-      void writeDurableDraft(durablePort, draftSessionId, input);
-    }, DRAFT_DURABLE_PERSIST_MS) : undefined;
-    return () => {
-      if (durableTimer !== undefined) window.clearTimeout(durableTimer);
-    };
-  }, [chatRouteRequest, durableAuthorityAdopted, input, sessionId]);
+    if (draftSessionId === activeSessionIdentity.current) durableDraft.current?.update(input);
+  }, [chatRouteRequest, durableAuthorityAdopted, input, sessionId, tabDraftEnabled]);
   /*
    * Remember that work existed, so a return can be told what happened to it.
    *
@@ -3642,11 +3587,15 @@ export function App() {
     setLocalDeviceBusy(true);
     setLocalDeviceError(undefined);
     void import("../storage/local-device-keyring")
-      .then(({ openLocalDeviceWorkspaceKey }) =>
-        openLocalDeviceWorkspaceKey({ partition: LOCAL_DEVICE_PARTITION })
+      .then(({ openLocalDeviceWorkspaceKeyForReturn }) =>
+        openLocalDeviceWorkspaceKeyForReturn({ partition: LOCAL_DEVICE_PARTITION })
       )
       .then(async (key) => {
         if (cancelled) return;
+        if (key === "locked") {
+          setLocalDeviceLocked(true);
+          return;
+        }
         if (!key) {
           /*
            * Deliberately silent here. This is a standing state, not an event,
@@ -3771,8 +3720,7 @@ export function App() {
     const detach = () => { cancelled = true; };
     if (backend === "ephemeral") {
       publish({ notes: [
-        `${sessionRevision.toLocaleString()} durable event${sessionRevision === 1 ? "" : "s"} recorded this page session`,
-        "Page memory — nothing survives closing this tab",
+        `${sessionRevision.toLocaleString()} event${sessionRevision === 1 ? "" : "s"} in this tab · cleared on reload`,
       ] });
       return detach;
     }
@@ -3937,6 +3885,22 @@ export function App() {
   }, [view, MemoryScreen, deferredChunkAttempt]);
 
   useEffect(() => {
+    if (view !== "profiles" || ProfileScreen) return;
+    let current = true;
+    setProfileViewError(undefined);
+    void loadRetryableChunk(
+      "profile-manager-view",
+      () => import("./profile-manager-view"),
+      developmentChunkEntry("profile-manager-view.tsx"),
+    ).then((module) => {
+      if (current) setProfileScreen(() => module.ProfileManagerView);
+    }).catch(() => {
+      if (current) setProfileViewError("Profiles could not be loaded. No profile or conversation changed.");
+    });
+    return () => { current = false; };
+  }, [view, ProfileScreen, deferredChunkAttempt]);
+
+  useEffect(() => {
     if (view !== "skills" || SkillsScreen) return;
     let current = true;
     setSkillsViewError(undefined);
@@ -3998,7 +3962,7 @@ export function App() {
     if (!mayNavigateFromProfileDraft(next)) return false;
     const resolvedTargetHash = targetHash
       ?? (next === "chat"
-        ? chatHash(activeSessionIdentity.current ?? sessionId)
+        ? chatHash(localDeviceLocked ? chatRouteRequest : activeSessionIdentity.current ?? sessionId)
         : navigationHashForView(next));
     setDestinationArrival((current) => current + 1);
     setMobileMoreOpen(false);
@@ -4181,7 +4145,12 @@ export function App() {
 
   /** Keep shell projections in step after SessionsView deletes the journal. */
   function adoptLibraryDelete(deletedSessionId: string): void {
+    recentConversationPreviewCache.current.delete(deletedSessionId);
     if (activeSessionIdentity.current === deletedSessionId) {
+      if (chatSessionIdFromHash(window.location.hash) === deletedSessionId) {
+        window.history.replaceState({ view: "chat" }, "", "#chat");
+        setChatRouteRequest(undefined);
+      }
       activeSessionIdentity.current = undefined;
       activeSessionByProfile.current.delete(profileAuthorityId.current);
       setSessionId(undefined);
@@ -4679,6 +4648,8 @@ export function App() {
     const active = runtime.current;
     const git = gitClient;
     if (!active || !git) return;
+    (active.workspace as Partial<{ revokeLocalFolderAuthority(): void }>)
+      .revokeLocalFolderAuthority?.();
     const base = unmountedWorkspace(active.workspace);
     const workspace = folder
       ? new (await import("../workspace/local-folder")).MountedLocalFolderWorkspace(base, folder)
@@ -4718,7 +4689,6 @@ export function App() {
       }),
       currentWorkspaceRefreshAuthority,
       (entries) => {
-        setFiles([...entries]);
         /*
          * Refresh is metadata-only. Content is read only after an explicit
          * open; indexing has its own bounded, demand-driven WorkspacePort.
@@ -5278,8 +5248,8 @@ export function App() {
     }
     if (action.type === "models.list") {
       const query = action.query?.toLowerCase();
-      const activeModels = activeExternalRoute?.models.map((model) => model.id)
-        ?? [effectiveSessionModel(activeSessionRecord)];
+      const activeModels = activeExternalConnection?.models.map((model) => model.id)
+        ?? (activeInferenceBinding ? [] : [effectiveSessionModel(activeSessionRecord)]);
       const modelIds = activeModels
         .filter((model) => !query || model.toLowerCase().includes(query));
       appendLocalExchangeForAuthority(authority, source, modelIds.length
@@ -5336,7 +5306,7 @@ export function App() {
     setSessionBusy(commandSessionId, true);
     setRuntimeStatus(`Reviewing local /${plan.command.name}`);
     setMessages((current) => [
-      ...current,
+      ...withoutWelcome(current),
       { id: userId, role: "user", content: source, history: { turnStatus: "incomplete", providerContext: "excluded" } },
       { id: assistantId, role: "assistant", content: "", status: "Awaiting local tool policy", history: { turnStatus: "incomplete", providerContext: "excluded" } },
     ]);
@@ -5512,7 +5482,7 @@ export function App() {
      * previous fix did, only made the false claim symmetric.
      */
     setMessages((current) => [
-      ...current,
+      ...withoutWelcome(current),
       { id: randomUuid(), role: "user", content: source },
       { id: randomUuid(), role: "assistant", content: boundedTranscriptContent(response), error, status: "Local command · excluded from model context" },
     ]);
@@ -5523,11 +5493,28 @@ export function App() {
     narrateTurn(localCommandAnnouncement(spokenCommandName(source), error ? "failed" : "completed", response));
   }
 
+  function invalidatePendingResend(): void {
+    composerIntentRevision.current += 1;
+    if (!sessionId) return;
+    const pending = preAdmissionResends.current.get(sessionId);
+    if (pending) pending.invalidated = true;
+  }
+
   function acceptSlashCompletion(completion: SlashCompletion): void {
     if (completion.disabledReason) return;
     setSlashMenuDismissedFor(undefined);
+    invalidatePendingResend();
     setInput(insertSlashCompletion(input, completion));
     requestAnimationFrame(() => textarea.current?.focus());
+  }
+
+  function removeComposerAttachment(attachment: ComposerAttachment): void {
+    invalidatePendingResend();
+    if (attachment.previewUrl) {
+      URL.revokeObjectURL(attachment.previewUrl);
+      attachmentPreviewUrls.current.delete(attachment.previewUrl);
+    }
+    setAttachments((current) => current.filter((item) => item.id !== attachment.id));
   }
 
   function addComposerFiles(filesToAdd: readonly File[]): void {
@@ -5544,6 +5531,7 @@ export function App() {
       attachmentPreviewUrls.current.add(url);
       return url;
     });
+    if (next.length) invalidatePendingResend();
     setAttachments((current) => Object.freeze([...current, ...next].slice(0, COMPOSER_ATTACHMENT_LIMIT)));
     setComposerNotice(composerAttachmentNotice({
       added: next.length,
@@ -5576,7 +5564,7 @@ export function App() {
     // answer it was replacing would be a false claim, not a degraded one.
     const forkPoint = action === "retry" ? message.turnStartPoint : message.sourcePoint;
     if (!forkPoint) {
-      setComposerNotice("This answer does not expose a recorded pre-turn boundary, so Airship did not create a retry branch that still contained the answer it was replacing.");
+      setComposerNotice("Can't retry: no checkpoint before this answer.");
       return;
     }
     const prompt = action === "retry"
@@ -5593,7 +5581,16 @@ export function App() {
       && message.parts?.some((part) => part.kind === "attachment")
       && !message.originatingAttachments?.length
     ) {
-      setComposerNotice("The original attachment bytes are no longer in this page, so Airship did not create a text-only branch that looked equivalent.");
+      setComposerNotice("Can't fork: the original attachment is no longer available.");
+      return;
+    }
+    invalidatePendingResend();
+    const retryIntentRevision = composerIntentRevision.current;
+    if (
+      action === "retry"
+      && (attachments.length > 0 || (input.trim() && input.trim() !== prompt!.trim()))
+    ) {
+      setComposerNotice("Clear or queue the newer composer draft before creating a clean retry branch.");
       return;
     }
     sessionNavigationChanging.current = true;
@@ -5654,8 +5651,10 @@ export function App() {
         setRuntimeStatus("Edit branch ready · source conversation unchanged");
         requestAnimationFrame(() => textarea.current?.focus());
       } else if (action === "retry") {
-        setInput("");
-        setAttachments([]);
+        if (composerIntentRevision.current === retryIntentRevision) {
+          setInput("");
+          setAttachments([]);
+        }
         setComposerNotice(forkBranchNotice("retry", result));
         setRuntimeStatus("Clean retry branch ready · regeneration queued");
       } else {
@@ -5688,14 +5687,123 @@ export function App() {
    * conversation, which is exactly what the person was left to do by hand —
    * hover the user bubble, Copy, click the composer, paste, Enter.
    */
+  function rememberConsumedResendClaim(profileId: string, sessionId: string, claim: string): void {
+    const sessions = consumedResendClaims.current.get(profileId) ?? new Map<string, Set<string>>();
+    const claims = sessions.get(sessionId) ?? new Set<string>();
+    claims.add(claim);
+    sessions.set(sessionId, claims);
+    consumedResendClaims.current.set(profileId, sessions);
+    consumedResendClaimRevision.current += 1;
+  }
+
+  async function sweepConsumedResendClaims(storage: Runtime["storage"]): Promise<void> {
+    const { clearClaimedDurableDraft } = await loadTurnRecovery();
+    let revision: number;
+    do {
+      revision = consumedResendClaimRevision.current;
+      await Promise.all([...consumedResendClaims.current].flatMap(([profileId, sessions]) => {
+        const workspace = new ProfileWorkspacePort(storage, profileId);
+        return [...sessions].flatMap(([sessionId, claims]) =>
+          [...claims].map((claim) => clearClaimedDurableDraft(workspace, sessionId, claim)),
+        );
+      }));
+    } while (revision !== consumedResendClaimRevision.current);
+  }
+
+  function consumeAdmittedResendDraft(
+    sessionId: string,
+    pending: PreAdmissionResend,
+  ): void {
+    if (preAdmissionResends.current.get(sessionId) !== pending) return;
+    preAdmissionResends.current.delete(sessionId);
+    const preserveComposer = pending.invalidated;
+    rememberConsumedResendClaim(pending.profileId, sessionId, pending.durableClaim);
+    if (activeSessionIdentity.current === sessionId && !preserveComposer) {
+      latestInput.current = "";
+      latestAttachments.current = [];
+      setInput("");
+      setAttachments([]);
+    }
+    const currentWorkspace = profileAuthorityId.current === pending.profileId
+      ? runtime.current?.workspace
+      : undefined;
+    void loadTurnRecovery().then(({ clearAdmittedResendDraft }) => clearAdmittedResendDraft(
+      pending.workspace,
+      currentWorkspace,
+      sessionId,
+      pending.threadDraft,
+      pending.durableClaim,
+      pending.durableWrite,
+      !preserveComposer,
+      sessionStorage,
+    )).catch(() => undefined);
+  }
+
   async function resendFailedTurn(message: UiMessage): Promise<void> {
     const prompt = message.originatingPrompt?.trim();
-    if (!prompt || busy) return;
+    const resendSessionId = sessionId;
+    if (
+      !prompt
+      || busy
+      || !resendSessionId
+      || activeSessionIdentity.current !== resendSessionId
+      || activeTurns.current.has(resendSessionId)
+      || localCommandAdmission.current.has(resendSessionId)
+      || preAdmissionResends.current.has(resendSessionId)
+    ) return;
     if (message.turnStartPoint && sessionLibrary && activeSessionRecord) {
       await forkFromMessage(message, "retry");
       return;
     }
-    await sendMessage(prompt, message.originatingAttachments ?? []);
+    const originatingAttachments = message.originatingAttachments ?? [];
+    const ownsRestoredDraft = input === prompt
+      && sameComposerAttachments(attachments, originatingAttachments);
+    let pending: PreAdmissionResend | undefined;
+    if (ownsRestoredDraft) {
+      const workspace = durableAuthorityAdopted ? runtime.current?.workspace : undefined;
+      let threadDraft: string | null = null;
+      try {
+        if (tabDraftEnabled) {
+          writeThreadDraft(resendSessionId, prompt, sessionStorage);
+          threadDraft = sessionStorage.getItem(threadDraftKey(resendSessionId));
+        }
+      } catch {
+        // The visible composer remains authoritative without tab storage.
+      }
+      pending = {
+        prompt,
+        profileId: profileAuthorityId.current ?? "",
+        invalidated: false,
+        threadDraft,
+        workspace,
+        durableClaim: randomUuid(),
+        durableWrite: Promise.resolve(undefined),
+      };
+      preAdmissionResends.current.set(resendSessionId, pending);
+      if (workspace) {
+        pending.durableWrite = loadTurnRecovery().then(({ writeDurableDraft }) =>
+          writeDurableDraft(workspace, resendSessionId, prompt, pending!.durableClaim))
+          .catch(() => undefined);
+      }
+    }
+    try {
+      if (pending?.workspace && !await pending.durableWrite) {
+        setComposerNotice("The durable draft could not be preserved, so Airship did not resend it.");
+        return;
+      }
+      if (activeSessionIdentity.current !== resendSessionId) return;
+      await sendMessage(
+        prompt,
+        message.originatingAttachments ?? [],
+        undefined,
+        pending ? () => consumeAdmittedResendDraft(resendSessionId, pending!) : undefined,
+        pending,
+      );
+    } finally {
+      if (pending && preAdmissionResends.current.get(resendSessionId) === pending) {
+        preAdmissionResends.current.delete(resendSessionId);
+      }
+    }
   }
 
   function publishMessageQueue(
@@ -5734,6 +5842,11 @@ export function App() {
   function enqueueCurrentComposer(): void {
     const prompt = input.trim();
     if (!prompt || !sessionId) return;
+    const pendingResend = preAdmissionResends.current.get(sessionId);
+    if (pendingResend && !pendingResend.invalidated) {
+      setComposerNotice("This resend is still preparing");
+      return;
+    }
     const item: QueuedComposerItem = Object.freeze({
       id: randomUuid(),
       prompt,
@@ -5779,6 +5892,7 @@ export function App() {
     // a Stop; resuming here dispatched the very queued turns the reader had
     // pressed Stop to prevent.
     removeQueuedMessage(sessionId, item.id);
+    invalidatePendingResend();
     setInput(item.prompt);
     setAttachments(item.attachments);
     requestAnimationFrame(() => textarea.current?.focus());
@@ -5799,6 +5913,9 @@ export function App() {
     retryPrompt?: string,
     retryAttachments: readonly ComposerAttachment[] = [],
     queue?: Readonly<{ onAdmitted(): void }>,
+    onAdmitted?: () => void,
+    resendClaim?: PreAdmissionResend,
+    spoken?: import("./chat/voice").VoiceTurn,
   ): Promise<boolean> {
     let content = (retryPrompt ?? input).trim();
     // The one bail that had to stop being silent. An attachment-only composer
@@ -5818,6 +5935,10 @@ export function App() {
       || busy
       || activeTurns.current.has(sessionId)
       || localCommandAdmission.current.has(sessionId)
+      || (
+        preAdmissionResends.current.has(sessionId)
+        && preAdmissionResends.current.get(sessionId) !== resendClaim
+      )
       || inferenceRouteChanging.current
       || vaultProviderSwitchingRef.current
       || localDeviceBusy
@@ -5889,7 +6010,7 @@ export function App() {
         // synchronous admission lock so duplicate click/key events in one
         // render cannot create two sessions, forks, or local transcript rows.
         localCommandAdmission.current.add(admissionSessionId);
-        setInput("");
+        if (retryPrompt === undefined) setInput("");
         try {
           await runSlashPlan(slashPlan, content, localPresentationAuthority);
         } catch (error) {
@@ -5908,6 +6029,7 @@ export function App() {
           // durable events on every iteration. Admit exactly once here, on
           // both the success and the error path above.
           queue?.onAdmitted();
+          onAdmitted?.();
           localCommandAdmission.current.delete(admissionSessionId);
         }
         requestAnimationFrame(() => textarea.current?.focus());
@@ -5948,7 +6070,7 @@ export function App() {
       return false;
     }
     if (turnRuntime.inferenceBinding && !inferenceConnected) {
-      setComposerNotice("This conversation is permanently pinned to a released inference generation and remains read-only. Reconnect its exact provider connection in Providers to continue; your prompt, messages, journal, and workspace remain here.");
+      setComposerNotice("Read-only · reconnect this model in Providers. Your draft and history are here.");
       setRuntimeStatus("Remote inference disconnected · prompt preserved");
       requestAnimationFrame(() => textarea.current?.focus());
       return false;
@@ -5968,13 +6090,18 @@ export function App() {
       requestAnimationFrame(() => textarea.current?.focus());
       return false;
     }
+    const outgoingComposerIntent = Object.freeze({
+      prompt: content,
+      attachments: Object.freeze([...outgoingAttachments]),
+      revision: composerIntentRevision.current,
+    });
     // Claim the turn before the first asynchronous preprocessing or journal
     // operation. State-driven button disabling is not an admission lock: two
     // key/click events can run in the same render and otherwise append two
     // concurrent turns to one immutable session head.
     const controller = new AbortController();
     activeTurns.current.set(turnSessionId, controller);
-    activePrompts.current.set(turnSessionId, content);
+    activeComposerIntents.current.set(turnSessionId, outgoingComposerIntent);
     setSessionBusy(turnSessionId, true);
     // The channel is claimed here, at the moment the turn is admitted and the
     // composer swaps Send for Stop turn. Claiming it later left the shell's
@@ -5986,7 +6113,9 @@ export function App() {
     const releasePreflight = () => {
       if (activeTurns.current.get(turnSessionId) !== controller) return;
       activeTurns.current.delete(turnSessionId);
-      if (activePrompts.current.get(turnSessionId) === content) activePrompts.current.delete(turnSessionId);
+      if (activeComposerIntents.current.get(turnSessionId) === outgoingComposerIntent) {
+        activeComposerIntents.current.delete(turnSessionId);
+      }
       setSessionBusy(turnSessionId, false);
     };
     let images: CanonicalMessage["images"] | undefined = undefined;
@@ -6011,7 +6140,7 @@ export function App() {
     if (!turnAuthorityStillCurrent()) {
       controller.abort(new DOMException("Profile or conversation authority changed.", "AbortError"));
       releasePreflight();
-      const refusal = "The Profile or conversation changed while the turn was being prepared. Your prompt remains in the active draft.";
+      const refusal = "Profile or chat changed. Check the draft before resending.";
       setComposerNotice(refusal);
       narrateTurn(failureAnnouncement(refusal));
       requestAnimationFrame(() => textarea.current?.focus());
@@ -6033,7 +6162,7 @@ export function App() {
         releasePreflight();
         setComposerNotice(
           `${error instanceof Error ? error.message : "Inference route preflight failed."} `
-          + "This conversation is now read-only; reconnect its exact provider connection to continue. Your prompt and attachments remain here.",
+          + "Read-only · reconnect this provider. Your draft is here.",
         );
         setRuntimeStatus("Pinned inference route unavailable · prompt preserved");
         requestAnimationFrame(() => textarea.current?.focus());
@@ -6047,7 +6176,7 @@ export function App() {
      * only after the authority-checked turn has completed durably.
      */
     const firstMessageNaming = (
-      !retryPrompt
+      (!retryPrompt || spoken)
       && activeSessionRecord?.id === turnSessionId
       && activeProfile
       && isAppMintedConversationTitle(activeSessionRecord.title, activeProfile.name)
@@ -6072,13 +6201,19 @@ export function App() {
      * for. "What persists" is the one question this product may never answer
      * with "nothing did."
      */
-    let queueAdmitted = queue === undefined;
-    const admitQueuedTurn = () => {
-      if (queueAdmitted) return;
-      queueAdmitted = true;
+    let admissionReported = false;
+    const reportAdmission = () => {
+      if (admissionReported) return;
+      admissionReported = true;
       queue?.onAdmitted();
+      onAdmitted?.();
     };
-    if (retryPrompt === undefined) {
+    if (
+      retryPrompt === undefined
+      && composerIntentRevision.current === outgoingComposerIntent.revision
+    ) {
+      latestInput.current = "";
+      latestAttachments.current = [];
       setInput("");
       setAttachments([]);
     }
@@ -6097,7 +6232,8 @@ export function App() {
     /* Client-minted only until the journal issues this turn an id. Everything
        that reaches for the answer afterwards reads this binding. */
     let assistantId = randomUuid();
-    liveTurnRows.current.set(turnSessionId, assistantId);
+    let durableTurnId: string | undefined;
+    let durableTurnStatus: "failed" | "cancelled" | undefined;
     let turnRequestBoundary: Readonly<{ sequence: number; digest: string }> | undefined;
 
     /**
@@ -6121,6 +6257,8 @@ export function App() {
      * rather than depend on that.
      */
     function adoptJournalTurnAddress(turnId: string): void {
+      durableTurnId = turnId;
+      liveTurnIds.current.set(turnSessionId, turnId);
       const journalId = `message:${turnId}:assistant`;
       if (journalId === assistantId) return;
       const optimisticId = assistantId;
@@ -6130,15 +6268,17 @@ export function App() {
       if (pendingReasoning.current?.messageId === optimisticId) pendingReasoning.current = { messageId: journalId, text: pendingReasoning.current.text };
       if (pendingToolOutput.current?.messageId === optimisticId) pendingToolOutput.current = { messageId: journalId, updates: pendingToolOutput.current.updates };
       assistantId = journalId;
-      if (liveTurnRows.current.get(turnSessionId) === optimisticId) {
-        liveTurnRows.current.set(turnSessionId, journalId);
-      }
-      setMessages((current) => current.map((message) => message.id === optimisticId
-        ? { ...message, id: journalId }
-        : message));
+      setMessages((current) => current.map((message) => {
+        if (message.id === optimisticId) return { ...message, id: journalId, turnId };
+        if (message.id === userMessageId) return { ...message, turnId };
+        return message;
+      }));
+    }
+    function retireLiveTurn(): void {
+      if (liveTurnIds.current.get(turnSessionId) === durableTurnId) liveTurnIds.current.delete(turnSessionId);
     }
     setMessages((current) => [
-      ...current,
+      ...withoutWelcome(current),
       userMessage,
       {
         id: assistantId,
@@ -6152,6 +6292,7 @@ export function App() {
     try {
       const result = await runTurnBeforeNaming(() => runTurn({
         sessionId: turnSessionId,
+        ...(spoken ? { voiceSessionId: turnSessionId } : {}),
         content,
         ...(images?.length ? { images } : {}),
         transport: turnTransport,
@@ -6171,12 +6312,22 @@ export function App() {
         signal: controller.signal,
         maxSteps: 32,
         onSignal(signal) {
+          spoken?.observe(signal);
           if (signal.type === "durable") {
-            // The queue head is struck exactly when its turn is durable, and
-            // only then (see the admission comment above).
-            if (!queueAdmitted && signal.events.some((event) => event.type === "turn.requested")) {
-              queueAdmitted = true;
-              queue?.onAdmitted();
+            // Adopt the source conversation's durable identity before any
+            // queue/resend consumer is told admission happened. An unaddressed
+            // request cannot prove which optimistic row became durable.
+            const requested = signal.events.find((event) =>
+              event.type === "turn.requested" && event.sessionId === turnSessionId);
+            if (requested && !turnRequestBoundary) {
+              turnRequestBoundary = Object.freeze({
+                sequence: requested.sequence - 1,
+                digest: requested.previousDigest,
+              });
+            }
+            if (requested?.turnId) {
+              adoptJournalTurnAddress(requested.turnId);
+              reportAdmission();
             }
             const reachedAssistantBoundary = signal.events.some((event) => event.type === "assistant.completed");
             if (reachedAssistantBoundary) clearPendingDelta(assistantId);
@@ -6191,18 +6342,9 @@ export function App() {
             if (signal.events.some((event) => event.type === "turn.reasoning")) {
               clearPendingReasoning(assistantId);
             }
-            // Held from the live signal because a failed turn never returns a
-            // result to read it from, and this is the boundary Retry forks at.
-            if (!turnRequestBoundary) {
-              const requested = signal.events.find((event) => event.type === "turn.requested" && event.sessionId === turnSessionId);
-              if (requested) {
-                turnRequestBoundary = Object.freeze({ sequence: requested.sequence - 1, digest: requested.previousDigest });
-                /* `turnId` is optional on the durable-event shape; a
-                   `turn.requested` without one is not a turn this row can be
-                   re-addressed to, so the optimistic id simply stands. */
-                if (requested.turnId) adoptJournalTurnAddress(requested.turnId);
-              }
-            }
+            const terminal = signal.events.find((event) => event.turnId === durableTurnId
+              && (event.type === "turn.failed" || event.type === "turn.cancelled"));
+            if (terminal) durableTurnStatus = terminal.type.slice(5) as "failed" | "cancelled";
             setSessionRevision((value) => value + signal.events.length);
             if (activeSessionIdentity.current === turnSessionId) {
               const scopedEvents = signal.events.filter((event) => event.sessionId === turnSessionId);
@@ -6257,7 +6399,8 @@ export function App() {
             queueToolOutput(assistantId, signal);
           }
         },
-      }), async () => {
+      }), async (completed) => {
+        if (activeSessionIdentity.current === turnSessionId) spoken?.answer(completed.content);
         if (!firstMessageNaming) return;
         const latest = await turnRuntime.journal.getSession(turnSessionId);
         if (!latest || !isAppMintedConversationTitle(latest.title, firstMessageNaming.profileName)) return;
@@ -6277,67 +6420,70 @@ export function App() {
       /* Retire the page-local running marker before the terminal commit.
          `finally` runs later; leaving the marker until then would keep the
          stream slots mounted and could hide a genuine settled warning. */
-      if (liveTurnRows.current.get(turnSessionId) === assistantId) {
-        liveTurnRows.current.delete(turnSessionId);
-      }
+      retireLiveTurn();
       clearPendingDelta(assistantId);
       // Flush before the terminal stamp: it settles `liveToolOutput` away, and
       // a surviving buffered frame would otherwise re-add it after settlement.
       flushPendingToolOutput();
       if (activeSessionIdentity.current === turnSessionId) {
         const requestEvent = result.events.find((event) => event.type === "turn.requested" && event.turnId === result.turnId);
-        const terminalEvent = result.events.filter((event) => event.turnId === result.turnId && (event.type === "turn.completed" || event.type === "turn.failed" || event.type === "turn.cancelled")).at(-1);
+        const terminalEvent = result.events.find((event) =>
+          event.turnId === result.turnId && event.type === "turn.completed");
         const settledParts = messagePartsFromDurableEvents(result.events, { turnId: result.turnId });
+        const completedHistory = { turnStatus: "completed", providerContext: "included" } as const;
         // Spoken from what settled, not from the stream buffer: the demo and
         // every non-streaming provider fill no buffer, which is why the arrival
         // sentence carried no words on the default path.
         narrateTurn(arrivalAnnouncement(result.content || messagePlainText(settledParts)));
-        setMessages((current) =>
-          current.map((message) =>
-            message.id === userMessageId && requestEvent
-              ? { ...message, sourcePoint: { sequence: requestEvent.sequence - 1, digest: requestEvent.previousDigest } }
-              : message.id === assistantId
-              ? {
-                  ...message,
-                  content: result.content,
-                  parts: settledParts,
-                  receipt: result.receipt,
-                  status: undefined,
-                  liveToolOutput: undefined,
-                  ...(terminalEvent?.type === "turn.completed"
-                    ? { sourcePoint: { sequence: terminalEvent.sequence, digest: terminalEvent.digest } }
-                    : requestEvent ? { sourcePoint: { sequence: requestEvent.sequence - 1, digest: requestEvent.previousDigest } } : {}),
-                  // Retry forks here, not at `sourcePoint`: a live answer is
-                  // the one most likely to be retried, so the boundary that
-                  // excludes it has to be stamped in the same pass the replayed
-                  // presentation stamps it.
-                  ...(requestEvent
-                    ? { turnStartPoint: { sequence: requestEvent.sequence - 1, digest: requestEvent.previousDigest } }
-                    : {}),
-                }
-              : message,
-          ),
-        );
-          announceCompletedTurnAwayFromChat();
+        setMessages((current) => current.map((message) => {
+          if (message.turnId !== result.turnId) return message;
+          if (message.role === "user") {
+            return {
+              ...message,
+              history: completedHistory,
+              ...(requestEvent
+                ? { sourcePoint: { sequence: requestEvent.sequence - 1, digest: requestEvent.previousDigest } }
+                : {}),
+            };
+          }
+          return {
+            ...message,
+            content: result.content,
+            parts: settledParts,
+            receipt: result.receipt,
+            history: completedHistory,
+            status: undefined,
+            liveToolOutput: undefined,
+            ...(terminalEvent?.type === "turn.completed"
+              ? { sourcePoint: { sequence: terminalEvent.sequence, digest: terminalEvent.digest } }
+              : requestEvent ? { sourcePoint: { sequence: requestEvent.sequence - 1, digest: requestEvent.previousDigest } } : {}),
+            // Retry forks here, not at `sourcePoint`: a live answer is the one
+            // most likely to be retried, so stamp the boundary with settlement.
+            ...(requestEvent
+              ? { turnStartPoint: { sequence: requestEvent.sequence - 1, digest: requestEvent.previousDigest } }
+              : {}),
+          };
+        }));
+        announceCompletedTurnAwayFromChat();
       }
-      const workspaceRefreshWarning = await refreshCompletedTurnWorkspace(async () => {
+      if (activeSessionIdentity.current === turnSessionId) setRuntimeStatus(RUNTIME_READY_STATUS);
+      void refreshCompletedTurnWorkspace(async () => {
         await refreshWorkspacePresentation(turnRuntime, turnProfileId);
+      }).then(warning => {
+        if (warning && activeSessionIdentity.current === turnSessionId && !activeTurns.current.has(turnSessionId)) {
+          setRuntimeStatus(status => status === RUNTIME_READY_STATUS ? `Workspace refresh delayed: ${warning}` : status);
+        }
       });
-      if (activeSessionIdentity.current === turnSessionId) {
-        setRuntimeStatus(workspaceRefreshWarning
-          ? `Turn complete · workspace refresh delayed: ${workspaceRefreshWarning}`
-          : RUNTIME_READY_STATUS);
-      }
     } catch (error) {
       // Same retirement as the settle path: the failure below is a settled
       // warning, not a live row whose stream slots should stay mounted.
-      if (liveTurnRows.current.get(turnSessionId) === assistantId) {
-        liveTurnRows.current.delete(turnSessionId);
-      }
+      retireLiveTurn();
       const pending = `${transcriptStreams.read(assistantId)}${pendingDelta.current?.messageId === assistantId ? pendingDelta.current.text : ""}`;
       clearPendingDelta(assistantId);
       flushPendingToolOutput();
-      const cancelled = controller.signal.aborted;
+      const cancelled = durableTurnStatus
+        ? durableTurnStatus === "cancelled"
+        : controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError");
       // The whole classification, not only its sentence: `turn-recovery` owns a
       // cause vocabulary — rate limit, provider usage limit, access rejected, provider
       // unreachable — and passing it nothing meant every failure over a working
@@ -6353,45 +6499,60 @@ export function App() {
         ? "Turn stopped"
         : mapped?.message ?? "Request failed. Local state was kept; no remote success is assumed.";
       const recovery = await loadTurnRecovery().catch(() => undefined);
+      const durableHistory: UiMessage["history"] = durableTurnId
+        ? {
+            turnStatus: durableTurnStatus ?? "incomplete",
+            providerContext: durableTurnStatus ? "excluded" : "included",
+          }
+        : undefined;
       if (activeSessionIdentity.current === turnSessionId) {
-        setMessages((current) =>
-          current.map((message) =>
-            message.id === assistantId
-              ? {
-                  ...message,
-                  // Without the recovery module the card has no error part to
-                  // carry the sentence, so the body carries it instead.
-                  content: recovery ? "" : failureMessage,
-                  // The pre-turn boundary, stamped on the failure path too.
-                  // Only the success path stamped it, so a failed turn's Retry
-                  // and Fork were disabled beneath a card that read "Retry is
-                  // available." — the product treating its own failure as less
-                  // recoverable than a completed turn.
-                  ...(turnRequestBoundary ? { sourcePoint: turnRequestBoundary, turnStartPoint: turnRequestBoundary } : {}),
-                  parts: recovery
-                    ? recovery.recoverPartialTurn(message.parts ?? [], "", pending, cancelled, mapped?.kind, Boolean(turnRequestBoundary || message.originatingPrompt))
-                    : message.parts,
-                  status: undefined,
-                  liveToolOutput: undefined,
-                  error: true,
-                }
-              : message.id === userMessageId && turnRequestBoundary
-              ? { ...message, sourcePoint: turnRequestBoundary }
-              : message,
-          ),
-        );
+        setMessages((current) => current.map((message) => {
+          if (durableTurnId
+            ? message.turnId !== durableTurnId
+            : message.id !== assistantId && message.id !== userMessageId) return message;
+          if (message.role === "user") {
+            return {
+              ...message,
+              history: durableHistory,
+              ...(turnRequestBoundary ? { sourcePoint: turnRequestBoundary } : {}),
+            };
+          }
+          return {
+            ...message,
+            // Without the recovery module the card has no error part to carry
+            // the sentence, so the body carries it instead.
+            content: recovery ? "" : failureMessage,
+            ...(turnRequestBoundary ? { sourcePoint: turnRequestBoundary, turnStartPoint: turnRequestBoundary } : {}),
+            parts: recovery
+              ? recovery.recoverPartialTurn(message.parts ?? [], "", pending, cancelled, mapped?.kind, Boolean(turnRequestBoundary || message.originatingPrompt))
+              : message.parts,
+            history: durableHistory,
+            status: undefined,
+            liveToolOutput: undefined,
+            error: !cancelled,
+          };
+        }));
         // Spoken from the most specific sentence that exists. The topbar's
         // mapped vocabulary ("Request failed. Local state was kept…") is a
         // classification; the thrown diagnostic is what the card shows, and a
         // reader who cannot see the card should hear the same cause.
         narrateTurn(cancelled
           ? stoppedAnnouncement()
-          : failureAnnouncement(turnFailureCause(error) ?? failureMessage));
+          : failureAnnouncement(recovery?.turnFailureCause(error) ?? failureMessage));
         setRuntimeStatus(failureMessage);
-        // A failure is not less worth recovering than a deliberate Stop, which
-        // has always restored the prompt. Same rule as Stop: never clobber a
-        // newer draft the person typed while the turn was running.
-        setInput((current) => current.trim() ? current : content);
+        // Prompt and attachments are one composer intent. Restore both only if
+        // no human/programmatic writer claimed a newer intent while this turn
+        // was running.
+        if (composerIntentRevision.current === outgoingComposerIntent.revision) {
+          invalidatePendingResend();
+          latestInput.current = content;
+          latestAttachments.current = outgoingComposerIntent.attachments;
+          if (spoken && durableTurnStatus === "failed" && turnAuthorityStillCurrent()) {
+            spoken.restored(error, content, composerIntentRevision.current);
+          }
+          setInput(content);
+          setAttachments(outgoingComposerIntent.attachments);
+        }
       }
     } finally {
       /* The turn is over however it ended, so the live reasoning block hands
@@ -6401,13 +6562,13 @@ export function App() {
       clearPendingReasoning(assistantId);
       /* Settled turns are the journal's to render. Delete only if this turn
          still owns its conversation's page-local entry. */
-      if (liveTurnRows.current.get(turnSessionId) === assistantId) {
-        liveTurnRows.current.delete(turnSessionId);
-      }
+      retireLiveTurn();
       const releasesComposer = activeTurns.current.get(turnSessionId) === controller;
       if (releasesComposer) {
         activeTurns.current.delete(turnSessionId);
-        if (activePrompts.current.get(turnSessionId) === content) activePrompts.current.delete(turnSessionId);
+        if (activeComposerIntents.current.get(turnSessionId) === outgoingComposerIntent) {
+          activeComposerIntents.current.delete(turnSessionId);
+        }
       }
       releaseComposerAndReloadSession({
         release: () => { if (releasesComposer) setSessionBusy(turnSessionId, false); },
@@ -6419,11 +6580,16 @@ export function App() {
           );
         },
       });
-      requestAnimationFrame(() => textarea.current?.focus());
+      if (!spoken && !queue) requestAnimationFrame(() => {
+        if (activeSessionIdentity.current === turnSessionId && document.activeElement === document.body) {
+          textarea.current?.focus({ preventScroll: true });
+        }
+      });
     }
-    // The prompt reached the transcript — even on the turn-failure path above,
-    // where the user message is durable and only the answer is marked erred.
-    return true;
+    // `true` means the journal admitted this turn. A pre-request failure may
+    // have a page-only recovery card, but callers must still restore its draft
+    // or retain its queued source because no durable prompt exists yet.
+    return durableTurnId !== undefined;
   }
 
   function stopTurn() {
@@ -6435,9 +6601,15 @@ export function App() {
     // parked onto that thread's draft was never anyone's intent; the stopped
     // turn's transcript keeps the prompt as its durable record instead.
     const stoppingSessionId = activeSessionIdentity.current ?? sessionId;
-    const stoppingPrompt = stoppingSessionId ? activePrompts.current.get(stoppingSessionId) : undefined;
-    if (stoppingPrompt) {
-      setInput((current) => current.trim() ? current : stoppingPrompt);
+    const stoppingIntent = stoppingSessionId
+      ? activeComposerIntents.current.get(stoppingSessionId)
+      : undefined;
+    if (stoppingIntent && composerIntentRevision.current === stoppingIntent.revision) {
+      invalidatePendingResend();
+      latestInput.current = stoppingIntent.prompt;
+      latestAttachments.current = stoppingIntent.attachments;
+      setInput(stoppingIntent.prompt);
+      setAttachments(stoppingIntent.attachments);
     }
     // Latch before the abort: the abort's teardown is what frees `busy`, and
     // the queue effect runs on that same commit.
@@ -6472,11 +6644,13 @@ export function App() {
         workspaceId: `vault+local-device://${LOCAL_DEVICE_PARTITION}`,
         label: "Encrypted Local Device vault",
         kind: "local-device",
+        creatingLocalVault: reason === "created",
         source: reason === "restored" ? "target-authoritative" : "migrate-active",
       });
       existing?.close();
       localDeviceHandle.current = handle;
       setLocalDeviceStatus(handle.status);
+      setLocalDeviceLocked(false);
       setLocalDeviceError(undefined);
       setVaultSetupOpen(false);
     } catch (error) {
@@ -6651,7 +6825,7 @@ export function App() {
    * longer has a file behind it, and leaving it up would present deleted
    * content as live and let a save silently recreate the file.
    */
-  async function openFile(path: string): Promise<"opened" | "missing" | "superseded"> {
+  async function openFile(path: string, location?: EditorSelection["location"]): Promise<"opened" | "missing" | "superseded"> {
     const request = ++workspaceOpenRequest.current;
     const activeWorkspace = runtime.current?.workspace;
     const ownerProfileId = activeProfileRef.current?.profileId;
@@ -6667,7 +6841,7 @@ export function App() {
     // Through the updater rather than the captured render value: the read above
     // is awaited, so a selection set while it was in flight is the one this
     // decision has to be made against.
-    setSelectedFileSelection((current) => nextEditorSelection(current, { path, ownerProfileId, file }));
+    setSelectedFileSelection((current) => nextEditorSelection(current, { path, ownerProfileId, file, location }));
     return file ? "opened" : "missing";
   }
 
@@ -6678,7 +6852,7 @@ export function App() {
     }
     if (!navigate("editor")) return;
     try {
-      const outcome = await openFile(target.path);
+      const outcome = await openFile(target.path, target.kind === "file" ? target.location : undefined);
       // Silence on `superseded`: the runtime or profile changed under this
       // request, so whatever is on screen belongs to that change, not to this
       // click, and naming either outcome would describe the wrong workspace.
@@ -6737,6 +6911,7 @@ export function App() {
         return;
       }
       preserveComposerForDraftIdentity.current = created.id;
+      invalidatePendingResend();
       setInput(command);
       setComposerNotice(leaving
         ? `New conversation, because a capability command pins its own runtime. The command is ready below — send it to run it. “${leaving}” is untouched; reopen it from the conversation switcher beside the title.`
@@ -6880,7 +7055,9 @@ export function App() {
     return reviewHumanIntent(
       {
         name: "github_snapshot_import",
-        description: "Read a bounded public GitHub snapshot directly in this browser, then write its text files into the selected workspace and local Git adapter.",
+        description: request.visibility === "private"
+          ? "Copy private GitHub text files into this workspace and local Git. Anyone with workspace access can read them."
+          : "Copy public GitHub text files into this workspace and local Git.",
         effect: "network",
         inputSchema: { type: "object" },
       },
@@ -6888,7 +7065,9 @@ export function App() {
         repository: request.repository,
         ref: request.ref ?? "default branch",
         destination: request.destination,
-        services: ["api.github.com", "raw.githubusercontent.com"],
+        ...(request.githubRepositoryId !== undefined
+          ? { services: ["api.github.com"], repositoryId: request.githubRepositoryId, visibility: request.visibility }
+          : { services: ["api.github.com", "raw.githubusercontent.com"] }),
         history: "not-imported",
         maximumFiles: 2_000,
         maximumTextBytes: 33_554_432,
@@ -7269,6 +7448,7 @@ export function App() {
     // The storage authority changed, so every cached Profile authority is over
     // the previous one and must not be reused.
     profileAuthorities.current.clear();
+    await sweepConsumedResendClaims(nextRuntime.storage);
     runtime.current = nextRuntime;
     rememberProfileAuthority(nextRuntime, nextGitClient, resolveProfileWebEgress(profile), resolveProfileWebBodies(profile));
     activeDurableAuthority.current = authority;
@@ -7290,6 +7470,17 @@ export function App() {
      * to read it from was the junk row.
      */
     if (candidates) routeAuthorityManifest.current = candidates.expected;
+    // Only an explicit first enrollment may move a page draft onto the newly
+    // minted chat. Never carry one into a recovered or existing conversation.
+    if (authority.creatingLocalVault && !resumableSession && nextSession && profile.profileId === prior.profileId) {
+      preserveComposerForDraftIdentity.current = nextSession.id;
+      // Ready is the first point at which a person may immediately reload.
+      // The ordinary writer mounts only after that, too late for this handoff.
+      const draft = latestInput.current;
+      if (draft && !await (await loadTurnRecovery()).writeDurableDraft(nextRuntime.workspace, nextSession.id, draft)) {
+        setComposerNotice("Draft not saved to the Vault. Copy it before reloading.");
+      }
+    }
     const activated = nextSession ? await activateSession(nextSession) : undefined;
     if (!activated) {
       // Nothing is published under an address that names another conversation.
@@ -7312,8 +7503,8 @@ export function App() {
           content: resumableSession
             ? `Resumed ${resumableSession.title} from the encrypted Vault. ${welcomeMessage.content}`
             : `${authority.kind === "local-device"
-              ? "The encrypted Local Device Vault is active. This new pinned session writes workspace files, explicit memories, task state, and session events as encrypted browser-managed objects that remain available offline."
-              : "The Vault storage checks passed and its encrypted adapters are now active. This new pinned session writes workspace files, explicit memories, task state, and session events as client-encrypted cloud objects; the previous page-memory sessions were migrated and remain separately inspectable."
+              ? "The encrypted Local Device Vault is active. Work offline in this browser."
+              : "Vault connected. Airship encrypts files, memories, tasks and history before upload. Earlier conversations were saved separately."
             }${adoptionCarriedNote(adoptionCarried)}`,
         }]);
     setEventCount(activated?.headSequence ?? 0);
@@ -7326,7 +7517,6 @@ export function App() {
       await refreshWorkspacePresentation(nextRuntime, profile.profileId);
     } catch {
       workspaceRefreshDeferred = true;
-      setFiles([]);
       setWorkspaceFiles([]);
     }
     const contextLabel = vaultTools.contextMode === "encrypted-ranged"
@@ -7352,11 +7542,14 @@ export function App() {
      * So this states the fact and names that destination, which is the whole of
      * what a status line can honestly do.
      */
-    setRuntimeStatus(quarantined
-      ? `${authority.label} active · “${quarantined.title}” could not be replayed — open All conversations for the reason · ${contextLabel}${workspaceRefreshDeferred ? " · file view refresh due" : ""}`
-      : resumableSession
-        ? `${authority.label} active · audited session resumed · ${contextLabel}${workspaceRefreshDeferred ? " · file view refresh due" : ""}`
-        : `${authority.label} active · ${contextLabel}${workspaceRefreshDeferred ? " · file view refresh due" : ""}`);
+    const status = [`${authority.label} active`];
+    if (quarantined) status.push(`“${quarantined.title}” could not be replayed — open All conversations for the reason`);
+    else if (resumableSession) status.push("audited session resumed");
+    if (authority.kind !== "local-device") status.push(contextLabel);
+    if (workspaceRefreshDeferred) status.push("file view refresh due");
+    setRuntimeStatus(status.join(" · "));
+    if (authority.kind === "local-device") rememberVaultDestination("local-device");
+    else if (authority.workspaceId.startsWith("vault+gdrive://")) rememberVaultDestination("google-drive");
     return profile.profileId;
   }
 
@@ -7514,6 +7707,7 @@ export function App() {
 
     workspaceRefreshCoordinator.invalidate();
     profileAuthorities.current.clear();
+    await sweepConsumedResendClaims(nextRuntime.storage);
     runtime.current = nextRuntime;
     rememberProfileAuthority(nextRuntime, nextGitClient, resolveProfileWebEgress(profile), resolveProfileWebBodies(profile));
     activeDurableAuthority.current = undefined;
@@ -7529,7 +7723,7 @@ export function App() {
     setMessages([{
       ...welcomeMessage,
       id: randomUuid(),
-      content: "Ephemeral mode is active. The current workspace and session history were copied into page memory, and the Vault connection was closed. New changes are not synced.",
+      content: "Ephemeral mode is active. Workspace and history copied to this tab. Vault disconnected; changes won't sync.",
     }]);
     setEventCount(activated.headSequence);
     setSessionLifecycle(READY_SESSION_LIFECYCLE);
@@ -7539,7 +7733,6 @@ export function App() {
       await refreshWorkspacePresentation(nextRuntime, profile.profileId);
     } catch {
       workspaceRefreshDeferred = true;
-      setFiles([]);
       setWorkspaceFiles([]);
     }
     if (prior.storageId.startsWith("vault+local-device://")) {
@@ -7591,6 +7784,12 @@ export function App() {
       }
     };
     try {
+      if (backend === "local-device" && !localDeviceHandle.current) {
+        const { hasLocalDevicePasskey } = await import("../storage/local-device-keyring");
+        if (await hasLocalDevicePasskey(LOCAL_DEVICE_PARTITION)) {
+          throw new Error("Unlock this Vault with its passkey or recovery key before replacing it.");
+        }
+      }
       await retireContinuityRecords();
       if (backend === "ephemeral") {
         location.reload();
@@ -7599,7 +7798,7 @@ export function App() {
       if (backend === "local-device") {
         let handle = localDeviceHandle.current;
         if (!handle) {
-          const [{ openLocalDeviceWorkspaceKey }, { destroyLocalDeviceAuthority, openLocalDeviceVault }] = await Promise.all([
+          const [{ openLocalDeviceWorkspaceKey, hasLocalDevicePasskey }, { destroyLocalDeviceAuthority, openLocalDeviceVault }] = await Promise.all([
             import("../storage/local-device-keyring"),
             loadDeferredCapabilities(),
           ]);
@@ -7609,6 +7808,9 @@ export function App() {
             // ever held, so nothing here is recoverable and the backup step
             // cannot exist — it is encrypted under the very key that is gone.
             // Destruction is the honest verb left, and it needs no key.
+            if (await hasLocalDevicePasskey(LOCAL_DEVICE_PARTITION)) {
+              throw new Error("This Vault was locked in another tab. Unlock it before replacing it.");
+            }
             const destruction = await destroyLocalDeviceAuthority(LOCAL_DEVICE_PARTITION);
             if (!destruction.destroyedAuthority) {
               throw new Error("No existing Local Device Vault was found; nothing was destroyed.");
@@ -7673,29 +7875,8 @@ export function App() {
     if (vaultSnapshot.phase !== "ready") return;
     setVaultReclaimBusy(true);
     try {
-      const receipt = await vault.runReclamationSweep();
-      const untracked = receipt.untracked.status === "unavailable" ? undefined : receipt.untracked;
-      const confirmed = receipt.queue.reclaimed + (untracked?.reclaimed ?? 0);
-      const offered = receipt.queue.requested + (untracked?.requested ?? 0);
-      const retained = receipt.queue.retained + (untracked?.retained ?? 0);
-      let message: string;
-      if (!offered && !retained && !receipt.queue.skippedUnverifiable) {
-        message = receipt.queue.queued
-          ? `Reclaim finished: nothing was old enough yet — ${receipt.queue.deferredYoung.toLocaleString()} recorded leftover${receipt.queue.deferredYoung === 1 ? "" : "s"} still inside the safety window.`
-          : "Reclaim finished: no unreachable encrypted objects were waiting.";
-      } else {
-        const parts = [
-          `Reclaim finished: ${confirmed.toLocaleString()} of ${offered.toLocaleString()} offered object${offered === 1 ? "" : "s"} confirmed moved to provider trash`,
-        ];
-        if (retained) parts.push(`${retained.toLocaleString()} offered but not confirmed removed, kept for a later run`);
-        if (receipt.queue.deferredYoung) parts.push(`${receipt.queue.deferredYoung.toLocaleString()} still inside the safety window`);
-        if (receipt.queue.skippedUnverifiable) parts.push(`${receipt.queue.skippedUnverifiable.toLocaleString()} untouched because a live reference could not be checked again`);
-        if (receipt.queue.confirmationCommitted === "uncommitted") parts.push("the queue could not be told which removals landed; the next run re-checks them");
-        if (untracked?.status === "truncated") parts.push("more provider-side leftovers remain; run again");
-        if (!receipt.queue.queueReadable) parts.push("the reclamation queue could not be read this run");
-        message = `${parts.join("; ")}.`;
-      }
-      setRuntimeStatus(message);
+      const { describeReclamation } = await import("./sessions-route");
+      setRuntimeStatus(describeReclamation(await vault.runReclamationSweep()));
       // Bytes and object counts only fall through a sweep; refresh the facts
       // the route displays rather than leaving yesterday's numbers up.
       void vault.collectStorageStats().then((stats) => {
@@ -7745,14 +7926,10 @@ export function App() {
         disconnectAuthority: () => vault.disconnect(),
         commitPreference: (provider) => setPreferences((current) => Object.freeze({ ...current, vaultBackend: provider })),
       });
+      setLocalDeviceLocked(false);
       setVaultSetupOpen(next !== "ephemeral");
-      setRuntimeStatus(next === "google-drive"
-        ? "Google Drive selected · connect your workspace"
-        : LOCAL_LAB_BUILD && next === "local-lab"
-          ? "S3-compatible storage selected · configure the provider"
-          : next === "local-device"
-            ? "Local Device selected · opening encrypted offline workspace"
-            : "Ephemeral mode · page memory only");
+      // The Vault selector owns this choice. Picking a provider doesn't open it.
+      setRuntimeStatus(RUNTIME_READY_STATUS);
     } catch (error) {
       setRuntimeStatus(error instanceof Error ? error.message : "Vault provider switch stopped safely");
     } finally {
@@ -7948,18 +8125,11 @@ export function App() {
       } else {
         const activated = await activateSession(nextSession!);
         setSessionRevision((value) => value + 1);
-        setMessages([{
-          ...welcomeMessage,
-          id: randomUuid(),
-          // "through <label>." became "Boundary: <label>." when the two boundary
-          // sentences were merged: the surviving label is the Connect route's
-          // titled form, and a titled clause mid-sentence read as a typo.
-          content: `${route.pin.provider.label}/${route.pin.model.id} is active in a new immutable session. Boundary: ${providerBoundaryLabel(route.pin.provider.transportBoundary)}. Its connection generation and model are pinned; existing conversations were not retargeted.`,
-        }]);
+        setMessages([{ ...welcomeMessage, id: randomUuid() }]);
         setEventCount(activated.headSequence);
-          setSessionLifecycle(READY_SESSION_LIFECYCLE);
+        setSessionLifecycle(READY_SESSION_LIFECYCLE);
         setTranscriptBoundary(undefined);
-        setRuntimeStatus(`${route.pin.provider.label} session ready · model catalog and route checked`);
+        setRuntimeStatus(RUNTIME_READY_STATUS);
       }
       navigate("chat");
     };
@@ -7975,7 +8145,7 @@ export function App() {
     if (!current || !activeExternalConnection || !conversationRuntime || !session) {
       throw new Error("Reconnect this conversation's exact provider route before changing its model.");
     }
-    const model = current.models.find((candidate) => candidate.id === modelId);
+    const model = activeExternalConnection.models.find((candidate) => candidate.id === modelId);
     if (!model) throw new Error("The selected model is no longer in this connection's catalog.");
     if (!chatModelCapable(model)) {
       throw new Error(`${model.label} is not advertised as a text-generation model.`);
@@ -8096,7 +8266,7 @@ export function App() {
     setProviderFabricRevision((value) => value + 1);
     if (disconnectsActive) {
       setComposerNotice(
-        "This conversation remains pinned and readable, but its page-memory inference connection was released. Reconnect or select another connection for a new conversation.",
+        "Disconnected. This chat is now read-only. Reconnect or choose another provider for a new chat.",
       );
       setRuntimeStatus("Pinned inference disconnected · conversation retained");
     } else {
@@ -8162,10 +8332,12 @@ export function App() {
     return revision;
   }
 
-  async function changeActiveApprovalMode(nextMode: ApprovalMode): Promise<void> {
+  async function changeActiveApprovalMode(nextMode: ApprovalMode, request?: PendingApproval, signal?: AbortSignal): Promise<void> {
     if (nextMode === activeApprovalMode) return;
     const visibleSessionId = activeSessionRecord?.id ?? sessionId;
     const conversationRuntime = runtime.current;
+    if (request && (request.sessionId !== visibleSessionId || visibleSessionId !== activeSessionIdentity.current
+      || activeSessionRecord?.importedAt || approvalBroker.snapshot().pending[0] !== request || !approvalBroker.canChangeMode(request))) return;
     if (!conversationRuntime || !visibleSessionId || inferenceRouteChanging.current || sessionNavigationChanging.current) {
       setComposerNotice("The active conversation is not ready to change its approval policy.");
       return;
@@ -8182,7 +8354,15 @@ export function App() {
      */
     sessionNavigationChanging.current = true;
     try {
-      const updated = await conversationRuntime.journal.setSessionApprovalMode(visibleSessionId, nextMode);
+      const updated = await conversationRuntime.journal.setSessionApprovalMode(visibleSessionId, nextMode, signal);
+      // Resolve only the exact question the user confirmed, after persistence
+      // and before a re-render withdraws questions from the previous mode.
+      if (request) approvalBroker.allowWithMode(request, nextMode);
+      // Withdraw old-policy prompts now. Waiting for the render effect could
+      // withdraw the next tool request from this very turn instead.
+      approvalBroker.settleAll("page", visibleSessionId);
+      if (activeSessionIdentity.current !== visibleSessionId || runtime.current !== conversationRuntime) return;
+      previousApprovalMode.current = { sessionId: visibleSessionId, mode: nextMode };
       if (activeTurns.current.has(visibleSessionId)) {
         // A running turn already owns a stable SwitchableApprovalPolicy; the
         // next inner check cannot wait for a journal round trip.
@@ -8796,9 +8976,9 @@ export function App() {
     );
   }, [busy]);
 
-  /* `liveTurnRowOnScreen` is the page-local half of a re-opened running
-     conversation. MessageCard uses it to keep the stream slots active without
-     turning the durable INCOMPLETE projection into a warning. */
+  /* `liveTurnIdOnScreen` is the page-local half of a re-opened running
+     conversation. MessageCard uses the durable identity rather than rendered
+     row adjacency, which stays correct across markers and window boundaries. */
 
   async function activateForkedSession(result: SessionForkResult): Promise<void> {
     if (sessionNavigationChanging.current) {
@@ -8953,7 +9133,7 @@ export function App() {
    * rest of the mandate: the next action was already obvious, and three
    * buttons were extra weight beside it.
    */
-  const firstRunTranscript = messages.length <= 1 && !isBranchTranscript && densityAllows("suggestion", appDensity);
+  const firstRunTranscript = seedOnlyTranscript && !isBranchTranscript && densityAllows("suggestion", appDensity);
   // The vocabulary this claim belongs to owns the mapping: page memory is `none`
   // rather than `failed` (nothing went wrong, no durability evidence was asked
   // for), a running sync is `checking`, and a stopped one is `attention`. Read
@@ -9079,7 +9259,7 @@ export function App() {
         <div class="topbar-actions">
           {/* One provider-connect action at every width. Its visible text and
               accessible name are identical. */}
-          {!inferenceConnected ? (
+          {!inferenceConnected && view === "chat" && !voice?.call ? (
             <button class="topbar-connect-action" type="button" onClick={() => navigate("access")}>Connect a model</button>
           ) : null}
           <MenuSelect
@@ -9137,7 +9317,7 @@ export function App() {
         `--ground` under the topbar, which is exactly what the nav band's own
         keyboard rule two blocks down exists to prevent for the same reason.
       */}
-      <div class="runtime-line runtime-line--phone" data-empty={runtimeStatus ? undefined : "true"} title={runtimeStatus}><span class="pulse-dot" /><span class="runtime-line__text">{runtimeStatus}</span></div>
+      <div class="runtime-line runtime-line--phone" data-empty={!runtimeStatus || runtimeStatus === RUNTIME_READY_STATUS || (view === "chat" && busy) ? "true" : undefined} title={runtimeStatus}><span class="pulse-dot" /><span class="runtime-line__text">{runtimeStatus}</span></div>
 
       <Rail
         view={view}
@@ -9172,6 +9352,7 @@ export function App() {
       >
         {view === "chat" ? (
           <>
+            <ChatSources.Provider value={chatSources}>
             <section class="chat-stage" aria-label="Agent session" data-scrolled={stageScrolled ? "true" : undefined}>
               {/* The retired engine banner repeated a page-wide constant above
                   every thread. Per-turn provider and model facts remain in Run
@@ -9204,6 +9385,7 @@ export function App() {
                 onOpenAllConversations={() => navigate("sessions")}
                 renameRequest={renameRequest}
                 model={inferenceConnected || pinnedExternalRoute || activeInferenceBinding || standbyExternalModels.length > 0 ? (
+                  <>
                   <ModelControl
                     active={activeExternalConnection ? {
                       providerLabel: activeExternalConnection.pin.provider.label,
@@ -9220,7 +9402,10 @@ export function App() {
                       ? activeExternalConnection.models.map((model) => ({
                           id: model.id,
                           label: model.label,
-                          detail: externalModelCapabilityDetail(model),
+                          detail: model.id === activeExternalConnection.pin.model.id
+                            ? [providerBoundaryLabel(activeExternalConnection.pin.provider.transportBoundary),
+                              externalModelCapabilityDetail(model)].filter(Boolean).join(" · ")
+                            : externalModelCapabilityDetail(model),
                         }))
                       : standbyExternalModels}
                     busy={busy}
@@ -9229,6 +9414,10 @@ export function App() {
                     onSelect={activeExternalConnection ? switchExternalModel : selectStandbyExternalModel}
                     onOpenConnection={() => navigate("access")}
                   />
+                  {activeExternalConnection?.pin.provider.id === "chatgpt-plan" ? (
+                    <a class="plan-usage" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Using ChatGPT plan · Manage usage</a>
+                  ) : null}
+                  </>
                 ) : <DemoModelChip onConnect={() => navigate("access")} />}
               />
               <div
@@ -9242,7 +9431,7 @@ export function App() {
                  * top was 107px, so "Your last visit was not kept" rendered
                  * above the scrollport with no way to scroll up to it.
                  */
-                class={firstRunTranscript && !unrecoveredWork ? "transcript no-turns" : "transcript"}
+                class={seedOnlyTranscript && !unrecoveredWork ? "transcript no-turns" : "transcript"}
                 onScroll={(event) => {
                   const element = event.currentTarget;
                   const pinned = isNearLastRealCard(element, 64);
@@ -9342,6 +9531,8 @@ export function App() {
                   </div>
                 ) : seedOnlyTranscript ? (
                   <TranscriptIntro
+                    onWorkspace={() => navigate("workspace")}
+                    onTerminal={() => navigate("terminal")}
                     note={transcriptIntroNote(messages[0]?.content, TRANSCRIPT_SEED_BODY)}
                     demo={composerUsesDemo}
                     // The one fact that decides whether anything typed below
@@ -9359,7 +9550,7 @@ export function App() {
                 {windowedTranscript.topSpacerHeight > 0
                   ? <div class="transcript-spacer" style={{ height: windowedTranscript.topSpacerHeight }} aria-hidden="true" />
                   : null}
-                {windowedTranscript.entries.map((entry, index) => (
+                {windowedTranscript.entries.map((entry) => (
                   <div
                     class="transcript-row"
                     key={entry.key}
@@ -9367,8 +9558,8 @@ export function App() {
                   >
                     {entry.item.marker ? <TranscriptMarker marker={entry.item.marker} /> : <MessageCard
                       message={entry.item}
-                      turnRunning={entry.item.id === liveTurnRowOnScreen
-                        || windowedTranscript.entries[index + 1]?.item.id === liveTurnRowOnScreen}
+                      turnRunning={entry.item.turnId !== undefined
+                        && entry.item.turnId === liveTurnIdOnScreen}
                       capabilityTier={activeSessionRecord?.manifest.capabilityTier}
                       onCopy={async () => {
                         if (!navigator.clipboard) throw new Error("Clipboard access is unavailable in this browser context.");
@@ -9403,6 +9594,7 @@ export function App() {
                             navigate(starter.action.view);
                             return;
                           }
+                          invalidatePendingResend();
                           setInput(starter.action.prompt);
                           requestAnimationFrame(() => textarea.current?.focus());
                         }}
@@ -9545,8 +9737,29 @@ export function App() {
                     </div>
                   ) : null}
                   {attachments.length ? <div class="composer-attachments" role="group" aria-label="Pending attachments">
-                    {attachments.map((attachment) => <span key={attachment.id}>{attachment.previewUrl ? <img src={attachment.previewUrl} alt="" /> : <Icon name="file" size={14} />}<span>{attachment.name}</span><small>{imageInputCapability === "supported" ? "image ready" : "vision model required"}</small><button type="button" aria-label={`Remove ${attachment.name}`} onClick={() => { if (attachment.previewUrl) { URL.revokeObjectURL(attachment.previewUrl); attachmentPreviewUrls.current.delete(attachment.previewUrl); } setAttachments((current) => current.filter((item) => item.id !== attachment.id)); }}>×</button></span>)}
+                    {attachments.map((attachment) => <span key={attachment.id}>{attachment.previewUrl ? <img src={attachment.previewUrl} alt="" /> : <Icon name="file" size={14} />}<span>{attachment.name}</span><small>{imageInputCapability === "supported" ? "image ready" : "vision model required"}</small><button type="button" aria-label={`Remove ${attachment.name}`} onClick={() => removeComposerAttachment(attachment)}>×</button></span>)}
                   </div> : null}
+                  {voice && voice.session === sessionId ? <voice.Panel
+                    key={sessionId + voice.call + profileId + activeProfile?.revision}
+                    call={voice.call}
+                    pin={activeExternalConnection?.pin}
+                    busy={busy}
+                    draft={input}
+                    blocked={Boolean(attachments.length || messageQueue.length || composerTransitionPending || conversationHeld || composerOfflineBlocked)}
+                    approval={approvalPending}
+                    policy={approvalModeLabel(activeApprovalMode)}
+                    revision={composerIntentRevision}
+                    send={(text, turn) => sendMessage(text, [], undefined, undefined, undefined, turn)}
+                    fabric={inferenceFabric.current}
+                    onClose={() => { setVoice(undefined); if (!voice.call) textarea.current?.focus(); }}
+                    onConnect={() => navigate("access")}
+                    onText={(text) => {
+                      invalidatePendingResend();
+                      setInput((draft) => draft ? draft + " " + text : text);
+                      if (!voice.call) setVoice(undefined);
+                      textarea.current?.focus({ preventScroll: true });
+                    }}
+                  /> : null}
                   <div class="composer-input-row">
                     <textarea
                       ref={textarea}
@@ -9567,6 +9780,7 @@ export function App() {
                         // remains the second path for restored drafts and other
                         // programmatic value changes that emit no input event.
                         fitComposerTextarea(event.currentTarget);
+                        invalidatePendingResend();
                         setInput(event.currentTarget.value);
                       }}
                       onPaste={(event) => {
@@ -9675,6 +9889,17 @@ export function App() {
                           queues have all shipped for three waves with no
                           on-screen statement anywhere. */}
                       <ComposerKeyhintLegend busy={busy} />
+                      {!busy && sessionId ? [false, true].map(call => <button key={String(call)} type="button" class="voice-toggle"
+                        aria-label={call ? "Voice conversation" : "Dictate message"}
+                        title={call ? "Voice conversation" : "Dictate message"} aria-expanded={voice?.call === call}
+                        onClick={async () => {
+                          const owner = ++voiceOwner.current;
+                          if (voice?.call === call) { setVoice(undefined); return; }
+                          try {
+                            const { VoicePanel } = await import("./chat/voice");
+                            if (owner === voiceOwner.current) setVoice({ session: sessionId, call, Panel: VoicePanel });
+                          } catch { setRuntimeStatus("Voice unavailable. You can still type."); }
+                        }}><Icon name={call ? "waveform" : "mic"} size={18} /></button>) : null}
                       {busy ? (
                         <div class="composer-primary-actions">
                           {input.trim() ? <button class="queue-button" type="button" onClick={enqueueCurrentComposer}>Queue</button> : null}
@@ -9764,8 +9989,18 @@ export function App() {
                 {!online ? <p class="connectivity-inline-reason" role="status">{OFFLINE_INLINE_REASON}</p> : null}
               </div>
             </section>
+            </ChatSources.Provider>
+            {peek && peek.session === sessionId && peek.workspace === runtime.current?.workspace
+              ? <peek.Panel file={peek.file} line={peek.line} close={closePeek}
+                  open={(location) => void openMemorySource({ kind: "file", path: peek.file.path, ...(location && { location }) })} />
+              : null}
           </>
         ) : null}
+        {railDeletion && railDeletion.library === sessionLibrary && railDeletion.item.profileId === profileId && (
+          <railDeletion.Dialog targets={[railDeletion.item]} library={sessionLibrary}
+            ephemeral={sessionDurability.state === "ephemeral"} canDelete={canDeleteConversation}
+            onClose={() => setRailDeletion(undefined)} onDeleted={adoptLibraryDelete} />
+        )}
         {view === "sessions" ? sessionLibrary && SessionsScreen ? (
           <SessionsScreen
             key={profileId}
@@ -9782,6 +10017,8 @@ export function App() {
             onForked={activateForkedSession}
             onRenamed={adoptLibraryRename}
             onDeleted={adoptLibraryDelete}
+            canDelete={canDeleteConversation}
+            onChanged={() => setSessionRevision(value => value + 1)}
             durability={sessionDurability}
             quarantine={quarantinedSession}
             focusSessionId={sessionsFocusId}
@@ -9818,8 +10055,9 @@ export function App() {
         ) : null}
         {(view === "workspace" || view === "editor") && runtime.current && gitClient ? EditorScreen ? <EditorScreen
           key={runtime.current.workspaceId}
-          files={files}
+          files={workspaceFiles}
           selected={selectedFile}
+          sourceLocation={selectedFile ? selectedFileSelection?.location : undefined}
           onOpen={async (path) => { await openFile(path); }}
           workspace={runtime.current.workspace}
           workspaceIdentity={runtime.current.workspaceId}
@@ -9920,8 +10158,9 @@ export function App() {
             />
           </div>
         ) : null}
-        {view === "profiles" ? (
-          <ProfileManagerView
+        {view === "profiles" ? ProfileScreen ? (
+          <ProfileScreen
+            applyThemeWithPreferences={applyThemeWithPreferences}
             key={profileHubScope}
             catalog={catalog}
             catalogDurability={runtime.current?.profiles.durability ?? "ephemeral"}
@@ -9944,7 +10183,7 @@ export function App() {
             selectedProfileId={profileHubScope === "global" ? undefined : profileHubScope}
             preferences={preferences}
           />
-        ) : null}
+        ) : profileViewError ? <DeferredRouteFailure title="Profiles" message={profileViewError} onRetry={retryDeferredChunk} /> : <RouteSkeleton label="Loading profiles" /> : null}
         {view === "capabilities" ? CapabilitiesScreen ? (
           <CapabilitiesScreen inspect={inspectExecutionCapabilities} inspectBrowser={inspectBrowserCapabilities} inspectExtension={observeExtensionBridge} subscribeBrowser={subscribeBrowserCapabilities} onCommand={openCapabilityCommand} onOpenSkills={() => navigate("skills")} />
         ) : capabilitiesViewError ? <DeferredRouteFailure title="Capabilities" message={capabilitiesViewError} onRetry={retryDeferredChunk} /> : <RouteSkeleton label="Inspecting browser capabilities" /> : null}
@@ -9978,6 +10217,7 @@ export function App() {
         {view === "vault" ? (
           <div class="work-view vault-route">
             {VaultScreen ? <VaultScreen
+              localDevicePartition={LOCAL_DEVICE_PARTITION}
               snapshot={vaultSnapshot}
               runtimeAdopted={vaultRuntimeAdopted}
               usage={vaultUsageFacts}
@@ -10082,7 +10322,9 @@ export function App() {
         onOpenCommandPalette={() => { setMobileMoreOpen(false); requestDeferredOverlay("Command Center"); }}
         onOpenSettings={() => requestDeferredOverlay("Preferences")}
       />
-      {ApprovalDockView ? <ApprovalDockView broker={approvalBroker} conversationName={conversationDisplayName} /> : null}
+      {ApprovalDockView ? <ApprovalDockView broker={approvalBroker} conversationName={conversationDisplayName}
+        sessionId={activeSessionRecord?.importedAt ? undefined : activeSessionRecord?.id}
+        mode={activeApprovalMode} onMode={changeActiveApprovalMode} /> : null}
       {deferredOverlayNoticeActive
         && deferredOverlayNoticePositionReady
         && !approvalDockWaitingVisible
@@ -10312,18 +10554,21 @@ async function createProfileSessionManifest(
     candidate.themeId === profile.theme.themeId && candidate.digest === profile.theme.digest,
   );
   if (!theme) throw new Error(`Profile ${profile.profileId} references an unavailable theme revision.`);
-  const [{ browserCapabilityPromptEntries, getBrowserCapabilityRegistry }, capabilityTier, { createSessionManifest }] = await Promise.all([
+  const [{ browserCapabilityPromptEntries, getBrowserCapabilityRegistry }, capabilityTier, { createSessionManifest }, { nodecodeToolDefinitions }] = await Promise.all([
     import("../capabilities/browser-runtime"),
     inspectBrowserExecutionTier(),
     import("../core/session-manifest"),
+    import("../nodecode/tool-surface"),
   ]);
+  // Prompt, skill checks and immutable manifest must describe the same tools.
+  const installedTools = [...nodecodeToolDefinitions({ workspace: runtime.workspace, airship: runtime.tools })];
   const browserReport = await getBrowserCapabilityRegistry().refresh();
   const pin = await resolveProfileForSession({
     profile,
     theme,
     skills: catalog.skills,
     globalSkills: catalog.globalSkills,
-    installedTools: runtime.tools.definitions(),
+    installedTools,
     browserCapabilities: browserCapabilityPromptEntries(browserReport),
     inferenceDirectory: runtime.inferenceDirectory?.(),
   });
@@ -10332,45 +10577,19 @@ async function createProfileSessionManifest(
   if (pin.workspaceBinding.kind === "workspace-id" && pin.workspaceBinding.workspaceId !== runtime.storageId) {
     throw new Error("This profile is pinned to a different workspace. Select that workspace before starting a conversation.");
   }
-  const availableTools = new Set(runtime.tools.definitions().map((tool) => tool.name));
+  const availableTools = new Set(installedTools.map((tool) => tool.name));
   for (const resolved of pin.resolvedSkills) {
     const skill = catalog.skills.find((candidate) => candidate.skillId === resolved.skillId && candidate.digest === resolved.digest);
     if (!skill) throw new Error(`Resolved skill ${resolved.skillId} is unavailable.`);
     const missingTools = skill.requiredTools.filter((tool) => !availableTools.has(tool));
     if (missingTools.length) throw new Error(`Skill ${skill.skillId} requires unavailable tools: ${missingTools.join(", ")}.`);
   }
-  /*
-   * Loaded here, not imported at the top of this file: `tool-surface` reaches
-   * prime's whole tool vocabulary and the kernel host, and a static import
-   * dragged all of it into the eager entry bundle — 451 KiB raw against a
-   * 384 KiB ceiling, 67 KiB of first paint spent on a surface that cannot be
-   * used until someone starts a conversation. Starting one is already a
-   * deferred moment, so the chunk arrives exactly when it is needed.
-   */
-  const { primeToolDefinitions } = await import("../prime/runtime/tool-surface");
   const manifest = await createSessionManifest({
     systemPrompt: pin.systemPrompt,
     providerId: runtime.inferenceBinding?.providerId ?? runtime.transport.id,
     model: runtime.model,
     ...(runtime.inferenceBinding ? { inferenceBinding: runtime.inferenceBinding } : {}),
-    /*
-     * A new conversation is a prime conversation, so it pins prime's tool
-     * surface — its file and search vocabulary, the persistent kernel's
-     * `execute_code`, the RLM family — rather than Airship's alone.
-     *
-     * This has to happen here and nowhere else. `toolManifestDigest` is
-     * immutable and the session refuses any registry that does not match it,
-     * so a turn that composes a richer surface than its manifest pinned is
-     * refused with "The tool manifest changed" — every turn, for the life of
-     * the conversation. Pinning at birth is the only moment the two can be
-     * made to agree.
-     *
-     * Conversations created before this keep the surface they pinned and keep
-     * working: `runPrimeTurn` compares the composed surface against the
-     * manifest and falls back to the registry the session was built with
-     * rather than marching anyone into a fork they did not ask for.
-     */
-    tools: [...primeToolDefinitions({ workspace: runtime.workspace, airship: runtime.tools })],
+    tools: installedTools,
     workspaceId: runtime.workspaceId,
     capabilityTier,
     securityPosture: runtime.transport.posture,
@@ -10482,7 +10701,7 @@ function coreInferenceBinding(
     providerRevision: route.pin.provider.revision,
     transportId: route.transport.id,
     protocol: route.pin.provider.protocol,
-    authMethod: route.pin.connection.authKind === "oauth-public-pkce"
+    authMethod: route.pin.connection.authKind === "oauth-public-pkce" || route.pin.connection.authKind === "oauth-loopback-pkce"
       ? "oauth-pkce"
       : route.pin.connection.authKind,
     transportBoundary: route.pin.provider.transportBoundary,
@@ -10635,7 +10854,7 @@ function liveProviderEntries(snapshot: InferenceAvailabilitySnapshot): readonly 
           ? "unavailable" as const
           : "available" as const,
     evidence: "runtime-reported" as const,
-    detail: `${connection.canInvoke ? "Invocation is available" : "Invocation is not currently available"}; ${String(connection.models.length)} bounded model record${connection.models.length === 1 ? "" : "s"} are visible. No credential is included.`,
+    detail: `Inference ${connection.canInvoke ? "available" : "unavailable"} · ${modelCountLabel(connection.models.length)} listed. Credentials excluded.`,
     facets: Object.freeze([
       `provider=${connection.providerId}`,
       `health=${connection.health}`,
@@ -10658,7 +10877,7 @@ function liveStorageEntries(
       label: "Durability authority",
       state: "not-observed" as const,
       evidence: "not-observed" as const,
-      detail: "The application runtime has not published an active workspace storage authority yet.",
+      detail: "Workspace storage not yet known.",
       facets: Object.freeze([]),
     })]);
   }
@@ -10668,7 +10887,7 @@ function liveStorageEntries(
       label: "Page-ephemeral workspace",
       state: "ready" as const,
       evidence: "runtime-reported" as const,
-      detail: "Workspace, journal, profiles, and context state are active in this page only; browser restart durability is not claimed.",
+      detail: "Workspace, journal, profiles and context last until reload.",
       facets: Object.freeze(["durability=page-ephemeral", `workspace=${workspaceId}`]),
     })]);
   }
@@ -10678,7 +10897,7 @@ function liveStorageEntries(
       label: "Encrypted Vault transition",
       state: "activating" as const,
       evidence: "runtime-reported" as const,
-      detail: "A Vault-backed workspace ID is active, but its adoption descriptor is changing; no stronger durability claim is inferred for this turn.",
+      detail: "Vault switching. Storage for this turn is unconfirmed.",
       facets: Object.freeze([`workspace=${workspaceId}`]),
     })]);
   }
@@ -10687,9 +10906,9 @@ function liveStorageEntries(
     label: authority.label,
     state: "ready" as const,
     evidence: "runtime-reported" as const,
-    detail: authority.kind === "local-device"
-      ? "The active workspace, journal, profiles, Git objects, and context state use the encrypted Local Device Vault in this browser profile. No cloud sync is implied."
-      : "The active workspace, journal, profiles, Git objects, and context state use the selected client-encrypted remote Vault authority.",
+    detail: `Workspace, journal, profiles, Git objects and context are encrypted ${authority.kind === "local-device"
+      ? "in this browser profile only."
+      : "before cloud storage."}`,
     facets: Object.freeze([
       `durability=${authority.kind === "local-device" ? "local-device" : "encrypted-remote"}`,
       `context=${contextMode ?? "local-fallback"}`,
@@ -10765,7 +10984,7 @@ function inferenceDirectoryFromAvailability(
       state: connection.canInvoke ? "connected" as const : "degraded" as const,
       authority: connection.authKind === "local-none"
         ? "local-service" as const
-        : connection.authKind === "oauth-public-pkce"
+        : connection.authKind === "oauth-public-pkce" || connection.authKind === "oauth-loopback-pkce"
           ? "oauth" as const
           : "api-key" as const,
       models: Object.freeze(connection.models.slice(0, 48).map((model) => {
@@ -10901,7 +11120,7 @@ async function openProfileWorkspaceAuthority(input: Readonly<{
   }
   const adoptedLegacyPaths = (await adoptLegacyRootWorkspace(input.storage, input.profile.profileId)).length;
   const workspace = new ProfileWorkspacePort(input.storage, input.profile.profileId);
-  const { WorkspaceGitAdapter, BrowserGitClient, AIRSHIP_BOOTSTRAP_FILES } = await loadBrowserGit();
+  const { WorkspaceGitAdapter, BrowserGitClient, AIRSHIP_BOOTSTRAP_FILES, existingWorkspaceFallbackSeed } = await loadBrowserGit();
   /*
    * Git is opened on the Profile port, never on the composed one.
    *
@@ -10979,7 +11198,13 @@ async function mountRememberedLocalFolder(workspace: WorkspacePort, profileId: s
 
 /** The Profile workspace underneath a composed one, or the port itself. */
 function unmountedWorkspace(workspace: WorkspacePort): WorkspacePort {
-  return (workspace as Partial<Readonly<{ backing: WorkspacePort }>>).backing ?? workspace;
+  const mounted = workspace as Partial<Readonly<{
+    backing: WorkspacePort;
+    revokeLocalFolderAuthority(): void;
+  }>>;
+  return typeof mounted.revokeLocalFolderAuthority === "function" && mounted.backing
+    ? mounted.backing
+    : workspace;
 }
 
 
@@ -11078,47 +11303,6 @@ function applyThemeWithPreferences(theme: ThemeManifest, preferences: Preference
  * snapshots become their own nested repositories. Existing `.git` plus the
  * registry always wins, so this work is never repeated on a current Vault.
  */
-async function existingWorkspaceFallbackSeed(workspace: WorkspacePort): Promise<readonly WorkspaceGitRepositorySeed[]> {
-  const entries = (await workspace.list()).filter((entry) => !isWorkspaceControlPlanePath(entry.path));
-  if (!entries.length) return [];
-  const contents = new Map<string, string>();
-  for (const entry of entries) {
-    const file = await workspace.read(entry.path);
-    if (!file || file.revision !== entry.revision) throw new Error(`Workspace changed while preparing real Git migration: ${entry.path}.`);
-    contents.set(entry.path, file.content);
-  }
-
-  const nested: WorkspaceGitRepositorySeed[] = [];
-  const nestedRoots = new Set<string>();
-  for (const [path, content] of contents) {
-    if (!path.endsWith("/.airship-import.json") || !path.startsWith("/workspace/sources/")) continue;
-    let manifest: Record<string, unknown>;
-    try { manifest = JSON.parse(content) as Record<string, unknown>; } catch { continue; }
-    if (manifest.kind !== "github-source-snapshot" || typeof manifest.source !== "string") continue;
-    const root = path.slice(0, -"/.airship-import.json".length);
-    const source = manifest.source;
-    let remote: URL;
-    try { remote = new URL(source); } catch { continue; }
-    if (remote.protocol !== "https:" || remote.username || remote.password) continue;
-    const name = remote.pathname.replace(/^\/+|\/+$/gu, "") || root.split("/").at(-1)!;
-    const id = `migrated-${root.slice("/workspace/sources/".length).toLowerCase().replace(/[^a-z0-9._-]+/gu, "-").slice(0, 96)}`;
-    const files = Object.fromEntries([...contents]
-      .filter(([candidate]) => candidate.startsWith(`${root}/`))
-      .map(([candidate, value]) => [candidate.slice(root.length + 1), value]));
-    nested.push({ id, name, worktreePath: root, defaultBranch: typeof manifest.ref === "string" ? manifest.ref : "main", files, workingFiles: files, remoteUrl: remote.toString() });
-    nestedRoots.add(root);
-  }
-
-  const rootFiles = Object.fromEntries([...contents]
-    .filter(([path]) => ![...nestedRoots].some((root) => path.startsWith(`${root}/`)))
-    .filter(([path]) => !path.startsWith("/workspace/sources/"))
-    .map(([path, content]) => [path.slice("/workspace/".length), content]));
-  return Object.freeze([
-    ...(Object.keys(rootFiles).length ? [{ id: "airship-workspace", name: "Airship Workspace", worktreePath: "/workspace", files: rootFiles, workingFiles: rootFiles }] : []),
-    ...nested,
-  ]);
-}
-
 /**
  * True when this runtime holds nothing a person made.
  *
@@ -11241,10 +11425,7 @@ function slugIdentifier(value: string): string {
   return slug || "profile";
 }
 
-function compactModelLabel(modelId: string): string {
-  const leaf = modelId.split("/").filter(Boolean).at(-1) ?? modelId;
-  return leaf.length > 25 ? `${leaf.slice(0, 22)}…` : leaf;
-}
+
 
 /** One capability vocabulary for every cloud and local provider route. */
 function externalModelCapabilityDetail(model: InferenceModelDescriptor): string | undefined {
@@ -11286,35 +11467,6 @@ async function waitForOperationRelease(
     await new Promise<void>((resolve) => setTimeout(resolve, 10));
   }
   if (!released()) throw new Error(failureMessage);
-}
-
-function profileMonogram(label: string): string {
-  const words = label.match(/[\p{L}\p{N}]+/gu) ?? [];
-  if (words.length >= 2) return `${words[0]![0] ?? ""}${words[1]![0] ?? ""}`.toUpperCase();
-  return (words[0] ?? "A").slice(0, 2).toUpperCase();
-}
-
-/** Resolve the exact theme revision a profile selected, when it is available. */
-function profileThemeFor(catalog: ProfileCatalog, profileId: string): ThemeManifest | undefined {
-  const profile = catalog.profiles.find((candidate) => candidate.profileId === profileId);
-  return profile
-    ? catalog.themes.find((theme) => theme.themeId === profile.theme.themeId && theme.digest === profile.theme.digest)
-    : undefined;
-}
-
-/**
- * Keep profile marks recognisable across the picker while using only semantic
- * theme roles. The muted mix is applied in CSS so the initials remain legible
- * in both light and dark themes.
- */
-function profileBadgeStyle(theme?: ThemeManifest): Readonly<Record<string, string>> | undefined {
-  if (!theme) return undefined;
-  return Object.freeze({
-    "--profile-accent": theme.colors.accent,
-    "--profile-accent-bright": theme.colors.accentBright,
-    "--profile-ground": theme.colors.ground,
-    "--profile-surface": theme.colors.surface,
-  });
 }
 
 function BootScreen({ status, failure, onReload }: Readonly<{
@@ -11430,25 +11582,25 @@ export function describeSessionDurability(input: Readonly<{
   if (input.localDeviceRuntimeAdopted) {
     return Object.freeze({
       state: "local" as const,
-      detail: "This session journal and workspace write encrypted objects to browser-managed storage on this device. No cloud synchronization is active.",
+      detail: "Journal and workspace encrypted in this browser. No cloud sync.",
     });
   }
   if (input.cloudVaultRuntimeAdopted && input.vaultContractReady) {
     if (input.googleDriveVault && !input.online) {
       return Object.freeze({
         state: "sync-paused" as const,
-        detail: "Sync paused · offline. This browser cannot reach the adopted Google Drive folder; encrypted objects are not synchronizing until connectivity returns.",
+        detail: "Sync paused · offline. Google Drive is unreachable.",
       });
     }
     return Object.freeze({
       state: "synced" as const,
-      detail: `This session journal and workspace write client-encrypted objects directly to ${input.syncTarget ?? "the adopted encrypted object store"}.`,
+      detail: `Journal and workspace encrypted before saving to ${input.syncTarget ?? "the cloud Vault"}.`,
     });
   }
   return Object.freeze({
     state: "ephemeral" as const,
     detail: input.vaultContractReady
-      ? "The cloud object-store checks passed, but this active runtime has not adopted it; this session remains in page memory."
+      ? "Vault tested but not connected. This chat lives only in this tab."
       : "This session journal exists only in page memory. Nothing is synced.",
   });
 }
@@ -11462,13 +11614,6 @@ export function describeSessionDurability(input: Readonly<{
  * and the caller falls back to the mapped vocabulary rather than speaking
  * something that reads like a stack trace.
  */
-function turnFailureCause(error: unknown): string | undefined {
-  const raw = error instanceof Error ? error.message : "";
-  const clean = raw.replace(/[\u0000-\u001F\u007F]+/gu, " ").replace(/\s+/gu, " ").trim();
-  if (!clean || clean.length > 400) return undefined;
-  return clean;
-}
-
 function modelCountLabel(count: number): string {
   return `${count} model${count === 1 ? "" : "s"}`;
 }
@@ -11530,6 +11675,25 @@ function MessageCard({
 }) {
   const [copied, setCopied] = useState(false);
   const [copyFailure, setCopyFailure] = useState<string>();
+  const [touchActions, setTouchActions] = useState<HTMLDetailsElement>();
+  useLayoutEffect(() => {
+    if (!touchActions) return;
+    const events = new AbortController();
+    const options = { signal: events.signal, capture: true };
+    const outside = (event: Event) => {
+      if (!touchActions.contains(event.target as Node)) touchActions.open = false;
+    };
+    document.addEventListener("pointerdown", outside, options);
+    document.addEventListener("focusin", outside, options);
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      touchActions.open = false;
+      touchActions.querySelector("summary")?.focus({ preventScroll: true });
+    }, options);
+    return () => events.abort();
+  }, [touchActions]);
   /* One name for "this row is still streaming in this tab", used by the two
      live slots, the parts view, and the disposition that stays quiet until the
      turn settles. */
@@ -11554,26 +11718,42 @@ function MessageCard({
     }
   }
 
+  // Use the existing keyboard stops; an extra tab stop per transcript row
+  // would put the next article between two consecutive Copy buttons.
+  const messageContext = () => ({
+    "aria-keyshortcuts": "Shift+F10 ContextMenu",
+    ...contextActions(() => [
+      { label: "Copy", run: copyMessage },
+      ...(message.role === "user"
+        ? [{ label: "Edit & branch", run: onEdit, disabled: branchDisabled }]
+        : message.originatingPrompt ? [{ label: "Retry in new branch", run: onRetry, disabled: branchDisabled }] : []),
+      ...(onResend ? [{ label: "Send this prompt again", run: onResend }] : []),
+      { label: "Fork from here", run: onBranch, disabled: branchDisabled },
+    ], message.id),
+  });
   return (
     <article
       class={`message ${message.role} ${message.error ? "error" : ""}`}
+      tabIndex={-1}
+      {...messageContext()}
       /* A failed turn was styled as an error and named like a success: browse
          mode read `Airship message` over a card badged FAILED TURN, so the one
          signal a reader could not get was the disposition. The name carries it
          because the alternative — role="alert" on a transcript row — would
          re-announce every historical failure on every replay. */
-      aria-label={`${message.role === "user" ? "Your" : "Airship"} message${message.error ? " — failed turn" : ""}`}
+      aria-label={`${message.role === "user" ? "Your" : "Airship"} message${message.error
+        ? message.history?.turnStatus === "failed" ? " — failed turn" : " — request failed"
+        : ""}`}
       data-message-role={message.role}
       {...(message.error ? { "data-turn-failed": "true" } : {})}
-      /* The trace address carries a turn id, and the rendered receipt is where
-         this card learns it. A row without one (a local command, a marker)
-         simply has no attribute, which is why `focusTranscriptTurn` reports
-         "not-rendered" rather than pretending it landed. */
-      {...(message.receipt?.turnId ? { "data-turn-id": message.receipt.turnId } : {})}
+      /* A row without a durable turn (a local command or pre-admission card)
+         has no trace address. */
+      {...(message.turnId ? { "data-turn-id": message.turnId } : {})}
       data-transcript-card
     >
       <div class="message-body">
         <div class="message-label">
+          {message.role === "assistant" && <Icon name="airship" size={21} />}
           <strong>{message.role === "user" ? "You" : "Airship"}</strong>
           {message.role === "assistant" && capabilityTier && densityAllows("telemetry", density) ? (
             <span
@@ -11668,6 +11848,7 @@ function MessageCard({
             <button
               type="button"
               onClick={() => void copyMessage()}
+              {...messageContext()}
             >{copied ? "Copied" : "Copy"}</button>
             {/* Retry is a regeneration from the immutable pre-turn boundary.
                 The prior answer remains inspectable in the source conversation
@@ -11683,6 +11864,7 @@ function MessageCard({
                 type="button"
                 title={FORK_RETRY_TOOLTIP}
                 onClick={onRetry}
+                {...messageContext()}
                 disabled={branchDisabled}
               >Retry</button>
             ) : null}
@@ -11690,18 +11872,32 @@ function MessageCard({
               <button
                 type="button"
                 onClick={onEdit}
+                {...messageContext()}
                 disabled={branchDisabled}
               >Edit &amp; branch</button>
             ) : null}
             <button
               type="button"
               onClick={onBranch}
+              {...messageContext()}
               disabled={branchDisabled}
             ><Icon name="branch" size={14} /> Fork from here</button>
           </div>
         </div>
-        <details class="message-actions-touch">
-          <summary aria-label="Message actions">•••</summary>
+        <details class="message-actions-touch" onClick={(event) => {
+          if (event.target instanceof Element && event.target.closest("button")) event.currentTarget.open = false;
+        }} onToggle={(event) => {
+          const menu = event.currentTarget;
+          setTouchActions(menu.open ? menu : undefined);
+          if (!menu.open) return;
+          const frame = menu.closest(".transcript")!.getBoundingClientRect();
+          const { top, bottom } = menu.getBoundingClientRect();
+          const above = top - frame.top;
+          const below = frame.bottom - bottom;
+          menu.classList.toggle("opens-down", below > above);
+          menu.style.setProperty("--action-room", `${Math.max(above, below) - 5}px`);
+        }}>
+          <summary aria-label="Message actions" {...messageContext()}>•••</summary>
           <div role="group" aria-label="Message actions">
             <button type="button" onClick={() => void copyMessage()}>{copied ? "Copied" : "Copy"}</button>
             {/* The same warning, as text a touch device can actually reach.
@@ -11732,373 +11928,14 @@ function MessageCard({
   );
 }
 
-function ProfileManagerView({
-  catalog,
-  catalogDurability,
-  activeProfileId,
-  onActivate,
-  onSave,
-  onFork,
-  onDelete,
-  draftState,
-  selectedProfileId,
-  preferences,
-}: {
-  catalog: ProfileCatalog;
-  catalogDurability: ProfileCatalogStore["durability"];
-  activeProfileId: string;
-  /**
-   * Switches to this profile, and answers whether it actually became active.
-   *
-   * The outcome is the contract, not the absence of a rejection: the App-level
-   * wrapper deliberately converts a refusal into the exact message this route
-   * must render beside its initiating control.
-   */
-  onActivate: (profileId: string) => Promise<ProfileSwitchFailure>;
-  onSave: (draft: ProfileEditorDraft) => Promise<ProfileRevision>;
-  onFork: (profile: ProfileRevision) => Promise<ProfileRevision>;
-  onDelete: (profileId: string, replacementProfileId?: string) => Promise<void>;
-  draftState: { current: boolean };
-  selectedProfileId?: string;
-  /**
-   * The user's global display preferences. A theme preview writes the same
-   * `<html>` attributes these own, so this view has to be able to put them
-   * back in the same call; it never changes them.
-   */
-  preferences: PreferenceOverrides;
-}) {
-  const profiles = useMemo(() => managedProfiles(catalog), [catalog]);
-  const [selectedId, setSelectedId] = useState(activeProfileId);
-  const selected = profiles.find((profile) => profile.profileId === selectedId) ?? profiles[0]!;
-  const [draft, setDraft] = useState<ProfileEditorDraft>(() => profileDraftForEditor(selected));
-  const [status, setStatus] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const [previewThemeId, setPreviewThemeId] = useState<string>();
-  const [replacementProfileId, setReplacementProfileId] = useState("");
-  const dirty = JSON.stringify(draft) !== JSON.stringify(profileDraftForEditor(selected));
-  useBeforeUnloadGuard(dirty || busy);
-  draftState.current = dirty;
-
-  useEffect(() => {
-    setDraft(profileDraftForEditor(selected));
-    setReplacementProfileId("");
-  }, [selected.revision]);
-
-  useEffect(() => {
-    if (!profiles.some((profile) => profile.profileId === selectedId)) setSelectedId(profiles[0]?.profileId ?? "");
-  }, [catalog.archivedProfileIds, profiles, selectedId]);
-  useEffect(() => {
-    if (selectedProfileId && profiles.some((profile) => profile.profileId === selectedProfileId)) setSelectedId(selectedProfileId);
-  }, [profiles, selectedProfileId]);
-
-  /*
-   * The undo for a preview, and only for leaving the route.
-   *
-   * Keyed on `previewThemeId` this was not a cleanup at all: choosing a second
-   * theme re-ran it, so the first preview was reverted to the saved theme the
-   * instant the second was applied. It restores the *active* profile's theme
-   * rather than the selected one — the selected profile is whatever row the
-   * editor happens to be showing, which may not be the profile the rest of the
-   * cockpit is running on. The inputs are read from a ref so the effect can
-   * have an empty dependency list and still restore current values.
-   */
-  const previewRestore = useRef<Readonly<{
-    previewing: boolean;
-    theme?: ThemeManifest;
-    preferences: PreferenceOverrides;
-  }>>();
-  previewRestore.current = {
-    previewing: Boolean(previewThemeId),
-    theme: catalog.themes.find((theme) => theme.themeId === (
-      profiles.find((profile) => profile.profileId === activeProfileId)?.theme.themeId ?? selected.theme.themeId
-    )),
-    preferences,
-  };
-  useEffect(() => () => {
-    const restore = previewRestore.current;
-    if (restore?.previewing && restore.theme) applyThemeWithPreferences(restore.theme, restore.preferences);
-  }, []);
-
-  async function save() {
-    setBusy(true);
-    setStatus(undefined);
-    try {
-      const revision = await onSave(draft);
-      setDraft(profileDraftForEditor(revision));
-      setStatus(catalogDurability === "encrypted-vault"
-        ? "Revision saved to the encrypted Vault. Existing sessions remain pinned."
-        : "Revision saved in page memory. Existing sessions remain pinned.");
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function fork() {
-    setBusy(true);
-    setStatus(undefined);
-    try {
-      const profile = await onFork(selected);
-      setSelectedId(profile.profileId);
-      setDraft(profileDraftForEditor(profile));
-      setStatus(catalogDurability === "encrypted-vault"
-        ? "Independent profile fork saved to the encrypted Vault."
-        : "Independent profile fork created in page memory.");
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function archive() {
-    if (profiles.length <= 1) return;
-    const isActive = selected.profileId === activeProfileId;
-    if (isActive && !replacementProfileId) {
-      setStatus("Choose the profile that should become active before removing this one from new work.");
-      return;
-    }
-    if (!window.confirm(`Remove ${selected.name} from the profile manager? Existing conversations and receipts will remain pinned and inspectable.`)) return;
-    setBusy(true);
-    setStatus(undefined);
-    try {
-      await onDelete(selected.profileId, isActive ? replacementProfileId : undefined);
-      const next = profiles.find((profile) => profile.profileId !== selected.profileId && profile.profileId === replacementProfileId)
-        ?? profiles.find((profile) => profile.profileId !== selected.profileId);
-      if (next) setSelectedId(next.profileId);
-      setStatus("Removed from new work. Existing conversations remain inspectable and resumable through their pinned immutable profile revision.");
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  /*
-   * Activation is the one profile mutation this editor used to fire and forget.
-   * Every other outcome here lands in `status`; a `void onActivate(…)` left a
-   * refused switch to be inferred from the route not changing. Same shape as
-   * `save`/`fork`/`archive`, including `busy` — a switch in flight must not
-   * accept a second one.
-   *
-   * A refusal carries the same exact message as the global runtime report. The
-   * local alert is the authority on touch layouts where that global line is
-   * hidden or truncated.
-   */
-  async function activate() {
-    setBusy(true);
-    setStatus(undefined);
-    try {
-      const failure = await onActivate(selected.profileId);
-      if (failure) setStatus(failure);
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <section class="work-view">
-      <RouteBar routeId="profiles" title="Profiles" eyebrow="Immutable agent manifests" description="Manage agent personas, instructions, and interface themes. Saves create content-addressed revisions; switching restores that profile's most recent compatible conversation." />
-      <div class="management-layout">
-        <div class="profile-catalog panel">
-          <div class="panel-heading"><span>Profiles</span><button class="small-button" type="button" onClick={() => void fork()} disabled={busy}><Icon name="plus" size={14} /> Fork</button></div>
-          <div class="profile-card-list">
-            {profiles.map((profile) => (
-              <button key={profile.profileId} class={profile.profileId === selected.profileId ? "profile-card active" : "profile-card"} type="button" onClick={() => { if (!dirty || window.confirm(PROFILE_DRAFT_DISCARD_PROMPT)) { setStatus(undefined); setSelectedId(profile.profileId); } }}>
-                <span class="profile-monogram" style={profileBadgeStyle(profileThemeFor(catalog, profile.profileId))}>{profileMonogram(profile.name)}</span>
-                {/* The catalog clamps a long name to three lines so one profile
-                    cannot set the height of the whole row; the title is how the
-                    rest of it is recovered without selecting the card. */}
-                <span><strong title={profile.name}>{profile.name}</strong><small>{profile.description}</small></span>
-                {profile.profileId === activeProfileId ? <em>active</em> : null}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div class="profile-editor panel">
-          <div class="panel-heading"><span>Profile revision</span><span>{selected.revision.slice(-10)}</span></div>
-          <div class="profile-form">
-            <div class="profile-form-row">
-              <label><span>Name</span><input value={draft.name} maxLength={120} onInput={(event) => setDraft({ ...draft, name: event.currentTarget.value })} /></label>
-              <label><span>Role</span><input value={draft.description} maxLength={4096} onInput={(event) => setDraft({ ...draft, description: event.currentTarget.value })} /></label>
-            </div>
-            {/*
-             * Instructions speak before they are opened.
-             *
-             * A closed disclosure with a character count answered "how long"
-             * and concealed "what" — the profile's whole personality hid behind
-             * one tap. The prompt previews through a fade and expands the same
-             * disclosure on click, so the read happens in place; the editor
-             * still lives one tap away inside the panel the summary names.
-             */}
-            <details class="profile-editor-disclosure">
-              <summary>
-                <span>System instructions</span>
-                <small>{draft.systemPrompt.length.toLocaleString()} characters</small>
-                {/* Two clamped lines with an ellipsis: enough of the prompt to
-                    recognise the personality, never enough to mistake this for
-                    the editor. The disclosure it previews folds away the moment
-                    it opens (`.profile-editor-disclosure[open]` hides it). */}
-                <span class="profile-prompt-preview" aria-hidden="true">{draft.systemPrompt.trim() || "No instructions set"}</span>
-              </summary>
-              <label><span>Prompt</span><textarea rows={7} value={draft.systemPrompt} onInput={(event) => setDraft({ ...draft, systemPrompt: event.currentTarget.value })} /></label>
-            </details>
-            {/* Interface theme and Profile boundaries open by default: a theme
-                is a picture and a boundary is four words, both legible at a
-                glance, and a collapsed section that only repeats its own title
-                earns nothing. The summary smalls keep carrying the state for a
-                reader who has already skimmed past it. */}
-            <details class="profile-editor-disclosure" open>
-              <summary><span>Interface theme</span><small>{catalog.themes.find((theme) => theme.themeId === draft.themeId)?.name ?? "Selected theme"}</small></summary>
-              <div class="theme-manager">
-                <div><span class="field-label">Theme library</span><small>Semantic tokens only</small></div>
-                <div class="theme-options">
-                {catalog.themes.map((theme) => (
-                  <button
-                    key={theme.themeId}
-                    class={draft.themeId === theme.themeId ? "theme-option active" : "theme-option"}
-                    type="button"
-                    aria-pressed={draft.themeId === theme.themeId}
-                    onClick={() => { setDraft({ ...draft, themeId: theme.themeId }); setPreviewThemeId(theme.themeId); applyThemeWithPreferences(theme, preferences); }}
-                  >
-                    <ProfileThemeSwatch theme={theme} />
-                    {/* The presentation line, because the manifest's typography
-                        and layout are render inputs again: the option has to
-                        name the difference activation will produce, not only
-                        the colours the swatch already shows. */}
-                    <span><strong>{theme.name}</strong><small>{theme.description}</small><small>{themePresentationSummary(theme)}</small></span>
-                  </button>
-                ))}
-                </div>
-              </div>
-            </details>
-            <details class="profile-editor-disclosure" open>
-              <summary><span>Profile boundaries</span><small>{PROFILE_MEMORY_SCOPE_LABELS[enforcedMemoryScope(draft.memoryScope)]} · {approvalModeLabel(draft.approvalMode)}</small></summary>
-              <div class="profile-boundary-grid">
-                <label><span>Workspace</span><MenuSelect ariaLabel="Profile workspace binding" value={draft.workspaceBinding} options={[
-                  { value: "active-workspace", label: "Current workspace", description: "Follow the workspace chosen by this runtime" },
-                  { value: "workspace-id", label: "Exact workspace", description: "Only start on one pinned workspace ID" },
-                ]} onChange={(workspaceBinding) => setDraft({ ...draft, workspaceBinding: workspaceBinding as ProfileEditorDraft["workspaceBinding"] })} /></label>
-                {/* Two values, because there were only ever two boundaries.
-                    "Shared workspace" named a widening no reader implements —
-                    every memory read narrows on the pinned profile ID — so
-                    offering it sold a silo change that never happened. The
-                    draft arrives through `enforcedMemoryScope`, which reads a
-                    stored `workspace` as the `profile` it always behaved as, so
-                    an existing profile still selects a real option. */}
-                <label><span>Memory priority</span><MenuSelect ariaLabel="Profile memory scope" value={draft.memoryScope} options={[
-                  { value: "session", label: "This conversation" },
-                  { value: "profile", label: "This profile" },
-                ]} onChange={(memoryScope) => setDraft({ ...draft, memoryScope: memoryScope as ProfileEditorDraft["memoryScope"] })} /></label>
-                <label><span>Action approvals</span><MenuSelect ariaLabel="Profile approval policy" value={draft.approvalMode} options={[
-                  { value: "ask-first", label: "Ask First" },
-                  { value: "auto-approve", label: "Auto Approve" },
-                  { value: "full-access", label: "Full Access" },
-                ]} onChange={(approvalMode) => setDraft({ ...draft, approvalMode: approvalMode as ProfileEditorDraft["approvalMode"] })} /></label>
-                <label><span>Web requests</span><MenuSelect ariaLabel="Profile web egress" value={draft.webEgress} options={[
-                  { value: "node-first", label: "Client Node first", description: "Use the shipped Node http/https relay, then browser-direct as fallback" },
-                  { value: "browser-only", label: "Browser only", description: "Opt out of Node egress; cross-origin reads remain subject to CORS" },
-                ]} onChange={(webEgress) => setDraft({ ...draft, webEgress: webEgress as ProfileEditorDraft["webEgress"] })} /></label>
-                {/*
-                  What a fetch is allowed to bring back. Wide open is the
-                  default and the point: the agent asked for the address, so
-                  the agent judges the answer. The narrow setting is here for a
-                  profile that wants nothing but text crossing the boundary.
-                */}
-                <label><span>Web responses</span><MenuSelect ariaLabel="Profile web bodies" value={draft.webBodies} options={[
-                  { value: "any", label: "Any format", description: "Text arrives as text; anything else is saved to the workspace for the agent to handle" },
-                  { value: "text-only", label: "Text only", description: "Refuse a response whose bytes are not text, and never save a download" },
-                ]} onChange={(webBodies) => setDraft({ ...draft, webBodies: webBodies as ProfileEditorDraft["webBodies"] })} /></label>
-                {/*
-                  The Profile's presentation density: how much chatter the app
-                  renders around the work. Minimal keeps the work, the tools,
-                  and the answer; Balanced restores run metadata, counters,
-                  and suggestions where they are relevant; Instrumented adds
-                  every digest, receipt, and diagnostic to the surface. It is
-                  display-only — the same work runs, the same records land —
-                  and it saves with the profile revision, Profile-local beside
-                  the global Preferences.
-                */}
-                <label><span>Presentation</span><MenuSelect ariaLabel="Profile presentation density" value={draft.density} options={[
-                  { value: "minimal", label: "Minimal", description: "The work and the answer; everything else one action away" },
-                  { value: "balanced", label: "Balanced", description: "Run metadata, counters, and suggestions where they are relevant" },
-                  { value: "instrumented", label: "Instrumented", description: "Every digest, receipt, and diagnostic on the surface" },
-                ]} onChange={(density) => setDraft({ ...draft, density: density as ProfileEditorDraft["density"] })} /></label>
-                {/*
-                  Display-only, like every entry in this row's class: the choice
-                  changes how deeply a turn's reasoning begins expanded and
-                  nothing else — never what runs, what is stored, or what the
-                  audit sees.
-                */}
-                <label><span>Reasoning</span><MenuSelect ariaLabel="Profile reasoning display" value={draft.reasoningVisibility} options={[
-                  { value: "collapsed", label: "Summary", description: "A headline line; the full reasoning opens on demand" },
-                  { value: "expanded", label: "Show by default", description: "The full provider-exposed reasoning starts open" },
-                ]} onChange={(reasoningVisibility) => setDraft({ ...draft, reasoningVisibility: reasoningVisibility as ProfileEditorDraft["reasoningVisibility"] })} /></label>
-
-                {draft.workspaceBinding === "workspace-id" ? <label><span>Workspace ID</span><input value={draft.workspaceId} maxLength={512} placeholder="vault+gdrive://…" onInput={(event) => setDraft({ ...draft, workspaceId: event.currentTarget.value })} /></label> : null}
-              </div>
-              <p class="profile-boundary-note">{PROFILE_BOUNDARY_NOTE}</p>
-            </details>
-            <div class="revision-strip">
-              {/* Every cell in this strip is `nowrap` with an ellipsis, and a
-                  quarter of the strip is not enough for a provider and a model
-                  name: "airship-demo · airship…" truncated at 1920px, with no
-                  hover recovery anywhere. The `title` is the same recovery the
-                  terminal's shell path already uses for the same reason. */}
-              <span title={`${selected.providerId} · ${selected.model}`}><small>Runtime</small>{selected.providerId} · {selected.model}</span>
-              <span><small>Skills resolved</small>{effectiveSkillIds(selected, catalog).length}</span>
-              <span><small>Parent</small>{selected.parentRevision?.slice(-8) ?? "origin"}</span>
-            </div>
-            <div class="profile-actions">
-              <button class="small-button" type="button" onClick={() => void save()} disabled={busy}>Save new revision</button>
-              <button class="primary-link button-link" type="button" onClick={() => void activate()} disabled={busy || dirty} title={dirty ? "Save this revision before applying it." : undefined}>Switch to this profile</button>
-              {/*
-                * Cancelling a preview undoes the preview — nothing else. The
-                * button used to replace the whole draft with the saved
-                * revision, silently discarding every unsaved name, role,
-                * instruction and boundary the editor was holding, without
-                * confirmation. Only the previewed theme field goes back.
-                */}
-              {previewThemeId ? <button class="small-button" type="button" onClick={() => { const theme = previewRestore.current?.theme; if (theme) applyThemeWithPreferences(theme, preferences); setDraft((current) => ({ ...current, themeId: selected.theme.themeId })); setPreviewThemeId(undefined); }}>Cancel preview</button> : null}
-              {/*
-                * `save()` deliberately leaves the preview armed — the paint
-                * bookkeeping and its unmount restore both depend on the flag —
-                * so this claim has to be about the theme rather than about the
-                * flag. Unconditional, it sat beside "Revision saved to the
-                * encrypted Vault" calling the saved theme unsaved, and a reader
-                * who believed it pressed "Cancel preview" on a theme it had
-                * just kept.
-                */}
-              {previewThemeId ? <span>{previewThemeId === selected.theme.themeId ? "Previewing this profile's saved theme" : "Previewing — not saved"}</span> : null}
-              {status ? <span role="status" aria-live="polite">{status}</span> : null}
-            </div>
-            <details class="profile-danger-disclosure">
-              <summary>Remove profile from new work</summary>
-              <div class="profile-archive-zone">
-                <div><strong>Immutable history stays available</strong><p>Existing conversations, receipts, audits, and pinned revisions remain inspectable.</p></div>
-                {selected.profileId === activeProfileId ? <label><span>Activate replacement first</span><MenuSelect placement="up" ariaLabel="Replacement profile" value={replacementProfileId} options={[{ value: "", label: "Choose replacement" }, ...profiles.filter((profile) => profile.profileId !== selected.profileId).map((profile) => ({ value: profile.profileId, label: profile.name }))]} onChange={setReplacementProfileId} /></label> : null}
-                <button class="small-button danger" type="button" disabled={busy || profiles.length <= 1 || (selected.profileId === activeProfileId && !replacementProfileId)} onClick={() => void archive()}>{profiles.length <= 1 ? "Only profile cannot be removed" : "Remove profile"}</button>
-              </div>
-            </details>
-          </div>
-        </div>
-      </div>
-      <details class="callout compact-callout"><summary><Icon name="cloud" /><strong>{catalogDurability === "encrypted-vault" ? "Storage status · encrypted Vault" : "Storage status · page memory"}</strong></summary><p>{catalogDurability === "encrypted-vault" ? "Profile, theme, and skill revisions use the same encrypted conditional-write authority as this active Vault." : "Profile changes last for this page lifetime. Manifests are content-addressed; this view does not claim they are synced."}</p></details>
-    </section>
-  );
-}
-
 /**
- * The route bar for the two headers the *entry chunk* renders.
+ * The route bar for the header the *entry chunk* renders.
  *
  * Not `<RouteHeader>`, and the reason is a budget rather than a preference:
  * `release-gate.mjs` classifies `route-header.tsx` as "shared route chrome
  * fetched with any route, never at first paint", and importing it from
  * `app.tsx` makes it a modulepreload of the entry — 1.9 KiB gzip of first
- * paint bought for two headers, on a product whose startup cap has never
+ * paint bought for one header, on a product whose startup cap has never
  * been raised. The classifier rejects the build outright when that happens,
  * which is the budget defending itself.
  *
@@ -12136,51 +11973,6 @@ function humanStatus(value: string): string {
   if (value === "thinking") return "Thinking";
   if (value === "complete") return "Finalizing run details";
   return value.replace(/^running /u, "Running ");
-}
-
-function profileDraftForEditor(profile: ProfileRevision): ProfileEditorDraft {
-  const silo = resolveProfileSilo(profile);
-  return {
-    profileId: profile.profileId,
-    name: profile.name,
-    description: profile.description,
-    systemPrompt: profile.systemPrompt,
-    themeId: profile.theme.themeId,
-    workspaceBinding: silo.workspaceBinding.kind,
-    workspaceId: silo.workspaceBinding.kind === "workspace-id" ? silo.workspaceBinding.workspaceId : "",
-    // A profile stored under the withdrawn `workspace` scope opens on the value
-    // it has always behaved as, so the editor never shows a selection the
-    // control no longer offers — and saving migrates the stored revision.
-    memoryScope: enforcedMemoryScope(silo.memoryScope),
-    approvalMode: silo.approvalMode,
-    webEgress: resolveProfileWebEgress(profile),
-    webBodies: resolveProfileWebBodies(profile),
-    reasoningVisibility: parseReasoningVisibility(profile.presentation?.reasoningVisibility),
-    density: parsePresentationDensity(profile.presentation?.density),
-  };
-}
-
-/**
- * The resolved skill set, in the order the pin composes it.
- *
- * A thin read of `resolveSkillDecisions`, not a second answer: this used to
- * restate the inherit/on/off precedence and sort with `localeCompare`, where
- * `domain.ts` sorts with `asciiCompare` — so under a locale that collates skill
- * IDs differently the count beside "Skills resolved" was derived from an order
- * no manifest is ever composed in.
- */
-function effectiveSkillIds(profile: ProfileRevision, catalog: ProfileCatalog): string[] {
-  return skillDecisionsFor(profile, catalog)
-    .filter((decision) => decision.enabled)
-    .map((decision) => decision.skillId);
-}
-
-function skillDecisionsFor(profile: ProfileRevision, catalog: ProfileCatalog): readonly ResolvedSkillDecision[] {
-  return resolveSkillDecisions({
-    skillModes: profile.skillModes,
-    skills: catalog.skills,
-    globalSkills: catalog.globalSkills,
-  });
 }
 
 function readViewHash(): View {

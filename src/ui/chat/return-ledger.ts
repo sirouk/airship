@@ -31,8 +31,8 @@
  * decided here because this module is the only thing that implements it:
  *
  *   **Ephemeral is a promise about content, not about the existence of a
- *   record.** Nothing a person wrote — no title, prompt, reply, digest or file
- *   path — is written outside page memory. What survives the page is a count,
+ *   record.** This ledger stores no title, prompt, reply, digest or file
+ *   path. Unsent drafts use separate tab storage. The ledger keeps a count,
  *   a clock, an opaque id and which storage posture was in force, kept per
  *   browser profile so a returning person can be told that something was not
  *   kept. Nothing here can reconstruct a word of it.
@@ -43,7 +43,7 @@
  * `return-ledger.test.ts` pins both halves.
  */
 export const EPHEMERAL_RETENTION_DISCLOSURE =
-  "Nothing you write leaves page memory: no title, no message, no digest. Airship keeps one line per conversation in this browser — an internal id, the profile, how many messages it held, when it was last open, and which posture it was under — so a return can tell you something was not kept. It is erased after 14 days, when you dismiss the report, or whenever you press Erase continuity record.";
+  "Unsent drafts can survive a reload in this tab. A separate record keeps IDs, storage mode, last activity, loss status and how many messages were in each chat, but no title or text. It expires after 14 days. Dismiss the report or erase the record here to clear it sooner."
 
 /** Every field this ledger is permitted to persist. The disclosure above names them. */
 export const RETURN_LEDGER_FIELDS = Object.freeze([

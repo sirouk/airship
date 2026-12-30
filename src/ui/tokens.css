@@ -16,17 +16,17 @@
   font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
-  --ground: #101417;
-  --surface: #171c20;
-  --surface-raised: #1c2226;
-  --surface-soft: #14191c;
-  --ink: #ece8de;
+  --ground: #0c1016;
+  --surface: #151b24;
+  --surface-raised: #1b222e;
+  --surface-soft: #10151e;
+  --ink: #eef3fa;
   /* 8.33:1 on --surface, up from 6.85:1. Three ink tiers only read as three if
      the steps between them are comparable: 14.03 → 6.85 → 6.11 was a 2.05x
      drop followed by a 1.12x one, so muted and faint were the same grey to the
      eye. 14.03 → 8.33 → 6.11 is 1.68x then 1.36x, and the middle rung is now
      the tier a label can actually be set in. */
-  --ink-muted: #b0b6b3;
+  --ink-muted: #b3bfce;
   /* 6.59:1 on --surface / 5.72:1 on --surface-raised, up from 5.44/4.73. A
      caption is where provenance lives, so the faintest ink in the product is
      still required to clear AA. A profile theme re-declares this role on the
@@ -35,13 +35,13 @@
      writes nothing at all for a role that already agrees with this file, so
      the gain is what a user actually sees. `css-variable-contract.test.ts`
      holds both halves of that. */
-  --ink-faint: #949c99;
+  --ink-faint: #94a2b6;
   /* Disabled is carried by explicit colour, never by transparency, so it
      composites predictably over any surface. 3.48:1 on --surface. */
   --ink-disabled: #6b726f;
   --surface-disabled: #1a1f23;
-  --accent: #c19a58;
-  --accent-bright: #dfba72;
+  --accent: #54c8b7;
+  --accent-bright: #82ecda;
   --focus: var(--accent-bright);
   /*
    * One ring, drawn one way.
@@ -81,7 +81,7 @@
      it sits inside a pressable topbar button), so it tracks the accent and
      leaves copper to mean exactly one thing. */
   --brand-mark: var(--accent);
-  --font-display: Georgia, "Times New Roman", serif;
+  --font-display: var(--font-body);
   --font-body: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
   --type-scale: 1;
@@ -169,8 +169,8 @@
   --copper: #c78a66;
   --verdigris: var(--v-verified);
   --signal-red: var(--v-failed);
-  --line: rgba(225, 217, 200, 0.105);
-  --line-strong: rgba(225, 217, 200, 0.18);
+  --line: rgba(189, 210, 242, 0.12);
+  --line-strong: rgba(189, 210, 242, 0.2);
   /* 3.07:1. WCAG 1.4.11 requires 3:1 for the boundary of a control, and --line
      is 1.26:1 — decorative dividers only. Every button, input, select,
      textarea, tab and clickable card boundary moves here. */

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { BrowserGitClient } from "../git/client";
 import type { GitOperation, GitOperationDescriptor } from "../git/types";
 import type { WorkspaceEntry, WorkspaceFile, WorkspacePort } from "../workspace/contracts";
+import type { EditorLocation } from "./editor-location";
 import { durabilityLabel, durabilityStatusMark, type DurabilityState } from "./durability-indicator";
 import { trapFocus } from "./focus-trap";
 import { Popover } from "./popover";
@@ -23,6 +24,7 @@ export type EditorViewProps = Readonly<{
   profileId: string;
   files: readonly WorkspaceEntry[];
   selected?: WorkspaceFile;
+  sourceLocation?: EditorLocation;
   onOpen(path: string): void | Promise<void>;
   workspace: WorkspacePort;
   git: BrowserGitClient;
@@ -183,6 +185,7 @@ export function EditorView(props: EditorViewProps) {
         profileId={props.profileId}
         files={props.files}
         selected={props.selected}
+        sourceLocation={props.sourceLocation}
         onOpen={props.onOpen}
         workspace={props.workspace}
         workspaceIdentity={props.workspaceIdentity}

@@ -88,6 +88,20 @@ describe("Airship core operating charter", () => {
     expect(prompt).not.toContain("execute_node_project [network]");
   });
 
+  it("keeps the Nodecode bootstrap compact without echoing native tool descriptions", () => {
+    const tools = ["eval", "fork", "git_inspect", "write_file"].map(name => ({
+      name, effect: "execute" as const, description: "NATIVE-ONLY ".repeat(50),
+    }));
+    const prompt = composeAirshipOperatingPrompt("PROFILE", [], tools);
+    expect(prompt).toBe(composeAirshipOperatingPrompt("PROFILE", [], tools.reverse()));
+    expect(prompt).not.toMatch(/NATIVE-ONLY|Fleet|\bLead\b/u);
+    expect(prompt.length - AIRSHIP_CORE_CHARTER.length).toBeLessThan(1_300);
+    for (const tool of tools) expect(prompt).toContain(tool.name + " [execute]");
+    for (const term of ["(help)", "bounded", "WebGPU", "staged", "read-only", "load-source", "separate approval"]) {
+      expect(prompt).toContain(term);
+    }
+  });
+
   it("pins only observed browser capabilities and keeps them separate from activation", () => {
     const prompt = composeAirshipOperatingPrompt("PROFILE", [], [
       { name: "inspect_browser_capabilities", effect: "read", description: "Report live device state." },

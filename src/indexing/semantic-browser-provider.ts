@@ -71,15 +71,12 @@ export type BrowserSemanticProviderOptions = Readonly<{
   capabilities?: () => CapabilitySource | Promise<CapabilitySource>;
 }>;
 
+export function createModelWorker(name: string) {
+  return new Worker(trustedSemanticWorkerUrl(new URL(semanticWorkerUrl, location.origin)) as string, { type: "module", name });
+}
+
 export function createBrowserSemanticProvider(options: BrowserSemanticProviderOptions = {}): LazySemanticWorkerEmbeddingProvider {
-  const workerFactory = options.workerFactory ?? (() => {
-    const workerUrl = new URL(semanticWorkerUrl, location.origin);
-    const worker = new Worker(trustedSemanticWorkerUrl(workerUrl) as string, {
-      type: "module",
-      name: "airship-semantic-embeddings",
-    });
-    return worker as SemanticWorkerPort;
-  });
+  const workerFactory = options.workerFactory ?? (() => createModelWorker("airship-semantic-embeddings") as SemanticWorkerPort);
   const capabilities = options.capabilities
     ?? (() => getBrowserCapabilityRegistry().refresh().catch(() => undefined));
   return new LazySemanticWorkerEmbeddingProvider(workerFactory, async () => {

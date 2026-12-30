@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   approvalOutcomeReason,
   type ApprovalBroker,
@@ -8,6 +8,8 @@ import {
 } from "../approvals/broker";
 import { approvalDerivationInput } from "../approvals/consequence";
 import { Icon } from "./icons";
+import type { ApprovalMode } from "../approvals/modes";
+import { MenuSelect } from "./menu-select";
 import { remainingApprovalTime, writeApprovalFacts, type WriteApprovalFacts } from "./approval-presentation";
 import { trapFocus } from "./focus-trap";
 // The deferred bar is the one part of this surface routes.css does not own.
@@ -156,6 +158,9 @@ export function reviewLabel(request: PendingApproval, conversation?: string): st
 
 export type ApprovalDockProps = Readonly<{
   broker: ApprovalBroker;
+  sessionId?: string;
+  mode?: ApprovalMode;
+  onMode?(mode: ApprovalMode, request: PendingApproval, signal: AbortSignal): Promise<void>;
   /**
    * What to call a conversation in front of a person.
    *
@@ -166,7 +171,8 @@ export type ApprovalDockProps = Readonly<{
   conversationName(sessionId: string): string;
 }>;
 
-export function ApprovalDock({ broker, conversationName }: ApprovalDockProps) {
+export function ApprovalDock(props: ApprovalDockProps) {
+  const { broker, conversationName } = props;
   const [snapshot, setSnapshot] = useState<ApprovalBrokerSnapshot>(() => broker.snapshot());
   const panel = useRef<HTMLDivElement>(null);
   /** The control this request interrupted, tagged with the request it belongs to. */
@@ -235,7 +241,7 @@ export function ApprovalDock({ broker, conversationName }: ApprovalDockProps) {
     announce.current(approvalSettlementAnnouncement(settlement, factsFor(settlement.request)));
   }), [broker]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!current) return;
     // The request arrives unprompted mid-turn, so the control the user was on
     // has to be given back when the decision resolves; without this the shell
@@ -388,6 +394,7 @@ export function ApprovalDock({ broker, conversationName }: ApprovalDockProps) {
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.preventDefault();
+              if (panel.current?.querySelector(".approval-actions[aria-busy=true], .approval-more [aria-expanded=true]")) return;
               // Escape filed a denial, so the same keystroke that dismisses the
               // slash menu one line above destroyed the command it dismissed.
               // It now decides nothing: the request stays live on its own clock
@@ -421,7 +428,7 @@ export function ApprovalDock({ broker, conversationName }: ApprovalDockProps) {
                     running in parallel it is the first one a person needs. It
                     goes above the title rather than into the identity grid
                     because it is read before the question, not after it. */}
-                <span class="eyebrow">Capability request · {conversationName(current.sessionId)} · {current.risk}</span>
+                <span class="eyebrow">{conversationName(current.sessionId)} · {current.risk}</span>
                 <h2 id="approval-title">Allow {current.toolName} once?</h2>
               </div>
               {snapshot.pending.length > 1 ? <span class="approval-queue">1 of {snapshot.pending.length}</span> : null}
@@ -432,16 +439,9 @@ export function ApprovalDock({ broker, conversationName }: ApprovalDockProps) {
                 deadline is spoken by #approval-deadline on open and by the
                 assertive region above as it runs out; this is the sighted
                 reading of the same fact. */}
-            <p class="approval-expiry">Decision expires in <strong>{remainingApprovalTime(current.expiresAt, clock)}</strong></p>
+            <p class="approval-expiry">Expires in <strong>{remainingApprovalTime(current.expiresAt, clock)}</strong></p>
 
             <p id="approval-description" class="approval-description">{current.description}</p>
-
-            <div class="approval-facts" role="group" aria-label="Approval identity">
-              <span><small>Effect</small><strong>{current.effect}</strong></span>
-              <span title={current.operationId}><small>Operation</small><strong>{compactId(current.operationId)}</strong></span>
-              <span title={current.turnId}><small>Turn</small><strong>{compactId(current.turnId)}</strong></span>
-              <span><small>Requested</small><strong>{formatApprovalTime(current.requestedAt)}</strong></span>
-            </div>
 
             {showFacts && facts ? <section class="approval-write-facts" aria-label="Write consequence">
               <div><small>Target</small><strong>{facts.targets.length ? facts.targets.join(", ") : "Adapter-selected target"}</strong></div>
@@ -476,17 +476,18 @@ export function ApprovalDock({ broker, conversationName }: ApprovalDockProps) {
             {showFacts && facts ? <span id="approval-consequence" class="sr-only">{approvalConsequenceSummary(facts)}</span> : null}
             <span id="approval-deadline" class="sr-only">{approvalDeadlineSentence(current, openedAt)}</span>
 
-            <details class="approval-arguments">
-              <summary>Arguments shown to the approval policy</summary>
+            <details class="approval-arguments" key={"details-" + current.id}>
+              <summary>Request details &amp; arguments</summary>
+              <div class="approval-facts" role="group" aria-label="Approval identity">
+                <span><small>Effect</small><strong>{current.effect}</strong></span>
+                <span title={current.operationId}><small>Operation</small><strong>{compactId(current.operationId)}</strong></span>
+                <span title={current.turnId}><small>Turn</small><strong>{compactId(current.turnId)}</strong></span>
+                <span><small>Requested</small><strong>{formatApprovalTime(current.requestedAt)}</strong></span>
+              </div>
               <pre>{JSON.stringify(current.displayArguments, null, 2)}</pre>
+              <p class="approval-assurance"><Icon name="lock" size={15} /> Arguments are bounded. Secret-like values are hidden.</p>
             </details>
-
-            <p class="approval-assurance"><Icon name="lock" size={15} /> Secret-like fields are redacted and the display copy is bounded. Approval applies only to this operation ID.</p>
-
-            <footer class="approval-actions">
-              <button class="small-button approval-deny" type="button" onClick={() => broker.decide(current.id, "deny")}>Deny</button>
-              <button class="small-button approval-allow" type="button" onClick={() => broker.decide(current.id, "allow")}>Allow once</button>
-            </footer>
+            <DecisionActions key={current.id} {...props} request={current} />
             <p class="approval-escape-hint">Escape decides nothing and keeps this request waiting.</p>
           </div>
         </div>
@@ -502,6 +503,56 @@ export function ApprovalDock({ broker, conversationName }: ApprovalDockProps) {
 function factsFor(request: PendingApproval): WriteApprovalFacts {
   const input = approvalDerivationInput(request.toolName, request.displayArguments);
   return writeApprovalFacts(input.toolName, input.argumentsValue);
+}
+
+const choices = [
+  { value: "once", label: "Allow once", description: "Just this action. Keep the current policy." },
+  { value: "auto-approve", label: "Auto Approve", description: "Allow agent writes. Ask before execution, network or identity actions." },
+  { value: "full-access", label: "Full Access", description: "Allow tools, including HTTPS requests, without prompts. Device folder edits still ask." },
+] as const;
+
+function DecisionActions({ broker, sessionId, mode, onMode, request }: ApprovalDockProps & { request: PendingApproval }) {
+  const [choice, select] = useState<string>("once");
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const enabled = sessionId === request.sessionId && !!onMode && mode !== "full-access";
+  const options = choices.map((item) => item.value === mode
+    ? { ...item, disabled: true, description: "Current policy. This action still needs approval." }
+    : item);
+  const selected = enabled && options.find((item) => item.value === choice);
+  const next = selected && selected.value !== "once" ? selected : undefined;
+  async function confirm() {
+    if (broker.snapshot().pending[0] !== request || saving) return;
+    if (!next || !onMode) {
+      broker.decide(request.id, "allow");
+      return;
+    }
+    setSaving(true);
+    const controller = new AbortController();
+    const off = broker.subscribeSettled((result) => {
+      if (result.request === request) controller.abort();
+    });
+    try {
+      await onMode(next.value as ApprovalMode, request, controller.signal);
+    } finally {
+      off();
+      setSaving(false);
+      setFailed(broker.snapshot().pending[0] === request);
+    }
+  }
+  return <footer class="approval-actions" aria-busy={saving}>
+    {next && <small class="approval-scope" role="status">Allow now and use {next.label} for this chat. {next.description}</small>}
+    {failed && <small class="approval-scope" role="alert">Could not save the policy. This action is still waiting.</small>}
+    <button class="small-button approval-deny" type="button" disabled={saving} onClick={() => broker.decide(request.id, "deny")}>Deny</button>
+    <div class="approval-split">
+      <button class="small-button approval-allow" type="button" disabled={saving} onClick={() => void confirm()}>
+        {saving ? "Saving…" : next ? "Allow & set" : "Allow once"}
+      </button>
+      {enabled && <MenuSelect className="approval-more" ariaLabel="Approval options for this chat"
+        disabled={saving} options={options} value={selected ? selected.value : "once"}
+        onChange={(value) => { select(value); setFailed(false); }} />}
+    </div>
+  </footer>;
 }
 
 /** How much of the viewport's bottom edge one blocker occupies, 0 when absent. */

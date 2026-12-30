@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { JsonValue, ToolContext, ToolDefinition } from "../core/contracts";
 import { ApprovalBroker } from "./broker";
-import { approvalProvenance, createApprovalModePolicy } from "./modes";
+import { approvalProvenance, createApprovalModePolicy, createHumanIntentPolicy } from "./modes";
 
 const writeTool: ToolDefinition = {
   name: "write_file",
@@ -20,6 +20,35 @@ function context(operationId = "operation"): ToolContext {
 }
 
 describe("approval modes", () => {
+  it.each([createApprovalModePolicy, createHumanIntentPolicy])("records an explicit change under the confirmed mode only for that operation", async (create) => {
+    const broker = new ApprovalBroker();
+    const policy = create({ mode: "ask-first", broker });
+    const ctx = context();
+    const gate = policy.review(writeTool, {}, ctx);
+    const request = broker.snapshot().pending[0]!;
+    expect(broker.allowWithMode({ ...request }, "full-access")).toBe(false);
+    expect(broker.allowWithMode(request, "auto-approve")).toBe(true);
+    expect(broker.allowWithMode(request, "full-access")).toBe(false);
+    await expect(gate).resolves.toBe("allow");
+    expect(approvalProvenance(policy, ctx)).toMatchObject({ mode: "auto-approve", source: "human" });
+    expect(broker.takeConfirmedMode(ctx)).toBeUndefined();
+  });
+
+  it("a deferred or expired approval cannot grant a standing choice", async () => {
+    let tick = 0;
+    const broker = new ApprovalBroker({ now: () => new Date(tick).toISOString(), decisionTimeoutMs: 50 });
+    const ctx = context();
+    const gate = broker.request(writeTool, {}, ctx);
+    const request = broker.snapshot().pending[0]!;
+    broker.defer(request.id);
+    expect(broker.allowWithMode(request, "full-access")).toBe(false);
+    broker.resume(request.id);
+    tick = 51;
+    expect(broker.allowWithMode(request, "full-access")).toBe(false);
+    await expect(gate).resolves.toBe("deny");
+    expect(broker.takeConfirmedMode(ctx)).toBeUndefined();
+  });
+
   it("Ask First automatically permits reads and prompts for every stronger effect", async () => {
     const broker = new ApprovalBroker();
     const policy = createApprovalModePolicy({ mode: "ask-first", broker });

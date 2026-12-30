@@ -14,7 +14,7 @@ This document describes the current simplified runtime shape. See
 |   |-- append-only journal                           |
 |   |-- tool registry + approval policy               |
 |   |-- context/memory planner                        |
-|   |-- PRIME runtime                                 |
+|   |-- Nodecode browser runtime                      |
 |   |-- model override + concurrency control          |
 |   |                                                 |
 |   +--> Inference fabric --> remote providers / loopback models
@@ -86,9 +86,17 @@ ones served from the real filesystem; every other path stays in the browser.
 The Terminal refuses the mount, and every non-read effect naming it is reviewed
 in every approval mode.
 
-### PRIME
+### Nodecode and existing sessions
 
-PRIME is the default engine for recursive agent work. It provides a persistent
+[Nodecode](NODECODE.md) is the browser engine for new conversations, including
+the local demo. It runs the journaled provider loop with a bounded Lisp reader,
+workspace-backed code cells, and joined child sessions. Lisp execution has no
+JavaScript compilation or native host. Each nested tool operation goes through
+the same capability and approval policy as a direct call.
+
+### PRIME (existing sessions)
+
+PRIME remains available to sessions pinned to that engine. It provides a persistent
 kernel, subagents, and explicit tool and budget controls inside the browser
 runtime.
 

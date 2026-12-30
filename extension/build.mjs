@@ -94,7 +94,8 @@ export async function buildExtension(options) {
   await mkdir(outDir, { recursive: true });
 
   const { buildManifest } = await loadManifestModule(scratch);
-  const manifest = buildManifest(target, channel);
+  const githubClientId = (process.env.VITE_GITHUB_APP_CLIENT_ID ?? "").trim();
+  const manifest = buildManifest(target, channel, undefined, githubClientId);
   await writeFile(resolve(outDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
   await mkdir(resolve(outDir, "icons"), { recursive: true });
   await Promise.all([
@@ -115,7 +116,10 @@ export async function buildExtension(options) {
       format: entry.format ?? "iife",
       platform: "browser",
       target: SYNTAX_TARGETS[target],
-      define: { __AIRSHIP_BRIDGE_CHANNEL__: JSON.stringify(channel) },
+      define: {
+        __AIRSHIP_BRIDGE_CHANNEL__: JSON.stringify(channel),
+        __AIRSHIP_GITHUB_APP_CLIENT_ID__: JSON.stringify(githubClientId),
+      },
       minify: false,
       sourcemap: false,
       legalComments: "none",

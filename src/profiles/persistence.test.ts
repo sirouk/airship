@@ -116,8 +116,22 @@ describe("profile catalog persistence", () => {
 
   it("loads immutable v1/v2 profile preimages and mints fieldless v3 children", async () => {
     const builtIn = await createBuiltInProfileCatalog();
+    const foundry = builtIn.themes.find((theme) => theme.themeId === "foundry")!;
+    // The historical digest must never depend on this release's profile defaults.
     const legacyGeneral = Object.freeze({
-      ...builtIn.profiles[0]!,
+      profileId: "general",
+      name: "General",
+      description: "A capable everyday agent for clear, useful work.",
+      systemPrompt: "Complete the operator's task clearly and directly. Inspect what matters, use the installed tools, verify consequential work, and report the result without ceremony. Keep browser-workspace capabilities distinct from unrestricted host access.",
+      providerId: "airship-demo",
+      model: "airship/demo-v1",
+      workspaceBinding: { kind: "active-workspace" },
+      memoryScope: "profile",
+      approvalMode: "ask-first",
+      webEgress: "node-first",
+      skillModes: { "delivery-loop": "on", "workspace-steward": "inherit" },
+      createdAt: "2026-07-18T00:00:00.000Z",
+      theme: { themeId: foundry.themeId, digest: foundry.digest },
       version: 2 as const,
       minimumPosture: "local" as const,
       revision: "sha256:t5oNg4rLUH87vFCUy4w7rW7kTAlhpQP8cnihPz-0tHw" as const,

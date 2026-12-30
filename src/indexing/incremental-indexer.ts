@@ -118,9 +118,11 @@ export class IncrementalWorkspaceIndexer {
     });
   }
 
-  async search(query: string, limit = 8, signal?: AbortSignal): Promise<SearchHit[]> {
+  async search(query: string, limit = 8, signal?: AbortSignal, mode?: "lexical" | "hybrid"): Promise<SearchHit[]> {
+    signal?.throwIfAborted();
+    if (mode === "lexical") return this.index.search(new Float32Array(0), tokenize(query), limit, mode);
     const [vector] = await this.embeddings.embed([query], signal);
-    return this.index.search(vector, tokenize(query), limit);
+    return this.index.search(vector, tokenize(query), limit, mode);
   }
 
   async exportSnapshot(): Promise<IndexSnapshot> {
@@ -159,7 +161,8 @@ export class IncrementalWorkspaceIndexer {
         this.indexedRevisions.delete(file.path);
         return { ...candidate, status: "unsupported", reason: "Opaque binary bytes are preserved but never decoded as model context." };
       }
-      const texts = chunkText(file.content, this.maxChunkCharacters, this.overlapCharacters);
+      const spans = chunkSpans(file.content, this.maxChunkCharacters, this.overlapCharacters);
+      const texts = spans.map((span) => span.text);
       const vectors: Float32Array[] = [];
       for (let start = 0; start < texts.length; start += this.embeddingBatchSize) {
         if (signal?.aborted) throw signal.reason;
@@ -178,6 +181,8 @@ export class IncrementalWorkspaceIndexer {
           revision: file.revision,
           contentDigest,
           chunkIndex,
+          sourceLine: spans[chunkIndex]!.sourceLine,
+          sourceOffset: spans[chunkIndex]!.sourceOffset,
           text,
           tokens: chunkSearchTokens(file.path, text),
           vector: vectors[chunkIndex]!,
@@ -238,9 +243,17 @@ export function chunkSearchTokens(path: string, text: string): string[] {
 }
 
 export function chunkText(text: string, maxCharacters = 1_200, overlapCharacters = 160): string[] {
-  const normalized = text.replaceAll("\r\n", "\n").trim();
+  return chunkSpans(text, maxCharacters, overlapCharacters).map((span) => span.text);
+}
+
+export function chunkSpans(text: string, maxCharacters = 1_200, overlapCharacters = 160) {
+  const source = text.replaceAll("\r\n", "\n");
+  const normalized = source.trim();
   if (!normalized) return [];
-  const chunks: string[] = [];
+  const leading = source.length - source.trimStart().length;
+  const chunks: { text: string; sourceLine: number; sourceOffset: number }[] = [];
+  let cursor = 0;
+  let line = 1;
   let start = 0;
   while (start < normalized.length) {
     let end = Math.min(normalized.length, start + maxCharacters);
@@ -248,8 +261,14 @@ export function chunkText(text: string, maxCharacters = 1_200, overlapCharacters
       const breakAt = Math.max(normalized.lastIndexOf("\n\n", end), normalized.lastIndexOf("\n", end));
       if (breakAt > start + Math.floor(maxCharacters * 0.55)) end = breakAt;
     }
-    const chunk = normalized.slice(start, end).trim();
-    if (chunk) chunks.push(chunk);
+    const piece = normalized.slice(start, end);
+    const chunk = piece.trim();
+    if (chunk) {
+      // Starts are monotone even with overlaps. Count each source newline once.
+      const sourceOffset = leading + start + piece.length - piece.trimStart().length;
+      while (cursor < sourceOffset) if (source[cursor++] === "\n") line++;
+      chunks.push({ text: chunk, sourceLine: line, sourceOffset });
+    }
     if (end >= normalized.length) break;
     start = Math.max(start + 1, end - overlapCharacters);
   }

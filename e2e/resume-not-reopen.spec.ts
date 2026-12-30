@@ -68,12 +68,28 @@ function latestRunDetailsPanel(page: import("@playwright/test").Page) {
 }
 
 test.describe("a person who comes back", () => {
+  test("can recover an unsent page-memory draft on a same-tab reload", async ({ page }) => {
+    await usePageMemory(page);
+    await page.goto("/#chat");
+    await expect(page).toHaveURL(/#chat\/[0-9a-f-]{36}$/u);
+    const composer = page.getByRole("combobox", { name: "Message Airship" });
+    const draft = "Page memory draft in this tab only";
+    await composer.fill(draft);
+    await expect.poll(() => page.evaluate(() => Object.keys(sessionStorage).some((key) =>
+      key.startsWith("airship.chat-draft.")))).toBe(true);
+    await page.reload();
+    await expect(composer).toHaveValue(draft);
+    const fresh = await page.context().newPage();
+    await fresh.goto("/#chat");
+    await expect(fresh.getByRole("combobox", { name: "Message Airship" })).toHaveValue("");
+    await fresh.close();
+  });
+
   test("is told what was not kept, with a count, a time and the remedy", async ({ page }, testInfo) => {
     const namespace = `resume-report-${testInfo.project.name}-${testInfo.workerIndex}-${testInfo.repeatEachIndex}-${Date.now().toString(36)}`;
     await usePageMemory(page);
     await page.goto(`/?airshipLabNamespace=${namespace}`);
-    /* Finalized Run details retire at the house density. This journey fences
-       on that local record, so the run starts one rung up where it exists. */
+    // Balanced exposes the finalized Run details this test waits for.
     await setProfilePresentationDensity(page, "Balanced");
     await page.goto(`/?airshipLabNamespace=${namespace}#chat`);
     await sendOneTurn(page, "Draft the Q3 pricing memo intro paragraph.");
@@ -86,17 +102,15 @@ test.describe("a person who comes back", () => {
     await expect(report).toBeVisible({ timeout: 25_000 });
     await expect(report).toContainText(/1 conversation · 2 messages · last active /u);
     await expect(report).toContainText(/page memory/u);
-    // The count and the clock are all Airship kept, and it says so rather than
-    // leaving the reader to assume it is withholding the conversation.
-    /*
-     * The claims, not the phrasing. This pinned "never written down"; the copy
-     * now says the same thing better — what was held, where it went, and what
-     * Airship kept in order to be able to tell you at all. A test that fails
-     * when copy improves teaches people not to improve copy.
-     */
-    await expect(report).toContainText(/1 conversation/u);
-    await expect(report).toContainText(/page memory/u);
-    await expect(report).toContainText(/no title, no message, no digest/u);
+    // Compare the disclosure with the actual tombstone: metadata, never a
+    // title, transcript, or digest. A same-tab draft is separate storage.
+    await expect(report).toContainText(/no title or text/u);
+    await expect(report).toContainText(/expires after 14 days/u);
+    const fields = await page.evaluate(() => {
+      const entries = JSON.parse(localStorage.getItem("airship.return-ledger.v1") ?? "[]");
+      return entries.map((entry: object) => Object.keys(entry).sort());
+    });
+    expect(fields).toEqual([["lastActiveAt", "lost", "messageCount", "pageSession", "posture", "profileId", "sessionId"]]);
 
     // The remedy is attached to the report, not three levels down a rail.
     await report.getByRole("button", { name: "Keep future conversations" }).click();
@@ -205,7 +219,7 @@ test.describe("a person whose Vault held the conversation", () => {
     const composer = page.getByRole("combobox", { name: "Message Airship" });
     const draft = "and one more thing I still need to check before Friday";
     await composer.fill(draft);
-    // Past both the tab-storage and the encrypted-workspace draft debounces.
+    // Let the encrypted workspace finish its write before reopening.
     await page.waitForTimeout(1_500);
     const address = new URL(page.url()).hash;
     expect(address).toMatch(/^#chat\/[0-9a-f-]{36}$/u);

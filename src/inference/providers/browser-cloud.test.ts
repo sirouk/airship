@@ -12,6 +12,7 @@ import { InferenceConnectionRegistry } from "./connection-registry";
 import { MAX_MODEL_OUTPUT_TOKENS, type InferenceProviderDescriptor } from "./contracts";
 import { OFFICIAL_CLOUD_PROVIDERS,
   ANTHROPIC_PROVIDER,
+  CHUTES_PROVIDER,
   OPENAI_PROVIDER,
   XAI_PROVIDER,
 } from "./official-providers";
@@ -192,6 +193,25 @@ describe("browser-direct cloud inference adapters", () => {
     expect(exposed).not.toContain(apiKey);
   });
 
+  it("does not relay arbitrary encryption failures during Chutes setup", async () => {
+    const input = request();
+    const fetch = vi.fn<ProviderFetch>();
+    const transport = new OpenAiCompatibleBrowserTransport(CHUTES_PROVIDER, {
+      connectionId: "chutes-test", connectionGeneration: 1,
+      chuteCatalog: { routes: new Map([[input.model, "demo"]]) },
+      getApiKey: () => "test", fetch,
+    });
+    const failure = await collect(transport.stream(input, new AbortController().signal, () => {
+      throw new ProviderTransportError("encryption-failed", "private setup details", undefined,
+        { cause: new Error("private data") });
+    })).catch((error: unknown) => error);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(failure).toMatchObject({
+      code: "encryption-failed", message: "Chutes could not prepare the encrypted request. No prompt was sent on this attempt.",
+    });
+    expect((failure as Error).cause).toBeUndefined();
+  });
+
   it("scrubs a fetch failure that echoes the key before its credential lease ends", async () => {
     const apiKey = "fetch-lease-must-not-be-durable";
     const transport = new ResponsesBrowserTransport(OPENAI_PROVIDER, {
@@ -211,7 +231,7 @@ describe("browser-direct cloud inference adapters", () => {
     expect(failure).toBeInstanceOf(ProviderTransportError);
     expect(failure).toMatchObject({ code: "network-or-cors" });
     expect((failure as Error).message)
-      .toBe("Inference provider request failed before a response was accepted.");
+      .toContain("The provider may have received the request.");
     expect((failure as Error).message).not.toContain(apiKey);
     expect((failure as Error & { cause?: unknown }).cause).toBeUndefined();
   });

@@ -354,6 +354,9 @@ export async function runPrimeTurn(options: RunTurnOptions & { runtime?: PrimeRu
   if (selection !== "prime") {
     throw new Error(`runtime selection mismatch: this entry point runs the PRIME runtime; call the airship-core runtime directly.`);
   }
+  if (history === "nodecode") {
+    throw new Error("runtime selection mismatch: this session runs nodecode; fork the session to use the PRIME runtime.");
+  }
   if (history === "airship-core") {
     throw new Error(`runtime selection mismatch: this session runs airship-core; fork the session to use the PRIME runtime.`);
   }

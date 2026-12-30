@@ -850,6 +850,9 @@ export class PrimeAgentSession {
      * records. Any single prime.* record pins the kind, so the record the
      * journal already carries is the one this exists to write.
      */
+    if (this.eventsCache.some((event) => event.type === "nodecode.session.runtime.selected")) {
+      throw new Error("A Nodecode session cannot run on the PRIME engine.");
+    }
     if (!this.eventsCache.some((event) => event.type.startsWith("prime."))) {
       await this.appendSideband([
         noticeDraft(`The prime runtime took custody of session ${this.options.sessionId}.`),
@@ -944,6 +947,9 @@ export class PrimeAgentSession {
         get turnId() { return session.turn?.turnId; },
         get idempotencyKey() { return session.turn?.idempotencyKey; },
         onReceipt(receipt) { if (session.turn) session.turn.providerReceipt = receipt; },
+        onSetup(turnId, status) {
+          if (session.turn?.turnId === turnId) session.notifySignal({ type: "status", turnId, status });
+        },
       });
     }
     const underlying = this.options.streamFn ?? adapted;
@@ -1137,6 +1143,7 @@ export class PrimeAgentSession {
       projectedUserContent: injectContextSelection(
         injectLiveEnvironment(content, liveEnvironment),
         contextSelection,
+        liveEnvironment,
       ),
       systemPrompt: manifest.systemPrompt,
       tools: manifest.tools,

@@ -85,6 +85,8 @@ export type GoogleDriveObjectStoreOptions = Readonly<{
   tokenProvider: GoogleAccessTokenProvider;
   workspace: GoogleDriveWorkspace;
   workspaceKey: WorkspaceRootKey;
+  /** Imported keys and passkeys must never initialize a replacement root. */
+  requireExistingIndex?: boolean;
   fetchImplementation?: typeof fetch;
   now?: () => Date;
 }>;
@@ -434,7 +436,8 @@ export class GoogleDriveObjectStore implements ReclaimableObjectStore, Untracked
     this.indexId = fileId;
     const response = await this.driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`, { signal });
     if (response.status === 404) {
-      this.indexId = undefined;
+      // Keep the fact that this store has already seen a root. Re-list once,
+      // but a vanished root must not become a newly initialized empty index.
       if (relocated) throw new Error("Google Drive object index remained unavailable after one relocation attempt.");
       return this.loadIndexFresh(signal, true);
     }
@@ -448,6 +451,9 @@ export class GoogleDriveObjectStore implements ReclaimableObjectStore, Untracked
     const candidates = await this.listIndexFiles(signal);
     if (candidates.length > 1) throw ambiguousIndexError(candidates.length);
     if (candidates.length === 1) return candidates[0]!.id;
+    if (this.options.requireExistingIndex || this.indexId) {
+      throw new Error("Google Drive’s encrypted index is missing. Restore the original index before reconnecting. Nothing was created.");
+    }
     const bytes = await this.sealIndex({ version: 1, generation: 0, entries: [] });
     await this.createMultipartFile({
       name: ".airship-root-v1.enc",
@@ -481,9 +487,10 @@ export class GoogleDriveObjectStore implements ReclaimableObjectStore, Untracked
     url.searchParams.set("q", q);
     url.searchParams.set("spaces", "drive");
     url.searchParams.set("pageSize", "10");
-    url.searchParams.set("fields", "files(id,name,mimeType,size,modifiedTime,appProperties)");
+    url.searchParams.set("fields", "files(id,name,mimeType,size,modifiedTime,appProperties),nextPageToken,incompleteSearch");
     const response = await this.driveFetch(url, { signal });
-    const body = await driveJson<{ files?: DriveFile[] }>(response, "locate encrypted object index");
+    const body = await driveJson<{ files?: DriveFile[]; nextPageToken?: string; incompleteSearch?: boolean }>(response, "locate encrypted object index");
+    if (body.nextPageToken || body.incompleteSearch) throw new Error("Google Drive index search was incomplete. Retry before opening this Vault.");
     return (body.files ?? []).filter((file) => {
       assertDriveFile(file);
       return file.appProperties?.airshipNamespace === this.options.workspace.namespaceId

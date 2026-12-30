@@ -91,10 +91,11 @@ test("a bundle cannot carry Full Access, by its record or by its events", async 
     const file = join(directory, "full-access.json");
     await (await download).saveAs(file);
 
-    // 3. The phone takes it in. Its own standing decision is Ask First.
+    // 3. The fresh profile starts on Auto Approve. Only the held import
+    //    should use this device's legacy preference (Ask First).
     await phonePage.goto(`/?airshipLabNamespace=${phoneNamespace}#chat`);
     await expect(phonePage.getByText("encrypted Local Device Vault is active")).toBeVisible({ timeout: 40_000 });
-    await expect(phonePage.locator(".composer-approval-select .menu-select-value")).toContainText(/Ask First/u);
+    await expect(phonePage.locator(".composer-approval-select .menu-select-value")).toContainText(/Auto Approve/u);
     await openMovePanel(phonePage, phoneNamespace);
     await phonePage.locator('.work-bundle__file input[type="file"]').setInputFiles(file);
     const preview = phonePage.locator(".work-bundle__preview").first();

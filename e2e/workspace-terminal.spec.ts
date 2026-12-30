@@ -12,10 +12,7 @@ async function openEphemeralTerminal(page: Page): Promise<void> {
     approvalMode: "full-access",
   })));
   await page.goto("/#terminal");
-  // The setup strip's assurance chips ("Interactive process · this page",
-  // "Metadata · …", "Profile …") are commentary chrome that retires at the
-  // default minimal rung; both journeys through this helper read them, so
-  // the profile steps up before the strip is read.
+  // Balanced shows the setup strip’s process, metadata and profile details.
   await setProfilePresentationDensity(page, "Balanced");
   await page.goto("/#terminal");
   await expect(page.getByRole("heading", { name: "Terminal", level: 1 })).toBeVisible();
@@ -31,6 +28,178 @@ async function openEphemeralTerminal(page: Page): Promise<void> {
     await expect(boundary).toBeVisible();
   }
 }
+
+async function useRecordingPty(page: Page) {
+  // Substitute only the process boundary. Keep the actual manager, xterm,
+  // route, focus behavior and touch targets under test, without a live shell.
+  // The installed build loads the chunk through a service worker, whose
+  // requests belong to the browser context rather than the page.
+  await page.context().route(/\/(?:src\/execution\/node-webcontainer-pack\.ts|assets\/node-webcontainer-pack-[\w-]+\.js)(?:\?.*)?$/u, (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: `
+      window.testPtyInput = [];
+      export const getNodeWebContainerHostGeneration = () => 1;
+      export const subscribeNodeWebContainerLifecycle = () => () => {};
+      export const activateNodeWebContainerHost = async () => ({
+        fs: { async rm() {}, async mkdir() {} },
+        async mount(tree) { this.tree = tree; },
+        async export() { return this.tree; },
+        async spawn() {
+          return {
+            input: new WritableStream({ write(value) { window.testPtyInput.push(value); } }),
+            output: new ReadableStream(), exit: new Promise(() => {}), resize() {}, kill() {},
+          };
+        }
+      });`,
+  }));
+}
+
+test("workspace shell executes on device when Node cannot boot, and survives a failed retry", async ({ page }) => {
+  // Exercise the real WebContainer preflight. Blocking the chunk itself
+  // would prevent the installed app's service worker from caching the shell.
+  await page.addInitScript(() => { Object.defineProperty(globalThis, "SharedArrayBuffer", { value: undefined, configurable: true }); });
+  await page.goto("/#terminal");
+  const command = page.getByRole("textbox", { name: "Workspace command" });
+  const output = page.getByRole("region", { name: "Workspace shell" }).getByRole("log");
+  const submit = async (value: string) => {
+    await command.fill(value);
+    await command.press("Enter");
+  };
+  await submit("cd docs");
+  await expect(page.locator(".workspace-sh label")).toHaveText("/workspace/docs $");
+  await submit("echo $((6*7)) > answer.txt");
+  await expect(page.getByRole("button", { name: "Run", exact: true })).toBeVisible();
+  await submit("cat answer.txt");
+  await expect(output).toContainText("42");
+  await submit("git help");
+  await expect(output).toContainText("git status");
+  expect(await output.evaluate(el => el.closest("section")!.scrollWidth <= el.closest("section")!.clientWidth)).toBe(true);
+  await page.getByRole("button", { name: "Restart Node", exact: true }).click();
+  await expect(command).toBeVisible();
+  await expect(output).toContainText("42");
+  await page.evaluate(() => { location.hash = "editor"; });
+  await expect(page.getByText("answer.txt", { exact: true }).first()).toBeVisible();
+});
+
+test("New here keeps its hit target throughout a new terminal's startup", async ({ page }) => {
+  await useRecordingPty(page);
+  await page.goto("/#terminal");
+  const bar = page.locator(".terminal-panel__bar");
+  await expect(bar.locator("strong")).toHaveText("Running");
+  const target = bar.getByRole("button", { name: "New terminal at current directory" });
+  // Sample each rendered state, including Idle before the first PTY resize.
+  // Looking only at the final Running state misses a one-frame misdirected tap.
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const button = document.querySelector('[aria-label="New terminal at current directory"]');
+      if (!button) return;
+      const { x, y, width, height } = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+      if (hit && !button.contains(hit)) document.body.dataset.obscured = hit.tagName;
+      const position = Math.round(x + width / 2);
+      const initial = document.body.dataset.newHere;
+      if (!initial) document.body.dataset.newHere = String(position);
+      else if (Math.abs(position - Number(initial)) > width / 2) document.body.dataset.moved = String(position);
+    });
+    observer.observe(document.querySelector(".terminal-workbench")!, { childList: true, subtree: true, characterData: true });
+  });
+  await page.getByRole("button", { name: "New terminal", exact: true }).click();
+  await expect(page.getByRole("tabpanel", { name: "Running Terminal 2" })).toBeVisible();
+  await expect(target).toBeVisible();
+  await expect(page.locator("body")).toHaveAttribute("data-new-here", /\d+/);
+  await expect(page.locator("body")).not.toHaveAttribute("data-moved");
+  await expect(page.locator("body")).not.toHaveAttribute("data-obscured");
+});
+
+test("terminal shortcuts and native paste deliver input once to the active PTY", async ({ page }, testInfo) => {
+  await useRecordingPty(page);
+  await page.goto("/#terminal");
+  await expect(page.locator(".terminal-panel__bar strong")).toHaveText("Running");
+  const keys = page.getByRole("group", { name: "Terminal shortcuts" });
+  const input = page.getByRole("textbox", { name: "Terminal input" });
+  const expected: string[] = [];
+  if (testInfo.project.name === "mobile-chromium") {
+    for (const name of ["Escape", "Tab", "Left arrow", "Up arrow", "Down arrow", "Right arrow", "Ctrl+C · interrupt"]) {
+      const key = keys.getByRole("button", { name, exact: true });
+      const bounds = await key.boundingBox();
+      expect(Math.min(bounds!.width, bounds!.height)).toBeGreaterThanOrEqual(44);
+      await key.tap();
+      await expect(input).toBeFocused();
+    }
+    expected.push("\x1b", "\t", "\x1b[D", "\x1b[A", "\x1b[B", "\x1b[C", "\x03");
+  } else {
+    await expect(keys).not.toBeVisible();
+    await input.focus();
+    await page.keyboard.press("Control+c");
+    expected.push("\x03");
+  }
+  await input.evaluate((textarea) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "sample text");
+    textarea.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  });
+  expected.push("sample text");
+  await expect.poll(() => page.evaluate(() => (window as typeof window & { testPtyInput: string[] }).testPtyInput)).toEqual(expected);
+});
+
+test("the integrated terminal keeps an edit and caret through keyboard and touch round trips", async ({ page, isMobile }) => {
+  await useRecordingPty(page);
+  await page.goto("/#editor");
+  await page.getByRole("treeitem", { name: /README/u }).click();
+  const code = page.getByRole("textbox", { name: "Edit README.md" });
+  await code.fill("unsaved workspace edit");
+  await code.evaluate((textarea: HTMLTextAreaElement) => textarea.setSelectionRange(2, 7));
+  const dock = page.getByRole("region", { name: "Workspace terminal dock" });
+  const toggle = dock.getByRole("button", { name: /Terminal WebContainer/u });
+  await code.press("Control+Backquote");
+  await expect(dock.locator(".terminal-panel__bar strong")).toHaveText("Running");
+  const input = dock.getByRole("textbox", { name: "Terminal input" });
+  await expect(input).toBeFocused();
+  await page.keyboard.type("pwd");
+  await page.keyboard.press("Control+Backquote");
+  await expect(code).toBeFocused();
+  await expect(code).toHaveValue("unsaved workspace edit");
+  expect(await code.evaluate((textarea: HTMLTextAreaElement) => [textarea.selectionStart, textarea.selectionEnd])).toEqual([2, 7]);
+  await expect.poll(() => page.evaluate(() => (window as typeof window & { testPtyInput: string[] }).testPtyInput.join(""))).toBe("pwd");
+
+  if (isMobile) {
+    for (const [width, height] of [[320, 568], [390, 844], [932, 430]]) {
+      await page.setViewportSize({ width, height });
+      await toggle.tap();
+      await expect(code).toBeHidden();
+      await expect(dock.getByRole("button", { name: "Escape" })).toBeInViewport({ ratio: 1 });
+      await expect(dock.locator(".terminal-emulator")).toBeInViewport({ ratio: 1 });
+      for (const button of await dock.locator(".terminal-panel__bar button, .terminal-touch-keys button").all()) {
+        const bounds = await button.boundingBox();
+        expect(Math.min(bounds!.width, bounds!.height)).toBeGreaterThanOrEqual(44);
+        await expect(button).toBeInViewport({ ratio: 1 });
+      }
+      await dock.getByRole("button", { name: "Back to workspace" }).tap();
+      await expect(code).toBeVisible();
+      await expect(code).toHaveValue("unsaved workspace edit");
+    }
+  } else {
+    await toggle.click();
+    const separator = dock.getByRole("separator", { name: "Terminal dock height" });
+    await expect(separator).toBeVisible();
+    await separator.press("ArrowUp");
+    const height = await separator.getAttribute("aria-valuenow");
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: 540, height: 600 });
+    await expect(separator).toHaveCount(0);
+    await expect(dock.getByRole("button", { name: "Back to workspace" })).toBeVisible();
+    await page.setViewportSize(size);
+    await expect(separator).toHaveAttribute("aria-valuenow", height!);
+    await expect(code).toBeVisible();
+    await expect(dock.getByRole("tab")).toHaveCount(1);
+  }
+  await code.press("Control+s");
+  await expect(page.locator(".editor-strip")).toContainText("Saved");
+  await page.getByRole("tab", { name: /Source Control/u }).click();
+  await page.getByRole("button", { name: /README\.md · Working modified/u }).click();
+  await expect(page.getByRole("region", { name: "Working diff README.md" })).toContainText("unsaved workspace edit");
+  await expect(page).toHaveURL(/#editor$/u);
+});
 
 test("desktop terminal manages page-local tabs without claiming host Bash", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "desktop terminal contract");
@@ -144,8 +313,7 @@ test("mobile terminal keeps process controls and horizontal tabs usable", async 
 test("Workspace opens, resizes, collapses, and promotes one profile-scoped terminal dock", async ({ page }, testInfo) => {
   test.skip(!["desktop-chromium", "mobile-chromium"].includes(testInfo.project.name), "browser workspace-terminal contract");
   await page.goto("/#workspace");
-  // The journey ends on the full Terminal route reading its assurance chips,
-  // which retire at the default minimal rung: step the profile up first.
+  // The full Terminal route shows its assurance chips at Balanced.
   await setProfilePresentationDensity(page, "Balanced");
   await page.goto("/#workspace");
   await expect(page.getByRole("region", { name: "Workspace editor" })).toBeVisible();
@@ -156,12 +324,9 @@ test("Workspace opens, resizes, collapses, and promotes one profile-scoped termi
 
   await expect(page).toHaveURL(/#workspace$/);
   if (testInfo.project.name === "mobile-chromium") {
-    // A phone cannot fit the dock and the editor's protected floor together.
-    // Keep the process alive and promote it through the explicit no-room row.
-    await expect(dock).toHaveAttribute("data-open", "false");
-    const noRoom = dock.locator('.workspace-terminal-dock__collapsed[data-reason="no-room"]');
-    await expect(noRoom).toContainText("No room for output — open full view");
-    await noRoom.getByRole("button", { name: /Terminal No room for output — open full view/u }).click();
+    await expect(dock.getByRole("button", { name: "Back to workspace" })).toBeVisible();
+    await expect(dock.locator(".terminal-panel__bar code")).toHaveText("/home/airship-node/airship-workspace/docs");
+    await dock.getByRole("button", { name: "Open full Terminal view" }).click();
   } else {
     await expect(dock).toHaveAttribute("data-open", "true");
     // The shell's own chrome leads with the path `pwd` prints, and names the
@@ -169,7 +334,7 @@ test("Workspace opens, resizes, collapses, and promotes one profile-scoped termi
     // WebContainer cannot resolve.
     await expect(dock.locator(".terminal-panel__bar code")).toHaveText("/home/airship-node/airship-workspace/docs");
     await expect(dock.locator(".terminal-panel__mirror")).toHaveText("= /workspace/docs");
-    await expect(dock.getByText("Profile General", { exact: true })).toBeVisible();
+    await expect(dock.getByText("Profile Echo", { exact: true })).toBeVisible();
     await expect(dock.getByText(/WebContainer · jsh · page-local, not Bash\/Linux/u)).toBeVisible();
 
     const splitter = dock.getByRole("separator", { name: "Terminal dock height" });
@@ -203,5 +368,21 @@ test("Workspace opens, resizes, collapses, and promotes one profile-scoped termi
   await expect(page.getByRole("heading", { name: "Terminal", level: 1 })).toBeVisible();
   await expect(page.locator(".terminal-panel__bar code")).toHaveText("/home/airship-node/airship-workspace/docs");
   await expect(page.locator(".terminal-panel__mirror")).toHaveText("= /workspace/docs");
-  await expect(page.getByText("Profile general", { exact: true })).toBeVisible();
+  const profile = page.getByText("Profile Echo", { exact: true });
+  const setup = page.locator("details.terminal-route__setup");
+  if (testInfo.project.name === "mobile-chromium") {
+    await expect(profile).toBeHidden();
+    await setup.locator("summary").tap();
+    await expect(setup.getByText("Interactive process · this page")).toBeVisible();
+    await expect(setup.getByText("Metadata · Ephemeral · content not saved")).toBeVisible();
+  }
+  await expect(profile).toBeVisible();
+  if (testInfo.project.name === "mobile-chromium") {
+    await setup.locator("summary").press("Enter");
+    await expect(profile).toBeHidden();
+    await page.goto("/#workspace");
+    await expect(page.getByRole("tree")).toBeVisible();
+    await dock.locator(".workspace-terminal-dock__collapsed button").first().tap();
+    await expect(dock.locator(".terminal-panel__bar code")).toHaveText("/home/airship-node/airship-workspace/docs");
+  }
 });

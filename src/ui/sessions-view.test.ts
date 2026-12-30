@@ -132,9 +132,9 @@ describe("conversation deletion scope", () => {
   it("keeps one explicit conversation-delete scope", () => {
     expect(source).toContain("onDeleted?: (sessionId: string) => void | Promise<void>;");
     expect(source).toContain("await onDeleted?.(deletedId);");
-    expect(source).toContain('title="Delete this conversation?"');
+    expect(source).toContain('"Delete this conversation?"');
     expect(source).toContain("Its transcript, every recorded step and its journal entries are removed");
-    expect(source).toContain("Forks already made from it keep their own copies.");
+    expect(source).toContain('Forks already made from {single ? "it" : "them"} keep their own copies.');
     expect(source).toContain("This cannot be undone.");
     expect(source).not.toContain('checked={removeEvidence}');
     expect(source).not.toContain("endpoint evidence");
@@ -153,7 +153,7 @@ describe("conversation library empty states", () => {
   });
 
   it("only claims a searched size it actually read, and only from an unfiltered read", () => {
-    expect(source).toContain("if (!search && !providerId && !model) setLoadedTotal(next.total);");
+    expect(source).toContain("if (!search && !providerId && !model && !archivedOnly) setLoadedTotal(next.total);");
     expect(source).toContain("loadedTotal === undefined ? {} : { loadedTotal }");
   });
 
@@ -295,7 +295,8 @@ describe("conversation library below the full-width toolbar", () => {
     expect(source).toContain('setSort("updated-desc");');
     // `filterActive` still means "rows were withheld", which is what words the
     // empty state and decides whether a selection is out of scope.
-    expect(source).toContain("const filterActive = Boolean(search || providerId || model);");
+    expect(source).toContain("const filterActive = Boolean(search || providerId || model || archivedOnly);");
+    expect(source).toContain("setArchivedOnly(false);");
   });
 
   /*
@@ -309,7 +310,7 @@ describe("conversation library below the full-width toolbar", () => {
   it("gives every row a one-press opener and the gestures a list of documents binds", () => {
     expect(source).toContain('class="session-library-open"');
     expect(source).toContain("onClick={() => void openSession(item.id)}");
-    expect(source).toContain("onDblClick={() => void openSession(item.id)}");
+    expect(source).toContain("onDblClick={checked ? undefined : () => void openSession(item.id)}");
     expect(source).toContain('if (event.key === "Enter" && item.id === selectedId) {');
     /*
      * Open opens. Every inspected conversation is handed to the host, whatever
@@ -853,7 +854,7 @@ describe("conversation library bound", () => {
     // Read back through the query it was made against, so a narrower filter
     // falls to one page during the render that changed it. An effect-based
     // reset would fire the journal read twice on every filter change.
-    expect(source).toContain('const queryKey = [scopeProfileId, search, providerId, model, sort].join("\\u0000");');
+    expect(source).toContain('const queryKey = [scopeProfileId, search, providerId, model, sort, archivedOnly].join("\\u0000");');
     expect(source).toContain("const requestedPages = depth.key === queryKey ? depth.pages : 1;");
   });
 });
@@ -957,10 +958,11 @@ describe("reconnecting instead of forking", () => {
  * together: the affordance and the sentence that tells you it is there.
  */
 describe("the row's own gesture line", () => {
-  const title = source.slice(source.indexOf("title={`${item.title}\\n${item.providerId}"));
+  const title = source.slice(source.indexOf("title={checked ?"));
   const template = title.slice(0, title.indexOf("}\n"));
 
   it("names the control that exists on every input device", () => {
+    expect(template).toContain('chosen ? "Deselect conversation" : "Select conversation"');
     expect(template).not.toContain("Double-click to open");
     expect(template).toContain("Open on this row");
     // And the control it names is really in the row, under that word — rename
@@ -986,6 +988,7 @@ describe("the row's own gesture line", () => {
     // and the resume requirement all depend on; it is not a bug to be
     // discovered by pressing.
     expect(template).toContain("Press to select");
-    expect(source).toContain("onClick={() => setSelectedId(item.id)}");
+    expect(source).toContain("if (checked || event.metaKey || event.ctrlKey || event.shiftKey) toggleChecked(item.id, event.shiftKey);");
+    expect(source).toContain("else setSelectedId(item.id);");
   });
 });

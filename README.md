@@ -9,7 +9,7 @@ model and storage providers you choose.
 
 Airship keeps the browser boundary honest:
 
-- prompts go straight from your browser to the provider you connected;
+- prompts go straight from your browser to the provider or gateway you chose;
 - state Airship makes durable in a Vault destination is encrypted in the browser
   before it leaves the page;
 - two paths are plaintext on purpose, and each says so where you choose it: a
@@ -24,17 +24,25 @@ Airship keeps the browser boundary honest:
 
 - **Chat in parallel.** Multiple conversations can stream at once. Global UI
   actions stay responsive while one session is busy.
+- **Switch agents.** Start with Echo for everyday tasks, Trace for research,
+  or Forge for development. Each has its own conversations and workspace.
+  Echo uses Aurora, Trace uses Dune with larger text, and Forge uses
+  Nightfall with a compact layout.
 - **Switch models lightly.** Each conversation records the exact provider and
   model that produced every turn. Changing a session's model is an in-place
   override for the next turn, not a hidden fork.
 - **Use any provider.** One **Providers** surface covers OpenAI, Anthropic,
-  xAI, Chutes, custom OpenAI-compatible endpoints, and local Ollama or
-  LM Studio.
+  xAI, Chutes, Venice, custom OpenAI-compatible endpoints, CCS / CLIProxy,
+  and local Ollama or LM Studio.
 - **Let the agent work.** The runtime combines chat, workspace tools,
-  approvals, memory/context retrieval, and recursive PRIME subagents. Each
-  conversation carries one of three approval modes — **Ask First**,
-  **Auto Approve**, **Full Access** — chosen in the composer and journaled with
-  every decision.
+  approvals, hybrid memory/context retrieval, browser Nodecode Lisp cells,
+  and up to four joined worker conversations. New profiles start on
+  **Auto Approve**: ordinary agent writes in the browser workspace can proceed,
+  but execution, network and identity actions still ask. Choose **Ask First**
+  or **Full Access** in the composer to change just that conversation, or
+  change the default for future chats in **Profiles**. In a pending request,
+  **Allow once** keeps your settings. The arrow beside it lets you pick a
+  different policy for that chat; confirm with **Allow & set**.
 - **Code and research in one place.** Airship includes a workspace editor,
   browser Git, a terminal, execution packs, and session traces you can inspect.
 - **Choose when state becomes durable.** Start in ephemeral page memory. Move
@@ -53,11 +61,13 @@ Airship keeps the browser boundary honest:
 
 The Vault selector offers two levels in a stock build:
 
-1. **Ephemeral** — page memory only. Your writing dies with the tab. One line
-   per conversation stays in this browser — an internal id, the profile, a
-   message count, a timestamp, the posture — so a return can tell you something
-   was not kept. The Vault route can erase it.
-2. **Local Device** — encrypted OPFS/IndexedDB on this device.
+1. **Ephemeral** — reloading clears the workspace and transcript. Unsent text
+   drafts can survive a reload in the tab’s unencrypted session storage. For
+   up to 14 days a separate record keeps IDs, message counts, storage mode,
+   last activity and loss status, not chat text. Erase this record in Vault.
+2. **Local Device** — encrypted OPFS/IndexedDB on this device, including
+   draft text. [Enable a passkey](docs/LOCAL_DEVICE_VAULT.md) to require
+   unlocking when you return. Keep your recovery key and an encrypted backup.
 
 A third level, **Google Drive** (client-encrypted, app-scoped), is offered only
 when the build carries a real Google OAuth *Web* client ID in
@@ -89,7 +99,7 @@ Requires Node.js 22.13 or newer (`engines` in `package.json`).
 ```bash
 npm ci
 npm run dev
-# open http://127.0.0.1:4173
+# open http://localhost:4173
 ```
 
 `npm run dev` and `npm run preview` bind `127.0.0.1:4173` with `--strictPort`,
@@ -105,18 +115,99 @@ Then open **Providers** and connect one of these:
 | OpenAI | direct browser API | `https://api.openai.com/v1` |
 | Anthropic | direct browser API | `https://api.anthropic.com/v1` |
 | xAI | direct browser API | `https://api.x.ai/v1` |
-| Chutes | OpenAI-compatible | `https://llm.chutes.ai/v1` |
+| Chutes | catalog + encrypted invocation | `https://llm.chutes.ai/v1` |
+| Venice | encrypted text models | `https://api.venice.ai/api/v1` |
 | Ollama | loopback local | `http://127.0.0.1:11434` |
 | LM Studio | loopback local | `http://127.0.0.1:1234` |
+| CCS / CLIProxy | gateway, may forward remotely | `http://127.0.0.1:8317/v1` |
 | Custom | OpenAI-compatible | your base URL |
 
-For cloud providers, paste an API key. For local providers, connect the
+For cloud providers, you can paste an API key. For local providers, connect the
 loopback server: Airship dials only its shipped allowlist — `127.0.0.1` and
 `localhost` on ports 11434-11436 and 1234-1236 — and refuses any other host,
 including a private-LAN address, before the request leaves the page. A custom
 endpoint must use HTTPS and allow this page through CORS. Airship keeps
 inference credentials in page memory and does not write them to storage, URLs,
 provider descriptors, or logs.
+
+For [local Chutes sign-in](docs/INFERENCE_PROVIDER_REGISTRY.md#local-chutes-sign-in),
+build with `npm run build`, then run `npm run preview:chutes` instead of the
+regular preview. Supply `AIRSHIP_CHUTES_CLIENT_SECRET` only to that preview
+process, with `AIRSHIP_CHUTES_CLIENT_ID` for your own registration. Open
+`http://localhost:4173/#connection` and choose **Sign in to Chutes**. The
+grant requests `profile` and `chutes:invoke`. Never put the secret in a
+`VITE_` variable or the provider card.
+
+For a [CCS / CLIProxy gateway](docs/INFERENCE_PROVIDER_REGISTRY.md#ccs--cliproxy-gateway),
+use its dedicated gateway key, not a provider login or management secret. The
+gateway can forward requests off-device. Choose **Text only** before connecting
+if its upstream model does not support tools.
+
+Use **localhost** for passkeys; local storage belongs to the exact origin.
+The [ChatGPT plan flow](docs/INFERENCE_PROVIDER_REGISTRY.md#local-chatgpt-plan)
+is a separate local option on supported numeric loopback origins, not a
+hosted-site sign-in. [GitHub sign-in](docs/BROWSER_GIT.md#github-sign-in-and-repository-picker)
+requires a matching GitHub App and Companion. Public snapshots do not.
+
+**Microphone** → **Speak** adds a transcript to the draft. Nothing is sent
+to chat until you send it. **Waveform** → **Start voice** starts a conversation
+with the selected model. It sends each spoken turn automatically, waits for tool
+approvals as usual, reads the final answer, then listens again. Slash commands
+stay in the draft. **Interrupt** skips playback. **End voice** stops listening
+and playback; use **Stop** separately to cancel an active agent turn. Switching
+conversations or hiding the tab ends voice.
+
+With **Whisper** or local device input and **Device voice**, only text goes
+to the selected chat model. It uses the same transport as typing, including
+verified Chutes encryption. A text model does not need an audio endpoint.
+After a setup interruption before any provider step was delivered, **Retry voice**
+resends the unchanged transcript on request. Editing the draft, switching
+connections or running tools invalidates that shortcut.
+
+**On device** uses the browser’s local language pack. For English dictation
+or conversation without browser recognition, choose **Whisper**. To include
+it in a build, run `npm run semantic:prepare`, then `npm run speech:prepare`
+before `npm run build`. The browser loads the pinned [Whisper tiny.en](https://huggingface.co/onnx-community/whisper-tiny.en)
+model and shared runtime on demand (about 68 MB on first use). Both inputs
+transcribe locally. Device playback requires a local speech synthesis voice.
+
+Optional [OpenAI](https://developers.openai.com/api/docs/guides/speech-to-text)
+or [Grok](https://docs.grok.com/developers/model-capabilities/audio/speech-to-text)
+transcription sends audio over TLS. Optional [Grok speech](https://docs.grok.com/developers/model-capabilities/audio/text-to-speech)
+sends reply text over TLS. These services need API keys, are billed separately,
+and are outside the chat provider’s encryption boundary.
+
+Open an exact file reference such as `README.md:7` in an assistant reply to
+preview the saved file. **Open in editor** navigates to the matching line.
+For item actions, right-click, press and hold on touch, or use **Shift+F10**
+while focused. Try a message to branch from it, a file to open a terminal
+there, or a Memory hit to find the source. For workspace-level actions,
+use empty space in the file tree or the **New file** button. Arrow keys
+move through the menu; **Escape** returns focus.
+
+In **All conversations**, use the checkboxes, Cmd/Ctrl-click or Shift-click
+to select several chats. Right-click a selection to pin, archive or delete it.
+Find archived chats under **Archived**. [Deletion](docs/SESSION_LIBRARY.md#organizing-conversations)
+asks you to confirm the exact list.
+
+In **Terminal**, choose **Use sh** while Node starts. If Node can't start,
+the [workspace shell](docs/TERMINAL_ENGINE_ARCHITECTURE.md) opens automatically.
+It runs local commands and saves successful file changes. npm requires Node.
+
+Search Memory by keyword or hybrid ranking to find passages and explore their
+relationships. **Graph** and **Index** keep the same search. Expand a result's
+source details to check the revision, or open the match in the editor.
+
+In **Vault**, choose where to save, then create a workspace or open an
+existing one. Save the recovery key before confirming a new device Vault.
+Expand **Storage controls** for erase and wipe actions.
+
+New profiles use **Auto Approve**. For a pending request, **Allow once**
+keeps the policy. To change it for this chat, use the adjacent menu and
+confirm **Allow & set**. Edits to attached device folders always ask.
+
+[Browser Nodecode](docs/NODECODE.md) documents the supported
+Lisp forms, cell lifecycle, forks, and upstream update check.
 
 ## Honest browser boundary
 
@@ -133,11 +224,17 @@ A browser cannot safely claim:
 - secrecy from your own OS, browser, extensions, or DevTools; or
 - stronger remote-provider guarantees than the client can independently verify.
 
-Airship therefore uses only two inference boundary labels:
+Airship uses three connection boundary labels:
 
-- **`provider-tls`** — a remote provider received the turn over TLS;
-- **`loopback-local`** — the turn stayed on the current machine.
+- **`provider-tls`** — a remote provider connection over TLS;
+- **`loopback-local`** — the turn stayed on the current machine;
+- **`loopback-proxy`** — a gateway on this machine can forward the turn remotely.
 
+The official Chutes and Venice presets additionally require application-layer
+encryption. A failed endpoint check stops the request. For Chutes, open the
+**Intel TDX · key bound** label under a reply to see when the key was checked
+and whether the final request started, shared or reused a check. A matching
+check can be reused for up to two minutes. This is not a signed conversation.
 See [THREAT_MODEL.md](docs/THREAT_MODEL.md) for the full trust model.
 
 ## Architecture guide
@@ -160,7 +257,8 @@ Start here:
 - [DEPLOYMENT.md](docs/DEPLOYMENT.md) — serving the static build
 - [LOCAL_FULL_SYSTEM_LAB.md](docs/LOCAL_FULL_SYSTEM_LAB.md) — reproducible local lab
 - [EXTENSION_BRIDGE.md](docs/EXTENSION_BRIDGE.md) — optional companion extension
-- [PRIME.md](docs/PRIME.md) — the default recursive engine
+- [NODECODE.md](docs/NODECODE.md) — the default browser engine, cells, forks and upstream updates
+- [PRIME.md](docs/PRIME.md) — compatibility for existing PRIME conversations
 - [SIMPLIFICATION.md](docs/SIMPLIFICATION.md) — what the provider-neutral
   simplification removed, and why
 
@@ -213,6 +311,15 @@ npm run test:e2e:master
 npm run test:e2e:static-host
 npm run test:e2e:portability
 npm run test:e2e:google-drive
+```
+
+To run the optional two-turn voice check, serve a speech-enabled build on
+port 4173 with Chrome and a local playback voice installed. The only simulated
+parts are the audio source and Ollama replies. On macOS:
+
+```bash
+say -v Samantha -r 163 -o /tmp/airship-phrase.wav --file-format=WAVE --data-format=LEI16@48000 '[[slnc 450]] Hello Airship. I have a question for you. What is the capital of France? [[slnc 2800]]'
+AIRSHIP_TEST_SPEECH_WAV=/tmp/airship-phrase.wav npx playwright test e2e/local-inference-product-journey.spec.ts -g 'Whisper hears'
 ```
 
 ## Design lineage

@@ -17,14 +17,15 @@ describe("built-in Airship profiles", () => {
       name: profile.name,
       themeId: profile.theme.themeId,
     }))).toEqual([
-      { profileId: "general", name: "General", themeId: "foundry" },
-      { profileId: "research", name: "Research", themeId: "verdigris" },
-      { profileId: "builder-systems", name: "Developer", themeId: "blue-ledger" },
+      { profileId: "general", name: "Echo", themeId: "aurora" },
+      { profileId: "research", name: "Trace", themeId: "dune" },
+      { profileId: "builder-systems", name: "Forge", themeId: "nightfall" },
     ]);
     expect(new Set(catalog.profiles.map((profile) => profile.theme.themeId)).size).toBe(catalog.profiles.length);
     expect(new Set(catalog.themes.map((theme) => theme.digest)).size).toBe(catalog.themes.length);
 
     for (const profile of catalog.profiles) {
+      expect(profile.presentation?.density).toBe("balanced");
       const theme = catalog.themes.find((candidate) => candidate.digest === profile.theme.digest);
       expect(theme).toBeDefined();
       const pin = await resolveProfileForSession({
@@ -38,7 +39,7 @@ describe("built-in Airship profiles", () => {
       expect(pin.resolutionDigest).toMatch(/^sha256:/u);
       expect(pin.workspaceBinding).toEqual({ kind: "active-workspace" });
       expect(["session", "profile", "workspace"]).toContain(pin.memoryScope);
-      expect(["ask-first", "auto-approve", "full-access"]).toContain(pin.approvalMode);
+      expect(pin.approvalMode).toBe("auto-approve");
       expect(Object.keys(themeCssVariables(theme!))).toHaveLength(9);
     }
   });

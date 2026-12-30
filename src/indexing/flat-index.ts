@@ -37,7 +37,7 @@ export class FlatClientIndex implements ClientIndex {
     }
   }
 
-  async search(vector: Float32Array, queryTokens: string[], limit: number): Promise<SearchHit[]> {
+  async search(vector: Float32Array, queryTokens: string[], limit: number, mode: RetrievalMode = this.mode): Promise<SearchHit[]> {
     const chunks = [...this.chunks.values()];
     /*
      * BM25 needs the corpus, not the candidate: inverse document frequency and
@@ -46,26 +46,31 @@ export class FlatClientIndex implements ClientIndex {
      * always was, rather than paying for corpus statistics per hit.
      */
     const ranker = prepareBm25(chunks.map((chunk) => chunk.tokens), [...new Set(queryTokens)]);
-    return chunks
-      .map((chunk, index) => {
-        const denseScore = cosine(vector, chunk.vector);
-        const lexicalScore = ranker.score(index);
-        return {
-          chunkId: chunk.id,
-          path: chunk.path,
-          revision: chunk.revision,
-          text: chunk.text,
-          denseScore,
-          lexicalScore,
-          score: this.mode === "semantic"
-            ? denseScore
-            : this.mode === "lexical"
-              ? lexicalScore
-              : denseScore * DENSE_WEIGHT + lexicalScore * LEXICAL_WEIGHT,
-        };
-      })
-      .sort((left, right) => right.score - left.score || left.path.localeCompare(right.path))
-      .slice(0, Math.max(0, limit));
+    // Materialize only the small result window. Insert after equal rows so
+    // same-file tie order remains stable across overlapping chunks.
+    const top: SearchHit[] = [];
+    if (limit <= 0) return top;
+    for (let index = 0; index < chunks.length; index++) {
+      const chunk = chunks[index]!;
+      const denseScore = mode === "lexical" ? 0 : cosine(vector, chunk.vector);
+      const lexicalScore = ranker.score(index);
+      const score = mode === "semantic" ? denseScore : mode === "lexical"
+        ? lexicalScore : denseScore * DENSE_WEIGHT + lexicalScore * LEXICAL_WEIGHT;
+      if (top.length === limit && score < top[limit - 1]!.score) continue;
+      let low = 0;
+      let high = top.length;
+      while (low < high) {
+        const middle = (low + high) >>> 1;
+        const prior = top[middle]!;
+        if (score > prior.score || (score === prior.score && chunk.path.localeCompare(prior.path) < 0)) high = middle;
+        else low = middle + 1;
+      }
+      if (low >= limit) continue;
+      top.splice(low, 0, { chunkId: chunk.id, path: chunk.path, revision: chunk.revision, text: chunk.text,
+        denseScore, lexicalScore, score });
+      if (top.length > limit) top.pop();
+    }
+    return top;
   }
 
   async all(): Promise<EmbeddedChunk[]> {
@@ -81,7 +86,7 @@ function cloneChunk(chunk: EmbeddedChunk): EmbeddedChunk {
   return { ...structuredClone({ ...chunk, vector: undefined }), vector: chunk.vector.slice() } as EmbeddedChunk;
 }
 
-function cosine(left: Float32Array, right: Float32Array): number {
+export function cosine(left: Float32Array, right: Float32Array): number {
   if (left.length !== right.length) throw new Error("Embedding dimensions do not match.");
   let dot = 0;
   let leftNorm = 0;

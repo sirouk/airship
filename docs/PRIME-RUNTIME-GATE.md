@@ -1,63 +1,33 @@
-# PRIME runtime gate — selection contract (binding)
+# Agent runtime gate — selection contract (binding)
 
-`src/load-agent-runtime.ts` is the single public seam for "run a turn".
-The runtime selected for a turn resolves from journal records, never from a
-manifest flag or a silent default flip. This document defines the explicit,
-fail-closed selection between the stock Airship runtime (`airship-core`) and
-the PRIME runtime (`prime`) so a session never silently changes engines.
+`src/load-agent-runtime.ts` resolves each turn from the session journal.
+The manifest pins its tool and prompt surface; a caller cannot silently
+re-engine a journal. [Nodecode](NODECODE.md) is the new-session engine.
 
-## Selection model (implemented, W1)
+## Runtime selection
 
-1. `sessionRuntimeKind(events)` is the single rule: any `prime.*` journal
-   record pins the session **prime**; ordinary turn/inference records without
-   any `prime.*` record pin it **airship-core**; an empty (just-created)
-   journal is **unpinned**. Both the current `prime.session.runtime.selected`
-   marker and the historical `prime.session.runtime.seal` name are recognized
-   on reads. Only the current marker is written.
-2. Selection: an explicit `runtime` option wins; otherwise the journal pin
-   wins; otherwise an unpinned session starts **prime**. The transport is
-   not consulted: `runPrimeTurn` forwards it to the session authority, which
-   bridges it through `transport-adapter.ts`, so the ported provider
-   registry is never asked to resolve a credential the caller already holds.
-   That is the credential bridge this rule waited on, and it applies to
-   `airship-demo` exactly as it does to a vendor transport — the demo
-   carve-out is gone, and a first-run visitor gets prime like everyone else.
-   Retry parity comes with it: the forwarded transport is wrapped in
-   `withInferenceRetry(options.transport, options.retry)`, matching what
-   `core/agent.ts` does before its own loop sees it.
-3. An explicit selection that contradicts journal records is refused with
-   the fork-the-session sentence, exactly the language class of the existing
-   provider/tool-digest pins ("fork lineage invalid", "fork the session").
-   Nothing silently re-engines: airship-core-pinned journals stay
-   airship-core-driven until the user forks.
-4. Before the gate the runner never wakes the other engine's bytes: both
-   engines stay lazy chunks (`import()` inside the selected branch only;
-   `runtime-*.js` stays out of every HTML modulepreload list).
+1. A durable `nodecode.session.runtime.selected` marker pins Nodecode.
+   Otherwise `prime.*` records pin PRIME, including the legacy
+   `prime.session.runtime.seal` spelling. Ordinary turn/inference history
+   without either marker pins airship-core. A newly created journal with
+   neither is unpinned.
+2. An explicit runtime must agree with any pin. Without an explicit choice,
+   use the pin or, when unpinned, Nodecode. This includes the demo. Dynamic
+   imports happen only for the chosen engine; chunk recovery never selects
+   a different engine.
+3. Nodecode commits the first marker and user request together against the
+   admitted journal head. A failed preflight cannot claim the conversation.
+   PRIME uses its own existing selection marker. For an engine switch fork
+   to a new conversation with its own compatible manifest.
+4. `getAgentRuntimeStatus` reads the same rule. The UI distinguishes an
+   unpinned default from recorded history; it does not claim that a stored
+   engine marker is an integrity check. The Nodecode record class is
+   `nodecode-selection`.
 
-## Selection-record invariants
+## Existing PRIME implementation notes
 
-- A fresh journal has no engine-selection record. Before its first turn, the
-  status names only the default engine. A fresh Prime run writes exactly one
-  `prime.session.runtime.selected` marker before the turn starts.
-- The former event name is read-only compatibility for historical journals.
-  It remains known to runtime classification, status derivation, and the
-  session audit, but no current event constant or write path emits it.
-- `getAgentRuntimeStatus` (`src/prime/runtime/agent-runtimes.ts`) derives the
-  engine, record class, and fork remedy from the same gate. Its `recordType`
-  is one of `selection-marker`, `legacy-selection-marker`, `prime-records`,
-  `airship-history`, or `empty`. The current marker takes precedence if a
-  journal contains both marker names.
-- The lazy UI tag (`src/ui/agent-runtime-status.ts`) exposes the record class
-  through `data-record`. It renders `engine: prime (default)` or, for a pinned
-  session, `engine: prime (recorded selection — fork the session to switch)`
-  (and the corresponding airship-core sentence). Its title describes only a
-  stored engine selection. It does not present the marker as a security or
-  integrity result. A loading journal renders nothing rather than guessing.
-- `defaultEngine` is `prime`, matching the gate. Its colocated test pins the
-  rendered line so the status authority cannot drift from selection routing.
-- Availability posture stays airship-canonical: `prime` is offered where
-  the session's transport/model resolve and is not silently synthesized
-  under degraded conditions.
+The following milestones describe the compatibility engine, not the
+new-session default.
 
 ## Acceptance status — W1–W6 implemented
 

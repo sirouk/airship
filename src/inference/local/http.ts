@@ -1,4 +1,5 @@
 import { isRecord } from "../../core/records";
+import { abortable } from "../abortable";
 import type { MemoryCredential } from "./contracts";
 import {
   LocalProviderError,
@@ -25,7 +26,7 @@ export async function boundedJson(
     headers.set("Accept", "application/json");
     const credential = await resolveCredential(options.credential, lifetime.signal);
     if (credential) headers.set("Authorization", `Bearer ${credential}`);
-    const response = await options.fetchImpl(url, {
+    const response = await abortable(lifetime.signal, () => options.fetchImpl(url, {
       ...init,
       headers,
       mode: "cors",
@@ -34,7 +35,7 @@ export async function boundedJson(
       redirect: "error",
       referrerPolicy: "no-referrer",
       signal: lifetime.signal,
-    });
+    }));
     if (!response.ok) {
       throw new LocalProviderError(providerDiagnostic(
         "http",
@@ -72,7 +73,7 @@ export async function resolveCredential(
 ): Promise<string | undefined> {
   if (!source) return undefined;
   if (signal.aborted) throw signal.reason ?? new DOMException("Cancelled.", "AbortError");
-  const value = await source();
+  const value = await abortable(signal, async () => source());
   if (signal.aborted) throw signal.reason ?? new DOMException("Cancelled.", "AbortError");
   const normalized = value?.trim() ?? "";
   if (normalized && (normalized.length > 8_192 || !/^[\x21-\x7e]+$/u.test(normalized))) {
@@ -97,7 +98,7 @@ export async function readBoundedBody(
   try {
     for (;;) {
       if (signal.aborted) throw signal.reason ?? new DOMException("Cancelled.", "AbortError");
-      const { value, done } = await reader.read();
+      const { value, done } = await abortable(signal, () => reader.read());
       if (done) break;
       bytes += value.byteLength;
       if (bytes > limit) {
@@ -110,7 +111,8 @@ export async function readBoundedBody(
     }
     return result + decoder.decode();
   } finally {
-    await reader.cancel().catch(() => undefined);
+    void reader.cancel().catch(() => undefined);
+    reader.releaseLock();
   }
 }
 

@@ -23,7 +23,7 @@ const app = await readFile(new URL("./app.tsx", import.meta.url), "utf8");
  * project.
  */
 const disclosure = (() => {
-  const open = app.indexOf('<details class="message-actions-touch">');
+  const open = app.indexOf('<details class="message-actions-touch"');
   if (open < 0) throw new Error("the touch message-action disclosure is gone");
   const close = app.indexOf("</details>", open);
   return app.slice(open, close);

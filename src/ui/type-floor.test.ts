@@ -71,7 +71,7 @@ describe("global typography floor", () => {
     const shellStyles = await readFile(new URL("./shell.css", import.meta.url), "utf8");
     const app = await readFile(new URL("./app.tsx", import.meta.url), "utf8");
     expect(rulesFor(shellStyles, "var(--copper)")).toEqual(['.status-mark[data-state="asserted"]']);
-    expect(rulesFor(shellStyles, "var(--brand-mark)")).toEqual([".brand-mark", ".brand-mark::after"]);
+    expect(rulesFor(shellStyles, "var(--brand-mark)")).toEqual([".brand-mark"]);
     expect(app).toContain('<span class="brand-mark" aria-hidden="true"><Icon name="airship" size={25} /></span>');
     expect(app).not.toMatch(/<StatusMark[^>]*brand-mark/u);
   });

@@ -60,6 +60,9 @@ export class OpenAiStreamAssembler {
     for (const rawChoice of parsed.choices) {
       if (!isRecord(rawChoice)) continue;
       if (typeof rawChoice.index === "number" && rawChoice.index !== 0) continue;
+      if (this.hasFinishReason) {
+        throw new OpenAiWireError("invalid-response", "Received a choice after its finish reason.");
+      }
       const delta = rawChoice.delta;
       if (isRecord(delta)) {
         if (typeof delta.reasoning_content === "string" && delta.reasoning_content.length > 0) {
@@ -88,18 +91,21 @@ export class OpenAiStreamAssembler {
       throw new OpenAiWireError("invalid-response", "OpenAI stream was finalized more than once.");
     }
     this.finalized = true;
+    if ((this.tools.size > 0) !== (this.finishReason === "tool-calls")) {
+      throw new OpenAiWireError("tool-call-invalid", "The stream did not complete its tool calls.");
+    }
 
     const toolCalls = [...this.tools.values()]
       .sort((left, right) => left.index - right.index)
       .map((tool): ToolCall => {
-        if (!tool.id || !tool.name) {
+        if (!tool.id || !tool.name || !tool.argumentsJson.trim()) {
           throw new OpenAiWireError(
             "tool-call-invalid",
-            `OpenAI tool call at index ${tool.index} is missing its id or function name.`,
+            `OpenAI tool call at index ${tool.index} is missing its id, name or arguments.`,
           );
         }
         const argumentsValue = parseJson(
-          tool.argumentsJson || "{}",
+          tool.argumentsJson,
           `tool call ${tool.id} arguments`,
           "tool-call-invalid",
         );
@@ -117,6 +123,9 @@ export class OpenAiStreamAssembler {
         "invalid-response",
         "The model completed private reasoning without a user-visible response or tool call.",
       );
+    }
+    if (!this.sawVisibleContent && toolCalls.length === 0) {
+      throw new OpenAiWireError("invalid-response", "The model returned no text or tool call.");
     }
 
     return {

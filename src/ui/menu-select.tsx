@@ -1,6 +1,7 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { MOBILE_SHELL_MEDIA_QUERY } from "./chat/composer-focus";
+import { bindContextActions, type ContextAction } from "./context-actions";
 
 /** Minimum distance an anchored listbox keeps from the viewport edge. */
 export const MENU_SELECT_EDGE_GUTTER = 8;
@@ -93,6 +94,7 @@ export type MenuSelectOption = Readonly<{
   label: string;
   description?: string;
   disabled?: boolean;
+  actions?(): readonly ContextAction[];
 }>;
 
 export function MenuSelect({
@@ -169,7 +171,7 @@ export function MenuSelect({
     setOpen(true);
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     optionRefs.current[activeIndex]?.focus({ preventScroll: true });
   }, [activeIndex, open]);
@@ -197,6 +199,7 @@ export function MenuSelect({
      */
     const handleOutsidePointer = (event: PointerEvent) => {
       const target = event.target as Node;
+      if (target instanceof Element && target.closest(".context-actions")) return;
       const insideTrigger = trigger.current?.contains(target) ?? false;
       const insidePanel = popover.current?.contains(target) ?? false;
       if (!insideTrigger && !insidePanel) close(false);
@@ -415,7 +418,12 @@ export function MenuSelect({
           <div id={listboxId} class="menu-select-list" role="listbox" aria-label={ariaLabel}>
           {options.map((option, index) => (
             <button
-              ref={(node) => { optionRefs.current[index] = node; }}
+              ref={(node) => {
+                optionRefs.current[index] = node;
+                if (option.actions) bindContextActions(node, () => option.actions!().map(action => ({
+                  ...action, run: () => { close(true); action.run(); },
+                })), option.value);
+              }}
               id={`${listboxId}-${index}`}
               key={option.value}
               type="button"

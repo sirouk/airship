@@ -3,6 +3,18 @@ import { OpenAiWireError } from "./errors";
 import { BoundedSseParser } from "./sse";
 
 describe("BoundedSseParser", () => {
+  it("applies the size ceiling to an event, not a coalesced network chunk", () => {
+    const parser = new BoundedSseParser(16);
+    expect(parser.push("data: ok\n\n".repeat(20))).toHaveLength(20);
+  });
+
+  it("does not promote pending data at EOF to a complete event", () => {
+    for (const ending of ["", "\n", "\r\n"]) {
+      const parser = new BoundedSseParser(128);
+      expect(() => parser.push("data: [DONE]" + ending, true))
+        .toThrowError(expect.objectContaining({ code: "sse-truncated" }));
+    }
+  });
   it("handles chunking, BOM, comments, CRLF and multi-line data", () => {
     const parser = new BoundedSseParser(1_024);
     expect(parser.push("\uFEFF: heartbeat\r\nevent: token\r\ndata: one\r")).toEqual([]);

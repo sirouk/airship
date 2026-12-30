@@ -3,7 +3,7 @@ import type {
   InferenceTransport,
 } from "../core/contracts";
 import { randomUuid } from "../core/id";
-import { connectLocalProvider } from "./local/catalog-adapter";
+import { connectLocalProvider, toInferenceModelDescriptors } from "./local/catalog-adapter";
 import {
   type BrowserLocalModelProvider,
   type LocalModelProviderKind,
@@ -16,7 +16,7 @@ import {
   ResponsesBrowserTransport,
   type BrowserCloudTransportOptions,
 } from "./providers/browser-cloud";
-import { InferenceConnectionRegistry } from "./providers/connection-registry";
+import { InferenceConnectionRegistry, type ConnectOAuthInput } from "./providers/connection-registry";
 import {
   type InferenceAvailabilitySnapshot,
   type InferenceAuthMethod,
@@ -28,22 +28,27 @@ import {
 } from "./providers/contracts";
 import { InferenceModelCatalog } from "./providers/model-catalog";
 import { createOpenAiCompatibleProvider, type OpenAiCompatibleProviderInput } from "./providers/openai-compatible-provider";
-import { OFFICIAL_CLOUD_PROVIDERS } from "./providers/official-providers";
+import { CHUTES_PROVIDER, OFFICIAL_CLOUD_PROVIDERS } from "./providers/official-providers";
+import { LOOPBACK_PROXY } from "./providers/loopback-proxy";
 import { InferenceProviderCatalog, normalizeProvider } from "./providers/provider-catalog";
 import { boundedText, credential } from "./providers/validation";
+import type { VeniceEvidence } from "./providers/venice-e2ee";
+import type { ChutesEvidence } from "./providers/chutes-e2ee";
+type EncryptionEvidence = VeniceEvidence | ChutesEvidence;
 import {
   createInferenceAvailabilitySnapshot,
   pinInferenceRoute,
   resolvePinnedInferenceRoute,
 } from "./providers/session-route";
 
-export type BrowserCloudProviderId = "openai" | "anthropic" | "xai" | "chutes";
+export type BrowserCloudProviderId = "openai" | "anthropic" | "xai" | "chutes" | "venice";
 export type BrowserFabricProviderId = string;
 
 export type BrowserInferenceConnection = Readonly<{
   connection: InferenceConnectionMetadata;
   provider: InferenceProviderDescriptor;
   models: readonly InferenceModelDescriptor[];
+  lastEncryptionEvidence?: EncryptionEvidence;
 }>;
 
 export type ActivatedInferenceRoute = Readonly<{
@@ -93,6 +98,10 @@ export class BrowserInferenceFabric {
   readonly connections: InferenceConnectionRegistry;
   readonly models: InferenceModelCatalog;
   readonly #transports = new Map<string, AuthorityBoundInferenceTransport>();
+  readonly #catalogReaders = new Map<string, BrowserCloudCatalogTransport["listModels"]>();
+  readonly #pendingChuteRoutes = new WeakMap<readonly InferenceModelDescriptor[], () => void>();
+  readonly #refreshing = new Map<string, AbortController>();
+  readonly #encryptionEvidence = new Map<string, EncryptionEvidence>();
   readonly #listeners = new Set<Listener>();
   readonly #reservedConnectionIds = new Set<string>();
   readonly #cloudTransportFactory: NonNullable<BrowserInferenceFabricOptions["cloudTransportFactory"]>;
@@ -121,6 +130,8 @@ export class BrowserInferenceFabric {
         connection,
         provider: this.providers.require(connection.providerId).provider,
         models: this.models.forConnection(connection.id, connection.generation),
+        ...(this.#encryptionEvidence.has(connection.id)
+          ? { lastEncryptionEvidence: this.#encryptionEvidence.get(connection.id) } : {}),
       })
     ));
   }
@@ -179,15 +190,64 @@ export class BrowserInferenceFabric {
     if (provider.id !== providerId) {
       throw new TypeError("The custom provider descriptor does not match its provider ID.");
     }
+    if (provider.id === "chatgpt-plan") throw new Error("ChatGPT plan access requires OpenAI sign-in.");
+    if (provider.id === LOOPBACK_PROXY.id) throw new Error("Use a dedicated gateway key for CCS / CLIProxy.");
+    return this.#connectRemote(provider, apiKey, signal, requestedConnectionId, requestedLabel);
+  }
+
+  async connectGateway(args: Readonly<{
+    gatewayKey: string;
+    acknowledgeForwarding: true;
+    textOnly?: boolean;
+    signal?: AbortSignal;
+  }>): Promise<BrowserInferenceConnection> {
+    if (args.acknowledgeForwarding !== true) throw new Error("Confirm that the gateway can forward requests.");
+    const key = credential(args.gatewayKey, "Gateway key");
+    if (/^(?:eyJ[^.]+\.[^.]+\.|sk-ant-oat)/u.test(key)) {
+      throw new Error("Use the gateway’s own key, not a provider token.");
+    }
+    const textOnly = args.textOnly === true;
+    return this.#connectRemote(LOOPBACK_PROXY, key, optionalAbortSignal(args.signal),
+      undefined, textOnly ? "Text only · no tools or images" : "Tools offered · model support required", textOnly);
+  }
+
+  async connectChatGPT(popup: Window, signal: AbortSignal) {
+    const { authorizeChatGPT, revokeChatGPT } = await import("./providers/chatgpt-plan");
+    const grant = await authorizeChatGPT(popup, signal);
+    const descriptor = snapshotProviderDescriptor(grant.provider);
+    try {
+      const connected = await this.#connectRemote(descriptor, grant.tokens, signal, undefined, grant.label);
+      return { connected, firstSignIn: grant.firstSignIn };
+    } catch (error) {
+      const method = descriptor.authMethods[0];
+      if (method?.kind === "oauth-public-pkce") await revokeChatGPT(method.clientId, grant.tokens.refreshToken);
+      throw error;
+    }
+  }
+
+  connectChutes(grant: Pick<ConnectOAuthInput, "accessToken" | "expiresAt" | "scopes">, signal: AbortSignal) {
+    return this.#connectRemote(CHUTES_PROVIDER, grant, signal, undefined, "Chutes · OAuth");
+  }
+
+  async #connectRemote(
+    provider: InferenceProviderDescriptor,
+    authorization: string | Pick<ConnectOAuthInput, "accessToken" | "refreshToken" | "expiresAt" | "scopes">,
+    signal?: AbortSignal,
+    requestedConnectionId?: string,
+    requestedLabel?: string,
+    gatewayTextOnly = false,
+  ): Promise<BrowserInferenceConnection> {
+    signal?.throwIfAborted();
+    const providerId = provider.id;
     const stagingProviders = new InferenceProviderCatalog([provider]);
     const currentProvider = this.providers.get(provider.id);
     if (currentProvider && providerSemantics(currentProvider.provider) !== providerSemantics(provider)) {
       throw new Error(`Inference provider ${provider.id} is already bound to another endpoint.`);
     }
-    const method = provider.authMethods.find((candidate) => candidate.kind === "api-key");
-    if (!method || method.kind !== "api-key") {
-      throw new Error(`${provider.label} has no configured API-key method.`);
-    }
+    const kind = typeof authorization === "string" ? "api-key"
+      : provider.id === "chutes" ? "oauth-loopback-pkce" : "oauth-public-pkce";
+    const method = provider.authMethods.find((candidate) => candidate.kind === kind);
+    if (!method) throw new Error(`${provider.label} has no configured ${kind} method.`);
     const connectionLabel = requestedLabel || `${provider.label} · page memory`;
     // Validate the derived default before the staging registry reads it.
     boundedText(connectionLabel, "Connection label", 128);
@@ -195,6 +255,10 @@ export class BrowserInferenceFabric {
       requestedConnectionId ?? this.#freshConnectionId(providerId),
     );
     const stagingConnections = new InferenceConnectionRegistry(stagingProviders, this.#now);
+    const registration = { id: connectionId, providerId, authMethodId: method.id, label: connectionLabel };
+    const connect = (registry: InferenceConnectionRegistry) => typeof authorization === "string"
+      ? registry.connectApiKey({ ...registration, apiKey: authorization })
+      : registry.connectOAuth({ ...registration, ...authorization });
     let providerRegistration: Readonly<{ created: boolean; revision: number }> | undefined;
     try {
       /*
@@ -202,15 +266,16 @@ export class BrowserInferenceFabric {
        * The live provider, connection, and model authorities stay untouched
        * until the endpoint returns a valid non-empty model roster.
        */
-      const stagedConnection = stagingConnections.connectApiKey({
-        id: connectionId,
-        providerId: provider.id,
-        authMethodId: method.id,
-        label: connectionLabel,
-        apiKey,
-      });
+      const stagedConnection = connect(stagingConnections);
+      // The exact discovery result is the transaction key. A rejected or
+      // cancelled refresh never replaces the routes behind a live model pin.
+      const chuteCatalog: BrowserCloudTransportOptions["chuteCatalog"] = provider.contentEncryption === "chutes-e2ee-v1"
+        ? { routes: new Map(), stage: (models, publish) => this.#pendingChuteRoutes.set(models, publish) }
+        : undefined;
       const stagedTransport = this.#cloudTransportFactory(provider, {
         connectionId,
+        gatewayTextOnly,
+        chuteCatalog,
         connectionGeneration: stagedConnection.generation,
         connections: stagingConnections,
       });
@@ -235,21 +300,25 @@ export class BrowserInferenceFabric {
        * later request.
        */
       const promotedGeneration = this.connections.nextGeneration(connectionId);
+      this.#pendingChuteRoutes.get(discovered)?.();
       const committedTransport = this.#cloudTransportFactory(provider, {
         connectionId,
+        gatewayTextOnly,
+        chuteCatalog,
         connectionGeneration: promotedGeneration,
         connections: this.connections,
         maxOutputTokensForModel: (modelId) =>
           this.models.get(connectionId, promotedGeneration, modelId)?.maxOutputTokens,
+        ...(provider.contentEncryption ? {
+          onEncryptionEvidence: (evidence: EncryptionEvidence) => {
+            if (this.connections.get(connectionId)?.generation !== promotedGeneration) return;
+            this.#encryptionEvidence.set(connectionId, evidence);
+            this.#emit();
+          },
+        } : {}),
       });
       providerRegistration = this.#ensureProvider(provider);
-      const connection = this.connections.connectApiKey({
-        id: connectionId,
-        providerId: provider.id,
-        authMethodId: method.id,
-        label: connectionLabel,
-        apiKey,
-      });
+      const connection = connect(this.connections);
       if (connection.generation !== promotedGeneration) {
         throw new Error("The reserved inference generation changed during promotion.");
       }
@@ -276,6 +345,7 @@ export class BrowserInferenceFabric {
       });
       const transport = this.#bindTransport(committedTransport, connection);
       this.#transports.set(connection.id, transport);
+      this.#catalogReaders.set(connection.id, (signal) => committedTransport.listModels(signal));
       this.#emit();
       return this.#requireVisible(connection.id);
     } catch (error) {
@@ -484,6 +554,10 @@ export class BrowserInferenceFabric {
         connection.id,
         this.#bindTransport(connected.transport, connection),
       );
+      this.#catalogReaders.set(connection.id, async (signal) => toInferenceModelDescriptors(
+        await provider.discoverModels(signal),
+        { connectionId, connectionGeneration: connection.generation, providerId: descriptor.id },
+      ));
       this.#emit();
       return this.#requireVisible(connection.id);
     } catch (error) {
@@ -491,6 +565,52 @@ export class BrowserInferenceFabric {
       throw error;
     } finally {
       this.#reservedConnectionIds.delete(connectionId);
+    }
+  }
+
+  /**
+   * Only a complete, valid roster can replace the current one. A disappearing
+   * model makes its pin unavailable; it never silently moves the conversation.
+   */
+  async refreshModels(connectionId: string, signal?: AbortSignal): Promise<BrowserInferenceConnection> {
+    const connection = this.connections.require(connectionId);
+    const provider = this.providers.require(connection.providerId);
+    const read = this.#catalogReaders.get(connectionId);
+    if (!read) throw new Error("The connection cannot refresh its model list.");
+    if (this.#refreshing.has(connectionId)) throw new Error("A model refresh is already running.");
+    const refresh = new AbortController();
+    const operation = signal ? AbortSignal.any([refresh.signal, signal]) : refresh.signal;
+    operation.throwIfAborted();
+    this.#refreshing.set(connectionId, refresh);
+    try {
+      const discovered = await read(operation);
+      operation.throwIfAborted();
+      if (this.connections.get(connectionId)?.generation !== connection.generation
+        || this.providers.get(connection.providerId)?.revision !== provider.revision
+        || this.#catalogReaders.get(connectionId) !== read) {
+        throw new Error("The provider connection changed while its models were refreshing.");
+      }
+      if (!discovered.length) throw new Error("The provider returned no models. The previous list was kept.");
+      const roster = discovered.map((model) => {
+        const previous = this.models.get(connectionId, connection.generation, model.id);
+        if (previous?.source.kind !== "manual") return model;
+        return {
+          ...model,
+          contextWindowTokens: previous.contextWindowTokens ?? model.contextWindowTokens,
+          maxOutputTokens: previous.maxOutputTokens ?? model.maxOutputTokens,
+          source: previous.source,
+        };
+      });
+      const checkedAt = this.#nowIso();
+      this.models.replaceConnectionModels(connectionId, connection.generation, connection.providerId, roster);
+      this.#pendingChuteRoutes.get(discovered)?.();
+      this.connections.updateCapabilities(connectionId, {
+        "models:list": { state: "available", source: "live-probe", checkedAt },
+      });
+      this.#emit();
+      return this.#requireVisible(connectionId);
+    } finally {
+      if (this.#refreshing.get(connectionId) === refresh) this.#refreshing.delete(connectionId);
     }
   }
 
@@ -613,6 +733,7 @@ export class BrowserInferenceFabric {
 
   disconnect(connectionId: string): boolean {
     if (!this.connections.get(connectionId)) return false;
+    this.#releaseCatalog(connectionId);
     this.#transports.get(connectionId)?.revoke(
       new DOMException("Inference connection was disconnected.", "AbortError"),
     );
@@ -670,12 +791,20 @@ export class BrowserInferenceFabric {
 
   #rollbackCandidate(connectionId: string): void {
     if (!this.connections.get(connectionId)) return;
+    this.#releaseCatalog(connectionId);
     this.#transports.get(connectionId)?.revoke(
       new DOMException("Inference connection candidate was rolled back.", "AbortError"),
     );
     this.#transports.delete(connectionId);
     this.models.clearConnection(connectionId);
     this.connections.disconnect(connectionId);
+  }
+
+  #releaseCatalog(connectionId: string): void {
+    this.#refreshing.get(connectionId)?.abort();
+    this.#refreshing.delete(connectionId);
+    this.#catalogReaders.delete(connectionId);
+    this.#encryptionEvidence.delete(connectionId);
   }
 
   #nowIso(): string {
@@ -749,6 +878,7 @@ class AuthorityBoundInferenceTransport implements InferenceTransport {
   async *stream(
     request: InferenceRequest,
     callerSignal: AbortSignal,
+    onSetup?: (status: string) => void,
   ) {
     this.#assertAuthority();
     callerSignal.throwIfAborted();
@@ -767,7 +897,7 @@ class AuthorityBoundInferenceTransport implements InferenceTransport {
     if (this.#revocation.signal.aborted) abortFromRevocation();
     try {
       this.#assertAuthority();
-      for await (const event of this.options.delegate.stream(request, operation.signal)) {
+      for await (const event of this.options.delegate.stream(request, operation.signal, onSetup)) {
         operation.signal.throwIfAborted();
         this.#assertAuthority();
         yield event;
@@ -817,7 +947,7 @@ function cloudTransport(
   provider: InferenceProviderDescriptor,
   options: BrowserCloudTransportOptions,
 ): CloudCatalogTransport {
-  if (provider.transportBoundary !== "provider-tls") {
+  if (provider !== LOOPBACK_PROXY && provider.transportBoundary !== "provider-tls") {
     throw new Error(`${provider.label} has no browser-cloud transport.`);
   }
   switch (provider.protocol) {
@@ -989,6 +1119,7 @@ function snapshotProviderDescriptor(
   const label = raw.label;
   const protocol = raw.protocol;
   const transportBoundary = raw.transportBoundary;
+  const contentEncryption = raw.contentEncryption;
   const baseUrl = raw.baseUrl;
   const modelsUrl = raw.modelsUrl;
   const rawOauth = raw.oauth;
@@ -1010,6 +1141,7 @@ function snapshotProviderDescriptor(
     label,
     protocol,
     transportBoundary,
+    ...(contentEncryption !== undefined ? { contentEncryption } : {}),
     baseUrl,
     ...(modelsUrl === undefined ? {} : { modelsUrl }),
     oauth: snapshotProviderOauth(rawOauth),
@@ -1109,6 +1241,9 @@ function snapshotAuthMethod(raw: InferenceAuthMethod): InferenceAuthMethod {
       review: { id: reviewId, reviewedAt, sourceUrl },
     };
   }
+  if (kind === "oauth-loopback-pkce") {
+    return { ...raw, scopes: Array.from(raw.scopes) };
+  }
   if (kind === "local-none") {
     return {
       id,
@@ -1129,6 +1264,7 @@ function providerSemantics(provider: InferenceProviderDescriptor): string {
     id: provider.id,
     protocol: provider.protocol,
     transportBoundary: provider.transportBoundary,
+    contentEncryption: provider.contentEncryption,
     baseUrl: provider.baseUrl,
     modelsUrl: provider.modelsUrl,
     oauth: provider.oauth,

@@ -12,12 +12,28 @@ const DATABASE = "airship-local-device-keyring-v1";
 const DATABASE_VERSION = 1;
 const STORE = "workspace-keys";
 
-export type PersistedWorkspaceKeyRecord = Readonly<{
+type BrowserKeyRecord = Readonly<{
   version: 1;
   partition: string;
   handle: CryptoKey;
   createdAt: string;
 }>;
+
+// One slot per destination. A local passkey *replaces* the browser handle in
+// one transaction: retaining both would let automatic boot skip verification.
+// The Drive slot is outside the permitted local partition grammar.
+export const DRIVE_PASSKEY_SLOT = "!google-drive";
+export type PasskeyRecord = Readonly<{
+  version: 2;
+  partition: string;
+  createdAt: string;
+  target: string;
+  credentialId: string;
+  salt: string;
+  nonce: string;
+  ciphertext: string;
+}>;
+export type PersistedWorkspaceKeyRecord = BrowserKeyRecord | PasskeyRecord;
 
 export interface LocalDeviceKeyHandleStore {
   load(partition: string): Promise<PersistedWorkspaceKeyRecord | undefined>;
@@ -25,6 +41,7 @@ export interface LocalDeviceKeyHandleStore {
     | Readonly<{ created: true }>
     | Readonly<{ created: false; record: PersistedWorkspaceKeyRecord }>
   >;
+  installPasskey(record: PasskeyRecord, prior: PersistedWorkspaceKeyRecord | undefined): Promise<void>;
   close(): void;
 }
 
@@ -34,7 +51,7 @@ export type LocalDeviceWorkspaceKey = Readonly<{
   vaultDisposition: "open-existing";
   /** Whether this call installed the browser-profile handle. */
   created: boolean;
-  custody: "origin-private-non-extractable";
+  custody: "origin-private-non-extractable" | "passkey";
 }>;
 
 export type LocalDeviceWorkspaceKeyEnrollment = Readonly<{
@@ -73,11 +90,38 @@ export async function openLocalDeviceWorkspaceKey(args: Readonly<{
   partition: string;
   store?: LocalDeviceKeyHandleStore;
 }>): Promise<LocalDeviceWorkspaceKey | undefined> {
-  const partition = localKeyPartition(args.partition);
-  return withKeyStore(args.store, async (store) => {
-    const existing = await store.load(partition);
-    return existing ? reopened(existing, false) : undefined;
-  });
+  const result = await openLocalDeviceWorkspaceKeyForReturn(args);
+  return result === "locked" ? undefined : result;
+}
+
+/** A locked journal is not an empty journal. Read custody once for boot. */
+export async function openLocalDeviceWorkspaceKeyForReturn(args: Readonly<{
+  partition: string;
+  store?: LocalDeviceKeyHandleStore;
+}>): Promise<LocalDeviceWorkspaceKey | "locked" | undefined> {
+  const existing = await loadPasskeySlot(localKeyPartition(args.partition), args.store);
+  if (!existing) return undefined;
+  return existing.version === 1 ? reopened(existing, false) : "locked";
+}
+
+export async function loadPasskeySlot(
+  partition: string,
+  store?: LocalDeviceKeyHandleStore,
+): Promise<PersistedWorkspaceKeyRecord | undefined> {
+  const slot = partition === DRIVE_PASSKEY_SLOT ? partition : localKeyPartition(partition);
+  return withKeyStore(store, (keyring) => keyring.load(slot));
+}
+
+export async function hasLocalDevicePasskey(partition: string): Promise<boolean> {
+  return (await loadPasskeySlot(localKeyPartition(partition)))?.version === 2;
+}
+
+export async function installPasskey(
+  record: PasskeyRecord,
+  prior: PersistedWorkspaceKeyRecord | undefined,
+  store?: LocalDeviceKeyHandleStore,
+): Promise<void> {
+  await withKeyStore(store, (keyring) => keyring.installPasskey(record, prior));
 }
 
 /**
@@ -152,6 +196,7 @@ export async function prepareLocalDeviceWorkspaceKeyEnrollment(args: Readonly<{
               custody: "origin-private-non-extractable",
             });
           }
+          if (result.record.version === 2) throw new Error("Another tab enrolled a passkey. Unlock the existing Vault.");
           const winner = reopened(result.record, false);
           if (!await equivalentWorkspaceKeys(key, winner.key, partition)) {
             throw new Error("Another workspace key was enrolled for this local device Vault.");
@@ -212,11 +257,28 @@ export async function importLocalDeviceWorkspaceRecoveryKey(args: Readonly<{
       custody: "origin-private-non-extractable",
     });
   }
+  // Recovery authenticated the authority above. Open for this page only:
+  // never reinstall an unattended auto-open handle over a passkey.
+  if (result.record.version === 2) return passkeyWorkspaceKey(key);
   const winner = reopened(result.record, false);
   if (!await equivalentWorkspaceKeys(key, winner.key, partition)) {
     throw new Error("The authenticated recovery key conflicts with this browser profile's enrolled key.");
   }
   return winner;
+}
+
+export function passkeyWorkspaceKey(key: WorkspaceRootKey): LocalDeviceWorkspaceKey {
+  return Object.freeze({ key, vaultDisposition: "open-existing", created: false, custody: "passkey" });
+}
+
+function requireUnchangedSlot(
+  prior: PersistedWorkspaceKeyRecord | undefined,
+  current: PersistedWorkspaceKeyRecord | undefined,
+): void {
+  if (current?.version !== prior?.version || current?.createdAt !== prior?.createdAt
+    || (current?.version === 2 && prior?.version === 2 && current.credentialId !== prior.credentialId)) {
+    throw new Error("Another tab changed this Vault’s unlock method. Reopen the Vault and try again.");
+  }
 }
 
 export class MemoryLocalDeviceKeyHandleStore implements LocalDeviceKeyHandleStore {
@@ -231,6 +293,11 @@ export class MemoryLocalDeviceKeyHandleStore implements LocalDeviceKeyHandleStor
     if (existing) return Object.freeze({ created: false as const, record: existing });
     this.records.set(record.partition, record);
     return Object.freeze({ created: true as const });
+  }
+
+  async installPasskey(record: PasskeyRecord, prior: PersistedWorkspaceKeyRecord | undefined) {
+    requireUnchangedSlot(prior, this.records.get(record.partition));
+    this.records.set(record.partition, record);
   }
 
   close(): void {}
@@ -280,6 +347,15 @@ class IndexedDbLocalDeviceKeyHandleStore implements LocalDeviceKeyHandleStore {
     return Object.freeze({ created: true });
   }
 
+  async installPasskey(record: PasskeyRecord, prior: PersistedWorkspaceKeyRecord | undefined) {
+    const transaction = this.database.transaction(STORE, "readwrite");
+    const store = transaction.objectStore(STORE);
+    const current = await idbRequest<unknown>(store.get(record.partition));
+    requireUnchangedSlot(prior, current === undefined ? undefined : keyRecord(current, record.partition));
+    store.put(record);
+    await idbTransaction(transaction);
+  }
+
   close(): void {
     this.database.close();
   }
@@ -297,7 +373,7 @@ async function initializeLocalAuthority(
   opened.store.close();
 }
 
-async function authenticateLocalAuthority(
+export async function authenticateLocalAuthority(
   key: WorkspaceRootKey,
   partition: string,
 ): Promise<void> {
@@ -309,7 +385,7 @@ async function authenticateLocalAuthority(
   opened.store.close();
 }
 
-function reopened(record: PersistedWorkspaceKeyRecord, created: boolean): LocalDeviceWorkspaceKey {
+function reopened(record: BrowserKeyRecord, created: boolean): LocalDeviceWorkspaceKey {
   return Object.freeze({
     key: WorkspaceRootKey.fromPersistedHandle(record.handle),
     vaultDisposition: "open-existing",
@@ -323,6 +399,11 @@ function keyRecord(value: unknown, expectedPartition: string): PersistedWorkspac
     throw new Error("Persisted workspace key record is malformed.");
   }
   const candidate = value as Partial<PersistedWorkspaceKeyRecord>;
+  if (candidate.version === 2 && candidate.partition === expectedPartition) {
+    // Defer envelope checks to explicit unlock. Even if the wrapper is
+    // damaged, it must still block automatic boot and allow manual recovery.
+    return candidate as PasskeyRecord;
+  }
   if (
     candidate.version !== 1 ||
     candidate.partition !== expectedPartition ||

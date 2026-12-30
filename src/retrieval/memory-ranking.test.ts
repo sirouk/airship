@@ -9,7 +9,7 @@ import { allowAllForTests, ToolRegistry } from "../tools/registry";
 import { MemoryWorkspace } from "../workspace/memory";
 import { ClientContextRuntime } from "./client-context-runtime";
 import { FederatedTurnContextProvider } from "./federated-turn-context";
-import { rankProfileMemories } from "./memory-ranking";
+import { rankProfileMemories, rankScopedMemories } from "./memory-ranking";
 
 const RECORDS = [
   memory("m-1", "The turbine pressure limit is 42 bar.", "turn:pressure-review", 1),
@@ -26,6 +26,25 @@ const LONG_QUESTION = "Before I write up the maintenance plan for next quarter, 
 const TWO_RECORD_QUESTION = "Remind me of the turbine pressure limit in bar before I file the maintenance plan, and whether the deployment schedule changed.";
 
 describe("profile memory ranking", () => {
+  it("uses the real semantic posture for wordless hits, caches unchanged rows, and does not accept hash collisions", async () => {
+    const batches: string[][] = [];
+    const runtime = new ClientContextRuntime(new MemoryWorkspace(), { embeddings: {
+      id: "local-model", dimensions: 2, posture: "local-semantic",
+      async embed(texts) {
+        batches.push(texts);
+        return texts.map((text) => new Float32Array(/generator|turbine/u.test(text) ? [1, 0] : [0, 1]));
+      },
+    } });
+    const signal = new AbortController().signal;
+    const search = () => rankScopedMemories(RECORDS, "generator", signal, runtime);
+    expect((await search()).ranked.map((item) => item.record.id)).toEqual(["m-1"]);
+    expect((await search()).embedding?.provider).toBe("local-model");
+    expect(batches.map((batch) => batch.length)).toEqual([1, 3, 1]);
+    const bootstrap = new ClientContextRuntime(new MemoryWorkspace());
+    expect((await rankScopedMemories(RECORDS, "generator", signal, bootstrap)).ranked).toEqual([]);
+    await expect(rankScopedMemories(RECORDS, "generator", AbortSignal.abort(), runtime)).rejects.toThrow();
+  });
+
   it("recalls a distinctive term from a long question, not just from a one-word query", () => {
     const short = rankProfileMemories(RECORDS, "turbine");
     expect(short[0]?.record.id).toBe("m-1");

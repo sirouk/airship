@@ -1,3 +1,27 @@
+.nodecode-activity {
+  margin: var(--sp-2) 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-caption);
+  overflow-wrap: anywhere;
+}
+.nodecode-activity li {
+  position: relative;
+  margin-left: 7px;
+  border-left: 1px solid var(--line-strong);
+  padding: var(--sp-1) var(--sp-3);
+}
+.nodecode-activity li::before {
+  position: absolute;
+  content: "";
+  left: -4px;
+  top: 1em;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.nodecode-activity small { display: block; color: var(--ink-muted); font: var(--fs-caption)/1.55 var(--font-body); }
 .markdown { min-width: 0; color: var(--ink); font: var(--fs-body)/var(--lh-body) var(--font-body); overflow-wrap: anywhere; }
 .markdown > :first-child { margin-top: 0; }
 .markdown > :last-child { margin-bottom: 0; }
@@ -45,7 +69,10 @@
 .markdown th { color: var(--ink-muted); background: var(--surface-soft); }
 /* One strip, one border, one background: a run of tool steps is one object in
    the message, and the rows inside it are dividers rather than cards. */
-.op-strip { overflow: clip; border: 1px solid var(--line-control); border-radius: var(--radius-control); background: color-mix(in srgb, var(--surface-soft) 91%, transparent); }
+.op-strip { overflow: clip; border-left: 2px solid var(--line-strong); background: none; }
+.op-strip[data-active="true"] { border-color: color-mix(in srgb, var(--accent) 46%, var(--line)); }
+.op-strip__header, .op__summary:hover { background: var(--surface-soft); }
+.op-strip__fold[open] > summary { border-bottom: 1px solid var(--line); }
 .op-strip__fold { border: 0; }
 .op-strip__header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-2); align-items: center; min-height: 32px; margin: 0; padding: 0 var(--sp-2); color: var(--ink-muted); font: var(--fs-micro)/1.4 var(--font-mono); list-style: none; }
 summary.op-strip__header { cursor: pointer; }
@@ -61,7 +88,7 @@ summary.op-strip__header::-webkit-details-marker { display: none; }
 
 /* Steps one provider message issued together read as one bracketed batch. */
 .op-group[data-parallel="true"] { box-shadow: inset 2px 0 0 var(--line-control); }
-.op-group + .op-group, .op-group > .op + .op { border-top: 1px solid var(--line); }
+.op-group + .op-group, .op-group > .op + .op { margin-top: 2px; }
 
 .op { border: 0; border-radius: 0; background: none; }
 /* Five columns at a constant height: the status mark, word and digests change in

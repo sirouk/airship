@@ -17,21 +17,22 @@ describe("provider-neutral product coherence", () => {
     expect(boundary).toContain('case "loopback-local": return "This machine · loopback"');
     expect(app).toContain('import { providerBoundaryLabel } from "../inference/transport-boundary-label"');
     expect(connections).toContain('import { providerBoundaryLabel } from "../inference/transport-boundary-label"');
-    expect(app).toContain("providerBoundaryLabel(route.pin.provider.transportBoundary)");
+    expect(app).toContain("providerBoundaryLabel(activeExternalConnection.pin.provider.transportBoundary)");
     expect(connections).toContain("providerBoundaryLabel(entry.provider.transportBoundary)");
   });
 
   it("offers official, API-key, and local providers through one connection surface", () => {
     expect(connections).toContain("browserInferenceFabric");
     expect(connections).toContain("Cloud providers");
-    expect(connections).toContain("API-key methods");
+    expect(connections).toContain("Configure cloud API keys");
+    expect(connections).toContain("Continue with ChatGPT");
     expect(connections).toContain("Local model servers");
     expect(connections).toContain("onActivate(route");
     expect(connections).not.toMatch(/strict-proof|attestation|confidential-authority/iu);
   });
 
-  it("profiles govern concrete runtime and workspace boundaries, not proof floors", () => {
-    const manager = app.slice(app.indexOf("function ProfileManagerView({"));
+  it("profiles govern concrete runtime and workspace boundaries, not proof floors", async () => {
+    const manager = await readFile(new URL("./profile-manager-view.tsx", import.meta.url), "utf8");
     for (const field of [
       "workspaceBinding",
       "memoryScope",
@@ -47,7 +48,7 @@ ${profileDomain}`).toContain(field);
   });
 
   it("presents receipts as operable local run metadata without upgraded claims", () => {
-    const card = app.slice(app.indexOf("function MessageCard("), app.indexOf("function ProfileManagerView({"));
+    const card = app.slice(app.indexOf("function MessageCard("), app.indexOf("function RouteBar("));
     expect(app).toContain('import { DeferredRunDetails } from "./chat/deferred-run-details"');
     expect(card).toContain("message.receipt ? <DeferredRunDetails receipt={message.receipt} /> : null");
     expect(deferredRunDetails).toContain(
@@ -64,7 +65,9 @@ ${profileDomain}`).toContain(field);
     expect(runDetails).toContain("Authenticity not proven");
     expect(runDetails).not.toContain('role="note"');
     expect(runDetails).not.toContain("title={");
-    expect(runDetails).not.toMatch(/attestation|navigate|proof|verdict|sealed/iu);
+    expect(runDetails).toContain("Not a signed conversation");
+    expect(runDetails).toContain("receipt.endpointCheck?.gpuSignatures");
+    expect(runDetails).not.toMatch(/conversation verified|attestation passed|proof of payment/iu);
   });
 
   it("keeps one global Providers destination and no retired trust route", () => {

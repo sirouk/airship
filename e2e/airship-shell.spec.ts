@@ -63,9 +63,7 @@ async function setActiveProfileApproval(page: Page, option: "Ask First" | "Auto 
 
 test("desktop shell navigates real routes and presents a coherent session header", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "desktop shell contract");
-  /* The journal chip's typed id is telemetry: at the minimal house rung the
-     chip renders only its glyph and keeps the id on its accessible name and
-     tooltip, so the header this contract reads mounts at Balanced. */
+  // Balanced shows the journal ID as text; Minimal keeps it in the tooltip.
   await setProfilePresentationDensity(page, "Balanced");
   await openReadyApp(page);
 
@@ -76,7 +74,7 @@ test("desktop shell navigates real routes and presents a coherent session header
   // profile mark's accessible name now, which is *more* reachable than a
   // decorative eyebrow was — a screen reader hears it as part of the H1.
   await expect(page.getByRole("heading", { level: 1 }))
-    .toHaveAccessibleName(/Active session · General profile/u);
+    .toHaveAccessibleName(/Active session · Echo profile/u);
   await expect(page.locator(".session-bar__title")).not.toHaveText("");
   // `Ready` and the session id were two separate 11px strings in a meta row.
   // Both survive: the lifecycle in the session-status popover, the id on the
@@ -214,9 +212,9 @@ test("rapid duplicate local-command clicks admit only one slash action", async (
 
   const matchingCommands = page.getByRole("article", { name: "Your message" }).filter({ hasText: prompt });
   await expect(matchingCommands).toHaveCount(1);
-  // The initial assistant row plus exactly one local result proves one action,
-  // without pinning the transient footer wording used during projection.
-  await expect(page.getByRole("article", { name: "Airship message" })).toHaveCount(2);
+  // Count actual help results, independently of the first-run greeting.
+  const help = page.getByRole("article", { name: "Airship message" }).filter({ hasText: "/search-memory" });
+  await expect(help).toHaveCount(1);
 });
 
 test("desktop navigation exposes profile tabs and Setup destinations with one active page", async ({ page }, testInfo) => {
@@ -354,7 +352,7 @@ test("route form menus use the styled accessible listbox contract", async ({ pag
   const profileList = page.getByRole("listbox", { name: "Preview profile resolution" });
   const alternateProfile = profileList.locator("[role='option'][aria-selected='false']");
   await alternateProfile.first().click();
-  await expect(profile).not.toContainText("General");
+  await expect(profile).not.toContainText("Echo");
 
   if (mobile) {
     await primary.getByRole("button", { name: "More", exact: true }).click();
@@ -510,7 +508,8 @@ test("profile-owned approval policy clearly switches new pinned conversations", 
   });
   await openReadyApp(page);
 
-  await expect(page.locator(".composer-tools")).toContainText("Ask First");
+  await expect(page.locator(".composer-tools")).toContainText("Auto Approve");
+  await setActiveProfileApproval(page, "Ask First");
   await page.getByRole("combobox", { name: "Message Airship" }).fill("/write approvals/ask.txt pending");
   await page.getByRole("button", { name: "Send message" }).click();
   const askDecision = page.getByRole("dialog", { name: /Allow write_file once/ });
@@ -571,14 +570,14 @@ test("the composer changes approval policy in place on the conversation being re
   const conversationUrl = page.url();
 
   const picker = page.getByRole("button", { name: "Conversation approval policy" });
-  await expect(picker).toContainText("Ask First");
+  await expect(picker).toContainText("Auto Approve");
   await picker.focus();
   await picker.press("ArrowDown");
   await page
     .getByRole("listbox", { name: "Conversation approval policy" })
-    .getByRole("option", { name: "Auto Approve", exact: true })
+    .getByRole("option", { name: "Ask First", exact: true })
     .click();
-  await expect(picker).toContainText("Auto Approve");
+  await expect(picker).toContainText("Ask First");
   // In place, on the thread being read: the address and the conversation do
   // not move, and the sentence explains the exact scope of what changed.
   expect(page.url()).toBe(conversationUrl);
@@ -586,22 +585,22 @@ test("the composer changes approval policy in place on the conversation being re
      twin both exist in the DOM at every width and hold the same text, so the
      check is about one visible carrier — the topbar's comes first in DOM
      order at this width. */
-  await expect(page.locator(".runtime-line__text").filter({ hasText: /Approval policy changed to Auto Approve for this conversation/u }).first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator(".runtime-line__text").filter({ hasText: /Approval policy changed to Ask First for this conversation/u }).first()).toBeVisible({ timeout: 15_000 });
 });
 
 test("desktop profile menu restores each profile's conversation cockpit", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "desktop profile contract");
   await openReadyApp(page);
   const profile = page.locator(".sidebar .profile-menu").getByRole("button", { name: "Agent profile" });
-  await expect(profile).toContainText("General");
+  await expect(profile).toContainText("Echo");
   const generalUrl = page.url();
   await profile.click();
   const listbox = page.getByRole("listbox", { name: "Agent profile" });
   await expect(listbox).toBeVisible();
-  await listbox.getByRole("option", { name: /Research/ }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(/Research profile/u);
-  await expect(page.locator(".session-bar__title")).toContainText("Research");
-  await expect(profile).toContainText("Research");
+  await listbox.getByRole("option", { name: "Trace", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(/Trace profile/u);
+  await expect(page.locator(".session-bar__title")).toContainText("Trace");
+  await expect(profile).toContainText("Trace");
   await expect(listbox).toBeHidden();
 
   const researchUrl = page.url();
@@ -613,13 +612,13 @@ test("desktop profile menu restores each profile's conversation cockpit", async 
   await expect(page.locator(".session-bar__title")).toHaveText("Research cockpit checkpoint");
 
   await profile.click();
-  await listbox.getByRole("option", { name: /General/ }).click();
+  await listbox.getByRole("option", { name: "Echo", exact: true }).click();
   await expect(page).toHaveURL(generalUrl);
-  await expect(profile).toContainText("General");
+  await expect(profile).toContainText("Echo");
 
   await profile.click();
-  await listbox.getByRole("option", { name: /Research/ }).click();
-  await expect(profile).toContainText("Research");
+  await listbox.getByRole("option", { name: "Trace", exact: true }).click();
+  await expect(profile).toContainText("Trace");
   await expect(page).toHaveURL(researchUrl);
   await expect(page.locator(".session-bar__title")).toHaveText("Research cockpit checkpoint");
   await page.screenshot({ path: testInfo.outputPath("profile-switched.png"), fullPage: true });
@@ -720,8 +719,8 @@ test("mobile session controls stay within the header and profile switching remai
 
   const profile = page.locator(".compact-profile-menu").getByRole("button", { name: "Agent profile" });
   await profile.click();
-  await page.getByRole("listbox", { name: "Agent profile" }).getByRole("option", { name: /Developer/ }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(/Developer profile/u);
-  await expect(profile.locator(".profile-monogram")).toHaveText("DE");
+  await page.getByRole("listbox", { name: "Agent profile" }).getByRole("option", { name: "Forge", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(/Forge profile/u);
+  await expect(profile.locator(".profile-monogram")).toHaveText("FO");
   await page.screenshot({ path: testInfo.outputPath("mobile-header-profile.png"), fullPage: true });
 });

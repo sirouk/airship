@@ -285,6 +285,11 @@ describe("the one anchored disclosure", () => {
     // And the same movement may not rewrite what asked for an open panel: a
     // commitment stays a commitment until it is dismissed.
     const enter = source.slice(source.indexOf("onPointerEnter={"), source.indexOf("onPointerLeave={"));
+    expect(enter).toContain("!hoverIntentArmed.current");
+    expect(enter).toContain("priorTarget instanceof Node && !priorTarget.isConnected");
+    expect(source).toContain('hostRef.current?.matches(":hover")');
+    const leave = source.slice(source.indexOf("onPointerLeave={"), source.indexOf("<button", source.indexOf("onPointerLeave={")));
+    expect(leave).toContain("hoverIntentArmed.current = true");
     expect(enter).toContain("if (!openRef.current) setOpenIntent(\"hover\");");
     expect(source).toContain('setOpenIntent("commit");');
     expect(source).toContain("data-intent={openIntent}");
@@ -438,6 +443,18 @@ describe("the one anchored disclosure", () => {
     // from there, and announcing the way out before the content is backwards.
     expect(sheet).not.toContain("popover__done");
     expect(source).toContain("tabIndex={-1}");
+  });
+
+  it("installs open-panel dismissal before the panel can paint", () => {
+    /* Escape may arrive in the first frame after activation. A passive effect
+       would leave that key with no listener and then paint an undismissed sheet. */
+    const source = readFileSync(new URL("./popover.tsx", import.meta.url), "utf8");
+    const openEffect = source.slice(
+      source.indexOf("useLayoutEffect(() => {"),
+      source.indexOf("}, [open, width]);") + "}, [open, width]);".length,
+    );
+    expect(openEffect).toContain('document.addEventListener("keydown", onKeyDown, true)');
+    expect(openEffect).toContain("modeRef.current = next.mode");
   });
 
   it("reads the mode from a ref, so the first open of a sheet is not judged as an anchor", () => {

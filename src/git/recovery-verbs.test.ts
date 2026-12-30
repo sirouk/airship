@@ -207,6 +207,27 @@ describe("browser Git merge", () => {
 });
 
 describe("browser Git restore and reset", () => {
+  it("can discard after a terminal checkpoint without weakening file or Git revision checks", async () => {
+    const path = "docs/architecture.md";
+    const { client, workspace } = await seeded({ [path]: "original\n" });
+    await write(client, path, "saved\n");
+    const request = { repositoryId, worktreeId, paths: [path], source: "head" as const,
+      expectedWorktreeVersion: await version(client) };
+    const terminal = "/workspace/.airship/terminal/sessions.v1.json";
+    await workspace.write(terminal, "checkpoint");
+    expect((await client.restore(request, signal)).worktree?.status).toEqual([]);
+    expect((await workspace.read("/workspace/" + path))?.content).toBe("original\n");
+    expect((await workspace.read(terminal))?.content).toBe("checkpoint");
+    await write(client, path, "new edit\n");
+    request.expectedWorktreeVersion = await version(client);
+    await write(client, path, "keep this\n");
+    await expect(client.restore(request, signal)).rejects.toMatchObject({ code: "version-conflict" });
+    expect((await workspace.read("/workspace/" + path))?.content).toBe("keep this\n");
+    request.expectedWorktreeVersion = await version(client);
+    await client.stage({ repositoryId, worktreeId, paths: [path], expectedWorktreeVersion: request.expectedWorktreeVersion }, signal);
+    await expect(client.restore(request, signal)).rejects.toMatchObject({ code: "version-conflict" });
+  });
+
   it("discards a worktree edit back to the staged bytes", async () => {
     const { client, workspace } = await seeded({ "README.md": "committed\n" });
     await write(client, "README.md", "staged\n");

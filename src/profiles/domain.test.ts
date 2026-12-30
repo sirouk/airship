@@ -149,6 +149,17 @@ describe("profile domain", () => {
     expect(digested).not.toContain("memoryScope: silo.memoryScope,");
   });
 
+  it("defaults fresh profiles to Auto Approve without replacing explicit approval choices", async () => {
+    const theme = await createThemeManifest(themeDraft(colors));
+    const draft = profileDraft(theme, {});
+    const fresh = await createProfileRevision(draft);
+    expect(fresh.approvalMode).toBe("auto-approve");
+    for (const approvalMode of ["ask-first", "full-access"] as const) {
+      const chosen = await createProfileRevision({ ...draft, approvalMode });
+      expect((await validateProfileRevision(chosen)).approvalMode).toBe(approvalMode);
+    }
+  });
+
   it("resolves legacy v1 profiles with explicit safe silo defaults without changing their digest", async () => {
     const theme = await createThemeManifest(themeDraft(colors));
     const payload = {
@@ -170,6 +181,8 @@ describe("profile domain", () => {
     const pin = await resolveProfileForSession({ profile: legacy, theme, skills: [], globalSkills: {} });
     expect(pin.version).toBe(2);
     expect(pin.approvalMode).toBe("ask-first");
+    const revised = await createProfileRevision({ ...profileDraft(theme, {}), parentRevision: legacy.revision });
+    expect(revised.approvalMode).toBe("ask-first");
   });
 
   it("applies inherit/on/off precedence and produces deterministic session pins", async () => {
@@ -225,7 +238,7 @@ describe("profile domain", () => {
     expect(left.resolvedSkillDigests).toEqual([review.digest, research.digest]);
     expect(left.systemPrompt).toBe(
       `${AIRSHIP_CORE_CHARTER}\n\n` +
-      "[Airship profile]\nBe careful and useful.\n\n" +
+      "[Airship profile]\nYour name is \"Investigator\".\nBe careful and useful.\n\n" +
       "[Airship skill: review]\nReview claims and surface concrete failure modes.\n\n" +
       "[Airship skill: research]\nFind primary evidence and distinguish inference from fact.",
     );
@@ -373,7 +386,7 @@ describe("profile domain", () => {
     ]);
     expect(pin.resolvedSkillDigests).toEqual([]);
     expect(pin.systemPrompt).toBe(
-      `${AIRSHIP_CORE_CHARTER}\n\n[Airship profile]\nBe careful and useful.`,
+      `${AIRSHIP_CORE_CHARTER}\n\n[Airship profile]\nYour name is "Investigator".\nBe careful and useful.`,
     );
   });
 

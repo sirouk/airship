@@ -9,9 +9,14 @@ import {
 import type { InferenceModelDescriptor } from "../inference/providers";
 import {
   capabilityStripPlaceholder,
+  connectionHealthLabel,
   customProviderErrorRoute,
+  filterProviderModels,
+  gatewaySetupError,
+  localPlanLink,
   modelOptionDescription,
   providerBoundaryLabel,
+  providerChatHost,
   providerConnectionCountLabel,
   providerFabricReconnectIntent,
   safeProviderErrorMessage,
@@ -27,6 +32,14 @@ const customProviderCardSource = source.slice(
 );
 
 describe("provider connection presentation", () => {
+  it("offers the numeric sign-in host only at the local root, never carrying query or fragment data", () => {
+    expect(localPlanLink("http://localhost:4173", "/", "/")).toBe("http://127.0.0.1:4173/#connection");
+    expect(localPlanLink("http://localhost:4173", "/nested/", "/")).toBeUndefined();
+    expect(localPlanLink("http://localhost:4173", "/", "/nested/")).toBeUndefined();
+    expect(localPlanLink("http://127.0.0.1:4173", "/", "/")).toBeUndefined();
+    expect(localPlanLink("https://example.org", "/", "/")).toBeUndefined();
+  });
+
   it("handles Chutes through the same provider-fabric return path as other providers", () => {
     const intent = {
       providerId: "chutes",
@@ -44,10 +57,34 @@ describe("provider connection presentation", () => {
     });
   });
 
+  it("distinguishes Chutes check time from per-request encryption and Venice's per-request report", () => {
+    expect(source).toContain("Each request uses a new lease and is encrypted separately.");
+    expect(source).toContain("up to 2 minutes from the challenge");
+    expect(source).toContain("<dt>Checked at</dt><dd><time dateTime={evidence.checkedAt}>");
+    expect(source).not.toMatch(/Fresh quote|requires a fresh Intel TDX quote/iu);
+    expect(source).toContain("Each request requires a fresh Intel TDX report.");
+  });
+
   it("pluralizes the connected count without ambiguous shorthand", () => {
     expect(providerConnectionCountLabel(0)).toBe("0 connections");
     expect(providerConnectionCountLabel(1)).toBe("1 connection");
     expect(providerConnectionCountLabel(3)).toBe("3 connections");
+  });
+
+  it("labels gateway forwarding and distinguishes an unavailable gateway from a refused key", () => {
+    expect(providerBoundaryLabel("loopback-proxy")).toBe("Local gateway · may forward remotely");
+    expect(gatewaySetupError(Object.assign(new Error(), { code: "network-or-cors" }))).toContain("8317");
+    expect(gatewaySetupError(Object.assign(new Error(), { status: 401 }))).toContain("gateway key");
+  });
+
+  it("filters model names and only capabilities supported by the current catalog", () => {
+    const first = fixtureModel({ "image-input": { state: "supported", source: "provider-directory" } }, "first");
+    const second = fixtureModel({ "image-input": { state: "unknown", source: "provider-directory" } }, "second");
+    const roster = [first, second];
+    expect(filterProviderModels(roster, "  ")).toBe(roster);
+    expect(filterProviderModels(roster, "  Vision   FIRST ")).toEqual([first]);
+    expect(filterProviderModels(roster, "vision second")).toEqual([]);
+    expect(filterProviderModels(roster, "SeCo")).toEqual([second]);
   });
 
   it("shows only capabilities carrying supported source evidence", () => {
@@ -166,10 +203,18 @@ describe("provider connection presentation", () => {
 });
 
 describe("provider connection component contract", () => {
+  it("distinguishes a connection from model readiness and shows where chat goes", () => {
+    expect(connectionHealthLabel("ready")).toBe("Connected");
+    expect(connectionHealthLabel("expired")).toBe("Expired");
+    expect(providerChatHost({ baseUrl: "http://127.0.0.1:11434/v1/" })).toBe("127.0.0.1:11434");
+    expect(providerChatHost({ baseUrl: "https://api.venice.ai/api/v1/", contentEncryption: "venice-e2ee-v1" })).toBe("api.venice.ai");
+    expect(providerChatHost({ baseUrl: "https://llm.chutes.ai/v1/", contentEncryption: "chutes-e2ee-v1" })).toBe("api.chutes.ai");
+  });
+
   it("keeps API keys DOM-only and clears them only after a successful connection", () => {
     expect(source).toContain("keyInput.current?.value");
     expect(source).toContain('keyInput.current.value = ""');
-    expect(source).toContain("onConnect(key).then((succeeded)");
+    expect(source).toContain("onConnect(key, textOnly).then((succeeded)");
     expect(source).toContain("if (!succeeded)");
     expect(source.indexOf("if (!succeeded)")).toBeLessThan(source.indexOf('keyInput.current.value = ""'));
     expect(source).not.toMatch(/const \[apiKey,\s*setApiKey\]/u);
@@ -226,14 +271,16 @@ describe("provider connection component contract", () => {
 
   it("derives the API-key warning from the provider registry without advertising a dead OAuth path", () => {
     expect(source).toContain("apiKeyMethod.warning");
-    expect(source).not.toContain("provider.oauth.detail");
+    expect(source).toContain("provider.oauth.detail");
     expect(source).not.toContain('provider.oauth.state === "configured-public-pkce"');
     expect(source).not.toContain("const CLOUD =");
   });
 
-  it("states the only sign-in path this build actually wires", () => {
+  it("offers a separate loopback account path without suggesting an API key uses plan credits", () => {
     expect(source).toContain("Why a page-memory API key?");
-    expect(source).toContain("No account sign-in flow is wired into this build for {provider.label}.");
+    expect(source).toContain("supportsChatGPTPlan(location.origin, import.meta.env.BASE_URL)");
+    expect(source).toContain("Continue with ChatGPT");
+    expect(source).toContain("API billing is separate.");
     expect(source).toContain("keeps it only in this page, and sends it directly to the provider when needed");
     expect(source).not.toContain("reviewed public-PKCE client");
     expect(source).not.toContain("connectOAuth");
@@ -269,7 +316,7 @@ describe("provider connection component contract", () => {
     expect(source).toContain("providerReconnectDisposition(reconnectIntent, entry)");
     expect(source).toContain('reconnectDisposition === "exact"');
     expect(source).toContain('reconnectDisposition !== "exact"');
-    expect(source).toContain("disabled={disabled || reconnectDisposition !== undefined || entry.models.length === 0}");
+    expect(source).toContain("disabled={disabled || reconnectDisposition !== undefined || visibleModels.length === 0}");
     expect(source).toContain("Exact connection no longer held");
     expect(source).toContain("onClick={onAbandonReconnect}");
     expect(source).toContain("Abandon return request");

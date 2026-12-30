@@ -20,7 +20,8 @@ export default defineConfig({
     // directory. Parallel release builds may replace `dist/` with a bundle
     // compiled under different provider configuration while this two-device
     // acceptance run is still active.
-    command: `VITE_GOOGLE_CLIENT_ID=${GOOGLE_DRIVE_TEST_CLIENT_ID} npm exec -- vite --host 127.0.0.1 --port 4187 --strictPort`,
+    command: "node scripts/google-drive-test-server.mjs",
+    env: { VITE_GOOGLE_CLIENT_ID: GOOGLE_DRIVE_TEST_CLIENT_ID, VITE_AIRSHIP_DEFAULT_VAULT_PROVIDER: "google-drive" },
     url: "http://127.0.0.1:4187",
     reuseExistingServer: false,
     timeout: 30_000,

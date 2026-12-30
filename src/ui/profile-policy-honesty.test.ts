@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
 const app = await readFile(new URL("./app.tsx", import.meta.url), "utf8");
+const managerBody = await readFile(new URL("./profile-manager-view.tsx", import.meta.url), "utf8");
 
 /*
  * Approval-policy change settled on one truth: the policy is a durable event
@@ -26,7 +27,7 @@ describe("policy activation failure honesty", () => {
     // The refusal sentence exists and is conversation-scoped: same thread,
     // no catalog revision, no session minted, no half-truth about defaults.
     expect(approvalBody).toContain("The approval policy could not be changed for this conversation.");
-    expect(approvalBody).toContain("journal.setSessionApprovalMode(visibleSessionId, nextMode)");
+    expect(approvalBody).toContain("journal.setSessionApprovalMode(visibleSessionId, nextMode, signal)");
     expect(approvalBody).not.toContain("defaultCommitted");
     expect(approvalBody).not.toContain("createProfileSession");
     expect(approvalBody).not.toContain("replaceProfile(current, revisedProfile)");
@@ -50,22 +51,18 @@ describe("policy activation failure honesty", () => {
  * cancelling it restores exactly that field.
  */
 describe("theme preview cancel scope", () => {
-  const managerBody = app.slice(
-    app.indexOf("function ProfileManagerView("),
-    app.indexOf("function RouteBar("),
-  );
 
   it("resets only the theme field and clears the preview state", () => {
     expect(managerBody).toContain("setDraft((current) => ({ ...current, themeId: selected.theme.themeId }));");
     expect(managerBody).toContain("setPreviewThemeId(undefined);");
     // The full-draft replacement is gone from the cancel path…
-    expect(cancelPreview(app)).not.toContain("setDraft(profileDraftForEditor(selected))");
+    expect(cancelPreview(managerBody)).not.toContain("setDraft(profileDraftForEditor(selected))");
     // …and stays where it belongs: following a save, a fork, or a selection change.
     expect(managerBody).toContain("setDraft(profileDraftForEditor(selected));");
   });
 
   it("still restores the applied theme through the same preferences call", () => {
-    expect(cancelPreview(app)).toContain("applyThemeWithPreferences(theme, preferences)");
+    expect(cancelPreview(managerBody)).toContain("applyThemeWithPreferences(theme, preferences)");
   });
 });
 
@@ -78,7 +75,7 @@ describe("theme preview cancel scope", () => {
  */
 describe("the revision strip's runtime cell", () => {
   it("can be read in full when its quarter of the strip cuts it short", () => {
-    const strip = app.slice(app.indexOf('<div class="revision-strip">'), app.indexOf('<div class="profile-actions">'));
+    const strip = managerBody.slice(managerBody.indexOf('<div class="revision-strip">'), managerBody.indexOf('<div class="profile-actions">'));
     expect(strip).toContain("<span title={`${selected.providerId} · ${selected.model}`}>");
   });
 });

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { expectNothingHiddenFromView, expectRenderedText, renderedText } from "./support/rendered-text";
+import { POPOVER_HOVER_INTENT_MS } from "../src/ui/popover";
 import { waitForShellSettled } from "./support/settled";
 
 /**
@@ -89,7 +90,7 @@ test("opens a folder on this device, reads it, has the agent edit it with approv
    * passed, against 995 characters the panel did not draw. `renderedText` is
    * `innerText`, which is the browser's own answer to what is on screen.
    */
-  await expectRenderedText(panel, "No folder is open.");
+  await expectRenderedText(panel, "None open");
   await expect(panel.locator("details")).toHaveCount(0);
 
   const ask = panel.getByRole("button", { name: "Open a folder…" });
@@ -99,37 +100,55 @@ test("opens a folder on this device, reads it, has the agent edit it with approv
     .toBeGreaterThanOrEqual(44);
 
   /*
-   * Asking for a folder prints the terms; it does not open the picker. So the
-   * assertions below are about what is on screen *before* a directory handle
-   * exists, which is the only moment they can change a decision.
+   * The governing terms are already on screen and describe the direct picker
+   * button. Full comparison detail is optional, not an interstitial.
    */
-  await ask.click();
-  // Precise about what is not copied — the folder — and about the door the
-  // three named fences do not cover: what the agent reads is in the
-  // conversation, and a conversation travels in a bundle.
+  await expectRenderedText(panel, "This Profile reads opened folders in place");
+  await expectRenderedText(panel, "Airship stores no copy");
+  await expectRenderedText(panel, "Agent reads enter that conversation");
+  await expectRenderedText(panel, "writes need approval");
+  await expectRenderedText(panel, "Terminal stays blocked");
+  await expect(ask).toHaveAccessibleDescription(
+    /No folder open.*This Profile reads opened folders in place.*Airship stores no copy.*Agent reads enter that conversation.*writes need approval.*Terminal stays blocked/u,
+  );
+  await panel.getByRole("button", { name: "Folder terms" }).click();
   await expectRenderedText(panel, "stores no copy of the folder");
   await expectRenderedText(panel, "becomes part of that conversation");
-  // The listing bound this tier actually enforces.
   await expectRenderedText(panel, "refused rather than shown in part");
-  // The six answers every storage tier gives, in the tier that gives them.
   await expectRenderedText(panel, "Revoking permission · moving the folder");
-  // And the rule that keeps every one of them from ever being satisfiable by
-  // text nobody can see again.
   await expectNothingHiddenFromView(panel);
+  await panel.getByRole("button", { name: "Done" }).click();
   await expect(panel.locator("details")).toHaveCount(0);
 
-  const open = panel.getByRole("button", { name: "Choose a folder…" });
-  await open.click();
+  // One press now reaches the browser picker directly.
+  await ask.click();
   await expectRenderedText(panel, `“${FOLDER}” is open at /workspace/local/${FOLDER} for this profile only.`, 20_000);
+  const folderDetails = panel.getByRole("button", { name: "Folder details" });
+  const stayedClosed = await folderDetails.evaluate((button, duration) => new Promise<boolean>((resolve) => {
+    let opened = button.getAttribute("aria-expanded") === "true";
+    const observer = new MutationObserver(() => {
+      opened ||= button.getAttribute("aria-expanded") === "true";
+    });
+    observer.observe(button, { attributes: true, attributeFilter: ["aria-expanded"] });
+    const started = performance.now();
+    function observeFrame(now: number): void {
+      if (opened || now - started >= duration) {
+        observer.disconnect();
+        resolve(!opened);
+      } else requestAnimationFrame(observeFrame);
+    }
+    requestAnimationFrame(observeFrame);
+  }), POPOVER_HOVER_INTENT_MS * 2);
+  expect(stayedClosed, "a replacement Details trigger does not treat a stationary pointer as hover intent").toBe(true);
   // The facts that govern ordinary work stay visible in the compact strip.
-  await expectRenderedText(panel, "Folder writes always need approval");
+  await expectRenderedText(panel, "Agent writes always need approval");
   await expectRenderedText(panel, "including Full Access");
   await expectRenderedText(panel, "The Terminal cannot access it.");
-  await expectRenderedText(panel, "Files the agent reads enter this conversation.");
+  await expectRenderedText(panel, "Files the agent reads enter that conversation.");
 
   // The full storage comparison is explicit, keyboard reachable, and no
   // longer subtracts hundreds of pixels from the editor at rest.
-  await panel.getByRole("button", { name: "Folder details" }).click();
+  await folderDetails.click();
   await expectRenderedText(panel, "stores no copy of the folder");
   await expectRenderedText(panel, "Nothing on your device is deleted or moved");
   await expectRenderedText(panel, "Revoking permission · moving the folder");
@@ -156,6 +175,10 @@ test("opens a folder on this device, reads it, has the agent edit it with approv
   await expect(announced).toHaveCount(1);
   await expect(announced).toContainText(`is open at /workspace/local/${FOLDER}`);
   expect(await renderedText(announced)).toContain("The Terminal cannot access it.");
+
+  // Mounting adds one tier; it must not unwrap the Profile namespace that owns
+  // the ordinary workspace beside it.
+  await expect(page.getByRole("treeitem", { name: /^README\.md/u })).toBeVisible();
 
   // The folder's own file, in the Explorer, read through the workspace port.
   await revealFolderFile(page);
@@ -199,12 +222,11 @@ test("opens a folder on this device, reads it, has the agent edit it with approv
   // and the bytes stay exactly where they were.
   await page.getByRole("region", { name: "Folder on this device" })
     .getByRole("button", { name: "Forget folder" }).click();
-  await expectRenderedText(page.getByRole("region", { name: "Folder on this device" }), "No folder is open.", 20_000);
+  await expectRenderedText(page.getByRole("region", { name: "Folder on this device" }), "None open", 20_000);
   // Forgetting is the other event a screen reader has to hear.
-  await expectRenderedText(
-    page.getByRole("region", { name: "Folder on this device" }).locator("[role=status]"),
-    "Nothing on this device is readable by Airship until you open one.",
-  );
+  const forgottenStatus = page.getByRole("region", { name: "Folder on this device" }).locator("[role=status]");
+  await expect(forgottenStatus).toContainText("No folder open.");
+  await expectRenderedText(forgottenStatus, "This Profile reads opened folders in place; Airship stores no copy.");
   await expect(page.getByRole("treeitem", { name: /^NOTES\.md/u })).toHaveCount(0);
   expect(await readFolderFile(page, "NOTES.md")).toBe("edited-through-approvals");
 });
@@ -247,16 +269,15 @@ test("a phone shows the attached folder's terms and keeps a usable workbench", a
   await waitForShellSettled(page);
 
   const panel = page.getByRole("region", { name: "Folder on this device" });
-  await expectRenderedText(panel, "No folder is open.");
+  await expectRenderedText(panel, "None open");
+  await expectRenderedText(panel, "This Profile reads opened folders in place; Airship stores no copy");
   await panel.getByRole("button", { name: "Open a folder…" }).click();
-  await expectRenderedText(panel, "stores no copy of the folder");
-  await panel.getByRole("button", { name: "Choose a folder…" }).click();
   await expectRenderedText(panel, `is open at /workspace/local/${FOLDER}`, 20_000);
 
   // The governing facts remain visible on a 390px screen.
-  await expectRenderedText(panel, "Folder writes always need approval");
+  await expectRenderedText(panel, "Agent writes always need approval");
   await expectRenderedText(panel, "The Terminal cannot access it.");
-  await expectRenderedText(panel, "Files the agent reads enter this conversation.");
+  await expectRenderedText(panel, "Files the agent reads enter that conversation.");
 
   // Comparison and revocation detail opens as the shared phone sheet.
   await panel.getByRole("button", { name: "Folder details" }).click();

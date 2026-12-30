@@ -19,6 +19,9 @@ export type EmbeddedChunk = {
   revision: string;
   contentDigest: string;
   chunkIndex: number;
+  /** One-based logical line and UTF-16 offset in LF-normalized source. */
+  sourceLine?: number;
+  sourceOffset?: number;
   text: string;
   tokens: string[];
   vector: Float32Array;
@@ -50,7 +53,7 @@ export interface EmbeddingProvider {
 export interface ClientIndex {
   upsert(chunks: EmbeddedChunk[]): Promise<void>;
   removeByPath(path: string): Promise<void>;
-  search(vector: Float32Array, queryTokens: string[], limit: number): Promise<SearchHit[]>;
+  search(vector: Float32Array, queryTokens: string[], limit: number, mode?: "lexical" | "hybrid"): Promise<SearchHit[]>;
   all(): Promise<EmbeddedChunk[]>;
   clear(): Promise<void>;
 }

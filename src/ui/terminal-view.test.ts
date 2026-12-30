@@ -12,7 +12,9 @@ import {
   readTerminalSetupOpen,
   runTerminalGitBridge,
   terminalCloseConfirmation,
+  terminalBrowserShortcut,
   terminalEmulatorWrite,
+  terminalTouchInput,
   terminalFooterNotice,
   terminalGitNotice,
   terminalPanelAutoStart,
@@ -745,6 +747,11 @@ describe("the terminal tab actions on touch surfaces", () => {
    * deliberately does not, since dropping these buttons to bare glyphs is a
    * 320px space decision and not a touch decision.
    */
+  it("floors terminal metadata disclosures on every coarse pointer", () => {
+    const css = readFileSync(new URL("./terminal-view.css", import.meta.url), "utf8");
+    expect(css).toContain("@media(pointer:coarse){.terminal-panel__meta summary{min-height:var(--touch-target)}}");
+  });
+
   it("floors the panel bar's process controls on the pointer, without shedding their labels", () => {
     const css = readFileSync(new URL("./terminal-view.css", import.meta.url), "utf8");
     expect(css).toContain("@media(pointer:coarse){.terminal-panel__bar button{min-height:var(--touch-target)}}");
@@ -1054,6 +1061,28 @@ describe("the setup disclosure's marker", () => {
 });
 
 describe("who owns the keyboard inside a terminal", () => {
+  it("passes copy and paste to the browser without swallowing interrupts or AltGr", () => {
+    const ctrl = { ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, isComposing: false };
+    const cmd = { ...ctrl, metaKey: true, ctrlKey: false };
+    expect(terminalBrowserShortcut({ ...ctrl, key: "c" }, true, false)).toBe(true);
+    expect(terminalBrowserShortcut({ ...ctrl, key: "c" }, false, false)).toBe(false);
+    expect(terminalBrowserShortcut({ ...ctrl, key: "v" }, false, false)).toBe(true);
+    expect(terminalBrowserShortcut({ ...cmd, key: "c" }, true, true)).toBe(true);
+    expect(terminalBrowserShortcut({ ...cmd, key: "v" }, false, true)).toBe(true);
+    expect(terminalBrowserShortcut({ ...ctrl, key: "c" }, true, true)).toBe(false);
+    expect(terminalBrowserShortcut({ ...ctrl, altKey: true, key: "v" }, false, false)).toBe(false);
+    expect(terminalBrowserShortcut({ ...ctrl, isComposing: true, key: "v" }, true, false)).toBe(false);
+    expect(terminalBrowserShortcut({ ...ctrl, ctrlKey: false, shiftKey: true, key: "Tab" }, false, false)).toBe(true);
+  });
+
+  it("sends touch keys in the terminal's normal and application cursor modes", () => {
+    expect(terminalTouchInput("Esc", false)).toBe("\x1b");
+    expect(terminalTouchInput("Tab", true)).toBe("\t");
+    const arrows = ["↑", "↓", "→", "←"] as const;
+    expect(arrows.map((key) => terminalTouchInput(key, false))).toEqual(["\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D"]);
+    expect(arrows.map((key) => terminalTouchInput(key, true))).toEqual(["\x1bOA", "\x1bOB", "\x1bOC", "\x1bOD"]);
+  });
+
   it("names the chords that stop firing and the key that leaves", () => {
     // Measured: after clicking the xterm, `g` then `s` left the hash at
     // `#terminal`, and no text anywhere on the route mentioned focus.

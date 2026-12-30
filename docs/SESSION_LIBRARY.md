@@ -13,6 +13,27 @@ The session library is a browser-native control surface over the active `EventJo
   `securityPosture` and immediate `lineage` commitments remain readable on both
   supported versions.
 
+## Organizing conversations
+
+Right-click or long-press a conversation in Recent, the phone switcher, or
+All conversations. A focused conversation also accepts Shift+F10. **Pin**
+adds it to Favorites; **Unpin** removes that shortcut.
+
+**Archive** hides the conversation from recent shortcuts and automatic
+reopening without changing its last activity, favorite order or transcript.
+An open conversation stays open, and direct links still work. Choose
+**All conversations → Archived** to find it, then **Restore** to bring it back.
+The archive setting follows the journal: page memory is temporary, and a
+Vault retains it across reloads. The append-only `session.archive.changed`
+event projects into the session record so filtering happens before pagination.
+
+Select multiple rows in All conversations to organize them together.
+**Delete…** lists the exact titles and short IDs before asking for confirmation.
+It removes the selected conversations and their events from this journal,
+not previous exports or forks. Each deletion checks the saved journal head
+and storage incarnation. If a row changed, the operation stops and reports any
+already removed; a group is not one atomic transaction.
+
 ## Host integration
 
 Create one library for the same journal used by the active agent runtime:

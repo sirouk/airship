@@ -70,6 +70,44 @@ describe("RunDetails receipt disclosure", () => {
     ]);
   });
 
+  it.each([
+    ["fresh", "New challenge"],
+    ["shared", "Shared concurrent check"],
+    ["cached", "Reused · matching endpoint"],
+  ] as const)("describes a %s Chutes endpoint check and shows its original time", (verification, label) => {
+    const checkedAt = "2026-08-20T16:21:22.000Z";
+    const receipt: ConversationReceipt = {
+      ...RECEIPT,
+      endpointCheck: {
+        protocol: "chutes-e2ee-v1", verification, checkedAt, mrTd: "a".repeat(96),
+        quoteDigest: "b".repeat(64), gpuSignatures: 2, decryptedChunks: 8,
+      },
+    };
+    const fields = receiptTraceFields(receipt);
+    expect(fields).toContainEqual({ key: "verification", label: "Endpoint check", value: label, kind: "text" });
+    expect(fields).toContainEqual({ key: "checked", label: "TDX key checked at", value: checkedAt, kind: "timestamp" });
+    expect(renderedText(ReceiptTraceDetails({ receipt }))).toContain(label);
+  });
+
+  it("does not guess a check type for legacy Chutes receipts or relabel Venice", () => {
+    const checkedAt = "2026-08-20T16:21:22.000Z";
+    const check = { checkedAt, mrTd: "a".repeat(96), decryptedChunks: 2 };
+    const receipt: ConversationReceipt = {
+      ...RECEIPT,
+      endpointCheck: { ...check, protocol: "chutes-e2ee-v1", quoteDigest: "b".repeat(64), gpuSignatures: 1 },
+    };
+    expect(receiptTraceFields(receipt).some(({ key }) => key === "verification")).toBe(false);
+    expect(receiptTraceFields(receipt)).toContainEqual({
+      key: "checked", label: "TDX key checked at", value: checkedAt, kind: "timestamp",
+    });
+    const nodes = renderedNodes(ReceiptTraceDetails({ receipt }));
+    expect(nodes.filter(({ type }) => type === "time").map(({ props }) =>
+      (props as { dateTime?: string }).dateTime)).toEqual([checkedAt, RECEIPT.createdAt, RECEIPT.startedAt, RECEIPT.completedAt]);
+    const venice = receiptTraceFields({ ...RECEIPT, endpointCheck: { ...check, protocol: "venice-e2ee-v1" } });
+    expect(venice.some(({ key }) => key === "verification")).toBe(false);
+    expect(venice).toContainEqual({ key: "checked", label: "TDX key binding", value: checkedAt, kind: "timestamp" });
+  });
+
   it("renders timestamps, identifiers and the no-upgrade caveat as component content", () => {
     const disclosure = ReceiptTraceDetails({ receipt: RECEIPT });
     const text = renderedText(disclosure);
@@ -92,6 +130,15 @@ describe("RunDetails receipt disclosure", () => {
     expect(receiptOriginLabel(RECEIPT)).toBe("Local run record");
     expect(receiptOriginLabel({ ...RECEIPT, origin: "provider" })).toBe("Provider metadata");
     expect(runDetailsLabel(RECEIPT)).toContain("Opens recorded origin, timestamps, identifiers, available digests, and assessment limits.");
+  });
+
+  it("clips opaque provider ids without making the transcript a horizontal scroller", async () => {
+    const styles = await readFile(new URL("../chat.css", import.meta.url), "utf8");
+    const host = styles.match(/\.run-details__disclosure \{([^}]+)\}/u)?.[1] ?? "";
+    const label = styles.match(/\.run-details \.popover__trigger\.receipt-chip > span \{([^}]+)\}/u)?.[1] ?? "";
+    expect(host).toContain("min-width: 0");
+    expect(label).toContain("overflow: hidden");
+    expect(label).toContain("text-overflow: ellipsis");
   });
 
   it("uses the shared operable disclosure instead of a title-only note", async () => {

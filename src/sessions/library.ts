@@ -249,6 +249,20 @@ export class SessionLibrary {
     return (await resolveProfileFavoriteOrder(this.journal, profileId, signal)).favorites;
   }
 
+  /** Archive hides the shortcut, not the conversation, its pin or its history. */
+  async setArchived(sessionId: string, profileId: string, archived: boolean, signal?: AbortSignal): Promise<void> {
+    assertSessionId(sessionId);
+    const session = await this.journal.getSession(sessionId, signal);
+    if (!session) throw new UnknownSessionError(sessionId);
+    if (session.manifest.profile?.profileId !== profileId) throw new Error("That conversation belongs to another profile.");
+    if (Boolean(session.archived) === archived) return;
+    await this.journal.appendAtHead(sessionId, {
+      sequence: session.headSequence,
+      digest: session.headDigest,
+      ...(session.headIncarnation ? { incarnation: session.headIncarnation } : {}),
+    }, [{ type: "session.archive.changed", payload: { archived } }], signal);
+  }
+
   async setFavorite(
     sessionId: string,
     profileId: string,

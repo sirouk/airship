@@ -2,7 +2,7 @@
 
 ## Outcome
 
-Google Drive is Airship's available zero-backend durable storage provider. S3
+Google Drive is an opt-in, preview cloud storage provider. S3
 remains an advanced `ObjectStore` adapter; a new tab starts in explicit
 Ephemeral page memory until a durable provider is chosen. Both feed the same encrypted journal,
 workspace, retrieval publisher, and index-shard composition; agent code does not
@@ -47,6 +47,13 @@ backend exchange, or simulated silent refresh. When the short-lived token is
 near expiry, storage fails with `GoogleDriveAuthorizationRequiredError`; a new
 click/tap must obtain another token. Disconnect drops the token immediately.
 
+**Renew Google access** hints the original Google account and verifies the
+candidate grant with UserInfo before the active store can use it. The stable
+Google subject (`sub`), not the displayed email or the hint, must match.
+Cancellation, a different account, or a failed lookup does not replace the
+original grant. A disconnect cancels any pending renewal. Each grant requests
+only the listed scopes, without including prior grants for unrelated scopes.
+
 Google account authorization does **not** derive or recover the Airship client-encryption
 root key. Google owns ciphertext, not decryption authority. A user must retain
 the one-time recovery material for another browser/device.
@@ -63,12 +70,13 @@ read-back validator runs in `workspace-key-handle-store.test.ts` against a
 substitute IndexedDB, because Node has none; no browser has yet exercised this
 database.
 
-**Not yet reachable from the product.** The Drive setup screen still requires a
-generated or pasted `airship-wrk-v1…` value on every reload; nothing calls
-`rememberWorkspaceKey` or `adoptCachedWorkspaceKey` yet. Until that wiring lands
-in `src/ui/google-drive-setup.tsx`, this is browser-profile unlock that exists in
-the storage layer only. It must never be described as hardware-bound or as
-cross-device recovery: the recovery value remains the only cross-device route.
+**The product does not use this unattended cache.** Instead, once a Drive
+workspace is active, use **Set up a passkey** and confirm the saved recovery
+key. On return choose **Unlock with passkey**, then **Continue with Google**.
+The [PRF wrapper](KEY_CUSTODY_AND_DEVICE_ENROLLMENT.md#passkey-prf) stays in
+this browser, one link for Drive. Airship always calls `connectExisting` on
+return and checks the linked workspace folder before using it. The browser
+still needs a fresh Google grant; another browser needs the recovery key.
 
 Creation and recovery are deliberately different operations. A newly generated
 key may call `connectOrCreate`; an imported key calls `connectExisting` and is
@@ -76,6 +84,10 @@ not allowed to create any folder. If the user chooses the wrong Google account,
 mistypes the key, or an internal encrypted-data folder was moved, recovery fails
 closed with no replacement hierarchy. This prevents an empty second vault from
 masquerading as a successful cross-device recovery.
+
+If Drive reports a partial or paginated folder or index search, Airship stops
+instead of treating the first page as proof of uniqueness. Recovery requires
+the original encrypted index. A missing index never authorizes a new one.
 
 ## Object-store mapping and concurrency
 
@@ -210,7 +222,8 @@ server with a syntactically valid synthetic OAuth client ID. Playwright drives t
 GIS wrapper, workspace manager, object store, coordinator probes, encrypted
 composition, and runtime adoption. Only the external GIS and Google HTTP
 boundaries are deterministic browser fakes. The test proves requested scopes,
-Bearer authorization, encrypted writes, ranges, CAS success/rejection, adopted
+Bearer authorization, rejection of a different account on renewal, encrypted
+writes, ranges, CAS success/rejection, adopted
 UI state, and absence of token/client-secret/recovery persistence. It then opens
 a storage-empty second browser context, imports only the recovery value, obtains
 an independent page-memory grant, reopens the exact existing hierarchy, and
@@ -223,11 +236,67 @@ The production build and artifact budgets are covered separately by
 Passing this test is **not** real-Google acceptance and does not satisfy release
 gates 1 or 2.
 
+### Opt-in Google acceptance
+
+From the project root, `node scripts/google-drive-live.mjs --preflight`
+opens the real Airship setup in a fresh Playwright Chromium context, loads
+Google's public GIS library and checks that an anonymous Drive request is
+rejected. Four anonymous OPTIONS requests check CORS for UserInfo, downloads,
+multipart uploads and conditional updates from the local test origin. These do
+not prove exposure of ETag or enforcement of conditional updates.
+A synthetic ID enables the UI only. This makes no OAuth request,
+does not open an account, and does not create or read Drive files.
+
+To run the **writing** test, install Google Chrome, register
+`http://localhost:4193` as an authorized JavaScript origin, enable the Drive
+API, and authorize a dedicated test account on the OAuth consent screen.
+Supply only the public Web client ID in the shell environment, not a client
+secret or an access token:
+
+```sh
+VITE_GOOGLE_CLIENT_ID='<your Web client ID>' node scripts/google-drive-live.mjs --live
+```
+
+1. Read the unique folder name and type `CREATE` in the terminal. The script
+   uses an isolated loopback Vite server without hot reload and a fresh Chrome
+   profile, not your normal browser or the connected Google Drive integration.
+2. Save the new test recovery key privately. Confirm in Airship and click
+   **Create with Google Drive**. Select the test account and grant consent.
+   Airship writes conformance probes, an encrypted index and opaque segments.
+   The script sends a unique, non-sensitive marker through Airship's local
+   demo chat and checks the Drive upload for an encrypted envelope, no literal
+   marker, successful index updates, media reads and exact-range responses.
+3. In the storage-empty second browser, paste that same test key **in Airship**,
+   click **Recover with Google Drive**, and authorize the same account. Recovery
+   must open the same named workspace, create no folders and read back the
+   original chat at its exact address. The terminal reports only test stages,
+   counters and the generated folder name. It never asks for Google credentials
+   or the recovery key. No traces, screenshots or saved browser state are used.
+4. Airship tries to move disposable probe segments to Trash during verification.
+   It does not delete the test folder. Inspect and manually remove only that
+   named folder when finished. A failed run may also leave it in Drive.
+
+The live runner checks both browsers' Drive requests. It restricts file reads,
+conditional updates and probe cleanup to IDs returned from creates in this run.
+It rejects an unrelated namespace, uploads outside these folders, and attempts
+to create a replacement folder or index on reopen. The deterministic browser
+suite exercises the same checks, including the wrong recovery key case.
+
+If Google blocks the browser or popup, account consent fails, CORS hides the
+ETag, or a storage check fails, record that as a blocked or failed run. Never
+turn off browser protections. Even a pass proves one writer and sequential
+recovery only, not stale-write rejection, concurrent writers, other browser
+engines, or the deployed host's policy. A fake-provider run cannot substitute
+for this live journey.
+
 ## Deployment checklist
 
 1. Create a Google OAuth **Web application** client.
-2. Add each exact Airship origin under Authorized JavaScript origins, including
-   `http://localhost:4173` for the local lab.
+2. Add each exact Airship origin under Authorized JavaScript origins. For a
+   Pages project at `https://<owner>.github.io/airship/`, register
+   `https://<owner>.github.io` (no project path or trailing slash), or use
+   the actual custom-domain origin. Local preview `http://localhost:4173`
+   and the live test `http://localhost:4193` are separate origins.
 3. Enable Google Drive API and configure the OAuth consent screen.
 4. Configure the public client ID at deployment time; never add a client secret.
    Airship reads it from `VITE_GOOGLE_CLIENT_ID`.
@@ -276,6 +345,9 @@ Firefox/Safari support merely because Chromium FedCM succeeds.
 
 - Google Identity Services browser token model:
   https://developers.google.com/identity/oauth2/web/guides/use-token-model
+- Token client options and Google account identifiers:
+  https://developers.google.com/identity/oauth2/web/reference/js-reference
+  https://developers.google.com/identity/openid-connect/openid-connect
 - Google Drive scope guidance:
   https://developers.google.com/workspace/drive/api/guides/api-specific-auth
 - Drive folders/files:

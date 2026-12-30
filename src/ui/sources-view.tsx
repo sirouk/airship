@@ -20,6 +20,7 @@ import type {
   GitTagSummary,
 } from "../git/types";
 import type { BrowserGitClient } from "../git/client";
+import type { GitHubSession } from "../git/github-session";
 import { preferredSourceRepositoryId, rememberSourceRepository } from "../git/source-selection";
 import { isRemoteOriginPermitted, remoteOrigin } from "../git/validation";
 import type { RepositoryImportProgress, RepositoryImportResult } from "../tools/repository-import";
@@ -42,7 +43,12 @@ export type SourcesReview = (
   descriptor: GitOperationDescriptor,
 ) => Promise<"allow" | "deny">;
 
-export type SourcesImportRequest = Readonly<{ repository: string; ref?: string; destination: string }>;
+export type SourcesImportRequest = Readonly<{
+  repository: string;
+  ref?: string;
+  destination: string;
+} & ({ githubRepositoryId: number; visibility: "private" | "public" }
+  | { githubRepositoryId?: never; visibility?: never })>;
 export type SourcesImportReview = (request: SourcesImportRequest) => Promise<"allow" | "deny">;
 
 export type SourcesViewProps = Readonly<{
@@ -70,6 +76,7 @@ export type SourcesViewProps = Readonly<{
 
 /** Depth of one history read. Bounded here so the pane cannot outgrow its box. */
 const HISTORY_DEPTH = 50;
+const githubClientId = (import.meta.env.VITE_GITHUB_APP_CLIENT_ID as string | undefined)?.trim();
 
 export function SourcesView({ client, author, review, workspace, reviewImport, onWorkspaceChanged, workspaceDurability = { state: "ephemeral", detail: "Workspace files exist only in this page runtime." }, witnessScope, embedded = false }: SourcesViewProps) {
   const [repositories, setRepositories] = useState<readonly GitRepositorySnapshot[]>([]);
@@ -106,6 +113,12 @@ export function SourcesView({ client, author, review, workspace, reviewImport, o
   const [importDestination, setImportDestination] = useState("");
   const [importProgress, setImportProgress] = useState<RepositoryImportProgress>();
   const [importReceipt, setImportReceipt] = useState<RepositoryImportResult>();
+  const [github, setGithub] = useState<GitHubSession>();
+  const [connecting, setConnecting] = useState(false);
+  const [deviceCode, setDeviceCode] = useState<string>();
+  const [githubError, setGithubError] = useState<string>();
+  const githubAbort = useRef<AbortController>();
+  const selectedGithub = github?.repositories.find((item) => item.fullName === importRepository);
   const operationAbort = useRef<AbortController>();
   const diffAbort = useRef<AbortController>();
   const postureRef = useRef<HTMLDetailsElement>(null);
@@ -137,6 +150,7 @@ export function SourcesView({ client, author, review, workspace, reviewImport, o
 
   useEffect(() => () => {
     operationAbort.current?.abort();
+    githubAbort.current?.abort();
     diffAbort.current?.abort();
   }, []);
 
@@ -383,33 +397,73 @@ export function SourcesView({ client, author, review, workspace, reviewImport, o
     await runMutation({ kind: "worktree-remove", request: { repositoryId: repository.id, worktreeId: worktree.id, expectedRepositoryVersion: repository.version } }, `Removed worktree ${worktree.path}.`);
   }
 
-  async function importPublicSnapshot() {
-    if (busy || !importRepository.trim()) return;
+  function disconnectGitHub() {
+    githubAbort.current?.abort();
+    githubAbort.current = undefined;
+    setDeviceCode(undefined);
+    setConnecting(false);
+    setGithubError(undefined);
+    if (github) {
+      setGithub(undefined);
+      setImportReceipt(undefined);
+      setImportRepository("");
+      setImportDestination("");
+      setImportRef("");
+    }
+  }
+
+  async function signInGitHub() {
+    if (busy || connecting || !githubClientId) return;
+    const controller = new AbortController();
+    githubAbort.current = controller;
+    setGithubError(undefined);
+    setConnecting(true);
+    try {
+      const { connectGitHub } = await import("../git/github-session");
+      const session = await connectGitHub(githubClientId, setDeviceCode, controller.signal);
+      if (controller.signal.aborted) return;
+      setGithub(session);
+      setImportRepository("");
+      setImportDestination("");
+      setImportRef("");
+    } catch (caught) {
+      if (!controller.signal.aborted) setGithubError(caught instanceof Error ? caught.message : "Couldn’t sign in to GitHub.");
+    } finally {
+      if (!controller.signal.aborted) { setConnecting(false); setDeviceCode(undefined); }
+    }
+  }
+
+  async function importSnapshot() {
+    if (busy || connecting || !importRepository.trim() || (github && !selectedGithub)) return;
     const destination = importDestination.trim() || defaultImportDestination(importRepository);
-    const request: SourcesImportRequest = {
+    const snapshot = {
       repository: importRepository.trim(),
       ...(importRef.trim() ? { ref: importRef.trim() } : {}),
       destination,
     };
+    const request: SourcesImportRequest = selectedGithub
+      ? { ...snapshot, githubRepositoryId: selectedGithub.id, visibility: selectedGithub.private ? "private" : "public" }
+      : snapshot;
     setError(undefined);
-    setNotice("Review required · read a public GitHub snapshot and write it into this workspace.");
+    setImportReceipt(undefined);
+    setNotice("Review the repository and destination before importing.");
     setBusy("review:snapshot-import");
     const decision = await reviewImport(request).catch(() => "deny" as const);
     if (decision !== "allow") {
-      setNotice("Snapshot import denied. No network request or workspace write occurred.");
+      setNotice("Import declined. No files were read or written.");
       setBusy(undefined);
       return;
     }
     const controller = new AbortController();
     operationAbort.current = controller;
     setBusy("snapshot-import");
-    setNotice("Resolving public repository directly from GitHub…");
+    setNotice("Reading the repository from GitHub…");
     try {
       const admission = await importAndAdmitGithubRepository({
         ...request,
         workspace,
         git: client,
-        fetch: globalThis.fetch,
+        fetch: selectedGithub?.fetch ?? globalThis.fetch,
         signal: controller.signal,
         onProgress: setImportProgress,
       });
@@ -419,7 +473,7 @@ export function SourcesView({ client, author, review, workspace, reviewImport, o
       setImportReceipt(result);
       setImportDestination(result.destination);
       setSelectedPaths([]);
-      setNotice(`Imported ${result.filesWritten} pinned text file${result.filesWritten === 1 ? "" : "s"}. Review and stage them locally when ready.`);
+      setNotice(`Imported ${result.filesWritten} text file${result.filesWritten === 1 ? "" : "s"} into ${result.destination}.`);
       await onWorkspaceChanged?.();
     } catch (caught) {
       if (!controller.signal.aborted) setError(publicError(caught));
@@ -452,8 +506,9 @@ export function SourcesView({ client, author, review, workspace, reviewImport, o
             class="git-import-toggle"
             type="button"
             aria-expanded={importOpen}
-            title="Direct CORS-safe API + raw reads, pinned to one immutable commit"
-            onClick={() => setImportOpen((value) => !value)}
+            title="Import files from GitHub"
+            disabled={busy === "snapshot-import" || busy === "review:snapshot-import"}
+            onClick={() => { if (importOpen) disconnectGitHub(); setImportOpen((value) => !value); }}
           ><Icon name="plus" /> {importOpen ? "Close import" : "Import"}</button>
           <button type="button" onClick={() => setRefreshKey((value) => value + 1)} disabled={Boolean(busy)} aria-label="Refresh repositories"><Icon name="source" /> Refresh</button>
         </>}
@@ -483,19 +538,39 @@ export function SourcesView({ client, author, review, workspace, reviewImport, o
         <section class="git-import" aria-labelledby="git-import-title">
           <div class="git-import-body">
             <div class="git-import-title">
-              <strong id="git-import-title">Import public GitHub snapshot</strong>
-              <small>Direct CORS-safe API + raw reads, pinned to one immutable commit</small>
+              <strong id="git-import-title">{githubClientId ? "Import from GitHub" : "Import public GitHub snapshot"}</strong>
+              <small>{github ? "Choose a repository. Only text files will be copied into your workspace." : githubClientId
+                ? "Paste a public URL or sign in to choose a repository." : "Paste a public URL. Private repositories need a GitHub-enabled build."}</small>
             </div>
+            {githubClientId ? <div class="git-import-account" aria-live="polite">
+              {github ? <>
+                <strong>@{github.login}</strong><span>Read only · until you close import</span>
+                <button type="button" disabled={Boolean(busy)} onClick={disconnectGitHub}>Disconnect</button>
+              </> : connecting ? <>
+                {deviceCode ? <span>Enter <strong>{deviceCode}</strong> at <a href="https://github.com/login/device" target="_blank" rel="noopener noreferrer">github.com/login/device</a> to continue.</span>
+                  : <span>Connecting to GitHub…</span>}
+                <button type="button" onClick={disconnectGitHub}>Cancel</button>
+              </> : <>
+                <button type="button" disabled={Boolean(busy)} onClick={signInGitHub}>Sign in with GitHub</button>
+                {githubError ? <span role="alert">{githubError}</span> : <span>Read only · requires Airship Companion</span>}
+              </>}
+            </div> : null}
             <div class="git-import-form">
-              <label>Repository URL or owner/name<input aria-label="GitHub repository" value={importRepository} onInput={(event) => setImportRepository(event.currentTarget.value)} placeholder="octocat/Hello-World" autoCapitalize="none" spellcheck={false} /></label>
+              {github ? <div class="git-select-field">
+                <span>Repository</span>
+                <MenuSelect ariaLabel="GitHub repository" placement="down" value={importRepository} disabled={Boolean(busy)}
+                  options={[{ value: "", label: "Choose a repository", disabled: true },
+                    ...github.repositories.map((item) => ({ value: item.fullName, label: item.fullName, description: item.private ? "Private" : "Public" }))]}
+                  onChange={(name) => { setImportRepository(name); setImportDestination(""); setImportRef(""); setImportReceipt(undefined); }}
+                />
+              </div> : <label>Public repository<input aria-label="GitHub repository" disabled={connecting || Boolean(busy)} value={importRepository} onInput={(event) => setImportRepository(event.currentTarget.value)} placeholder="octocat/Hello-World" autoCapitalize="none" spellcheck={false} /></label>}
               <label>Ref <small>optional</small><input aria-label="GitHub ref" value={importRef} onInput={(event) => setImportRef(event.currentTarget.value)} placeholder="default branch, tag, or commit" autoCapitalize="none" spellcheck={false} /></label>
               <label>Workspace destination <small>optional</small><input aria-label="Import destination" value={importDestination} onInput={(event) => setImportDestination(event.currentTarget.value)} placeholder={defaultImportDestination(importRepository)} autoCapitalize="none" spellcheck={false} /></label>
-              <button class="primary" type="button" disabled={Boolean(busy) || !importRepository.trim()} onClick={importPublicSnapshot}>{busy === "snapshot-import" ? "Importing…" : "Review & import"}</button>
+              <button class="primary" type="button" disabled={Boolean(busy) || connecting || !importRepository.trim()} onClick={importSnapshot}>{busy === "snapshot-import" ? "Importing…" : "Review & import"}</button>
             </div>
             <div class="git-import-contract">
-              <strong>Snapshot contract</strong>
-              <p>Public repositories only. Airship contacts <code>api.github.com</code> and <code>raw.githubusercontent.com</code> directly; browser CORS, connectivity, and GitHub’s unauthenticated rate limit apply.</p>
-              <p>This is not a clone: commit history, tags, Git objects, submodules, LFS objects, and binary files are not imported. Text files are bounded, written beneath the chosen workspace path, and become the clean first local commit so the imported repository opens without a false diff.</p>
+              <strong>{selectedGithub?.private ? "Private repository" : "Text files only"}</strong>
+              <p>{selectedGithub?.private ? "Anyone with access to this workspace can read the imported files." : "Copies one version without history, binary files or submodules."} Nothing is pushed to GitHub.</p>
             </div>
             {importProgress && busy === "snapshot-import" ? <ImportProgress progress={importProgress} /> : null}
             {importReceipt ? <ImportReceipt receipt={importReceipt} /> : null}
@@ -510,10 +585,9 @@ export function SourcesView({ client, author, review, workspace, reviewImport, o
       {!repository || !worktree ? (
         <div class="git-sources-empty">
           <Icon name="branch" size={28} />
-          <h2>{busy === "refresh" ? "Inspecting local repositories…" : "No repository adapter state"}</h2>
-          <p>Use the public GitHub snapshot importer above, or install an adapter with a real browser-safe clone path. This surface never invents a proxy.</p>
+          <h2>{busy === "refresh" ? "Checking repositories…" : "No repositories yet"}</h2>
           <div class="git-sources-empty__actions">
-            <button class="primary" type="button" onClick={() => setImportOpen(true)}><Icon name="plus" /> Import a public GitHub snapshot</button>
+            {!importOpen ? <button class="primary" type="button" onClick={() => setImportOpen(true)}><Icon name="plus" /> Import from GitHub</button> : null}
             <button type="button" onClick={() => setRefreshKey((value) => value + 1)}>Check available browser sources</button>
           </div>
           <small>{cloneBoundaryNote(client.capabilities)}</small>

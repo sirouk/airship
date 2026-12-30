@@ -20,7 +20,12 @@ import {
 } from "./contracts";
 import { buildOpenAiPayload, OpenAiStreamAssembler } from "../openai-wire/chat";
 import { OpenAiWireError } from "../openai-wire/errors";
-import type { InferenceConnectionRegistry } from "./connection-registry";
+import { BoundedSseParser, type SseMessage } from "../openai-wire/sse";
+import { abortable } from "../abortable";
+import { ChatGPTRenewalError, type InferenceConnectionRegistry } from "./connection-registry";
+import { LOOPBACK_PROXY } from "./loopback-proxy";
+import type { prepareVeniceRequest, VeniceEvidence } from "./venice-e2ee";
+import type { ChutesChecks, ChutesEvidence, sealChutesRequest } from "./chutes-e2ee";
 import { ExtensionBridgeClient, pageExtensionBridge } from "../bridge/client";
 import {
   ANTHROPIC_OAUTH_INFERENCE_HEADERS,
@@ -44,12 +49,19 @@ type LeasedCredential = Readonly<{
 }>;
 
 type SelectedConnectionAuth = Readonly<{
+  providerId: string;
   authMethodId: string;
   authKind: InferenceAuthMethod["kind"];
 }>;
 
 export type BrowserCloudTransportOptions = Readonly<{
   connectionId: string;
+  gatewayTextOnly?: boolean;
+  /** Connection-local route IDs only. Fabric publishes them with the validated model roster. */
+  chuteCatalog?: {
+    routes: ReadonlyMap<string, string>;
+    stage?(models: readonly InferenceModelDescriptor[], publish: () => void): void;
+  };
   /** Credential generation this transport and its model directory are bound to. */
   connectionGeneration: number;
   /** Compatibility hook. Prefer `connections` so custody stays centralized. */
@@ -73,6 +85,7 @@ export type BrowserCloudTransportOptions = Readonly<{
    * connection-wide default then applies.
    */
   maxOutputTokensForModel?: (modelId: string) => number | undefined;
+  onEncryptionEvidence?: (evidence: VeniceEvidence | ChutesEvidence) => void;
   /**
    * Page-side extension bridge for OAuth-token routes.
    *
@@ -95,7 +108,13 @@ export type ProviderTransportErrorCode =
   | "response-too-large"
   | "invalid-response"
   | "stream-truncated"
+  | "stream-interrupted"
+  | "setup-interrupted"
+  | "chutes-verification-limit"
+  | "chutes-discovery-limit"
+  | "chutes-inference-limit"
   | "tool-call-invalid"
+  | "encryption-failed"
   /** No extension answered, or it will not carry this provider. Never a network verdict. */
   | "bridge-unavailable"
   /** The bridge exists and declined this exchange. */
@@ -129,14 +148,20 @@ const PROVIDER_TRANSPORT_MESSAGES: Readonly<
   Record<ProviderTransportErrorCode, string>
 > = Object.freeze({
   cancelled: "Inference provider request was cancelled.",
-  timeout: "Inference provider request timed out.",
+  timeout: "The provider timed out. Check the connection and review any work already done before retrying.",
   "network-or-cors": "Inference provider request failed before a response was accepted.",
   http: "Inference provider rejected the request.",
+  "chutes-verification-limit": "Chutes limited hardware verification (HTTP 429). This request was not sent to the model. Try again later.",
+  "chutes-discovery-limit": "Chutes limited endpoint discovery (HTTP 429). This request was not sent to the model. Try again later.",
+  "chutes-inference-limit": "Chutes declined encrypted inference (HTTP 429). Check usage or retry later.",
   "invalid-content-type": "Inference provider returned an unsupported response type.",
   "response-too-large": "Inference provider response exceeded a client limit.",
   "invalid-response": "Inference provider returned an invalid streaming response.",
-  "stream-truncated": "Inference provider stream ended before completion.",
-  "tool-call-invalid": "Inference provider returned an invalid tool call.",
+  "stream-truncated": "The reply ended early and is incomplete. Review any work already done before retrying.",
+  "stream-interrupted": "The connection dropped before the reply finished. Reconnect and review any work already done before retrying.",
+  "setup-interrupted": "Provider setup was interrupted. No prompt was sent on this attempt. Check the connection and try again.",
+  "tool-call-invalid": "The provider returned an incomplete or invalid tool call. This call was not run.",
+  "encryption-failed": "Provider encryption or verification failed. No plaintext fallback was used.",
   "bridge-unavailable": "Inference provider relay is unavailable.",
   "bridge-refused": "Inference provider relay refused the request.",
   "bridge-protocol": "Inference provider relay returned an invalid response.",
@@ -146,6 +171,9 @@ function providerTransportMessage(
   code: ProviderTransportErrorCode,
   status?: number,
 ): string {
+  if (code === "http" && status !== undefined && status >= 500 && status !== 503) {
+    return `The provider returned HTTP ${status}. The outcome is unknown. Check usage and prior work before retrying.`;
+  }
   return code === "http" && status !== undefined
     ? `Inference provider rejected the request with HTTP ${status}.`
     : PROVIDER_TRANSPORT_MESSAGES[code];
@@ -177,7 +205,12 @@ function publicProviderTransportError(
 }
 
 function providerStreamingFailure(error: unknown): Error {
+  if (error instanceof ChatGPTRenewalError) return new ChatGPTRenewalError(error.expired);
   if (error instanceof ProviderTransportError) {
+    if (error.code === "network-or-cors") {
+      return new ProviderTransportError(error.code,
+        "No reply arrived. The provider may have received the request. Check the connection and provider usage before retrying.");
+    }
     return publicProviderTransportError(error);
   }
   if (error instanceof OpenAiWireError) {
@@ -263,6 +296,7 @@ type ResolvedBrowserOptions = Readonly<{
   maxToolArgumentChars: number;
   maxOutputTokens: number;
   maxOutputTokensForModel?: (modelId: string) => number | undefined;
+  onEncryptionEvidence?: (evidence: VeniceEvidence | ChutesEvidence) => void;
   now: () => number;
 }>;
 
@@ -398,6 +432,7 @@ export type ChatCompletionsProviderDefinition = Readonly<{
   transportId: string;
   modelsUrl: string;
   chatUrl: string;
+  contentEncryption?: InferenceProviderDescriptor["contentEncryption"];
   oauth: InferenceProviderDescriptor["oauth"];
   authMethods: InferenceProviderDescriptor["authMethods"];
 }>;
@@ -405,12 +440,13 @@ export type ChatCompletionsProviderDefinition = Readonly<{
 function chatCompletionsDefinitionFromDescriptor(
   provider: InferenceProviderDescriptor,
 ): ChatCompletionsProviderDefinition {
-  assertRemoteWire(provider, ["openai-compatible", "openai-chat-completions"]);
+  if (provider !== LOOPBACK_PROXY) assertRemoteWire(provider, ["openai-compatible", "openai-chat-completions"]);
   const baseUrl = directoryUrl(provider.baseUrl);
   return Object.freeze({
     providerId: provider.id,
     displayName: provider.label,
-    transportId: `${transportToken(provider.id)}-openai-compatible-v1`,
+    transportId: provider.contentEncryption ?? `${transportToken(provider.id)}-openai-compatible-v1`,
+    contentEncryption: provider.contentEncryption,
     modelsUrl: provider.modelsUrl ?? new URL("models", baseUrl).toString(),
     chatUrl: new URL("chat/completions", baseUrl).toString(),
     oauth: provider.oauth,
@@ -450,6 +486,13 @@ function openAiCompatibleAuthHeaders(
   credential: LeasedCredential,
 ): Readonly<Record<string, string>> {
   const selected = options.getConnectionAuth?.();
+  if (provider.providerId === LOOPBACK_PROXY.id && (
+    selected?.providerId !== LOOPBACK_PROXY.id || credential.kind !== "api-key"
+    || provider.modelsUrl !== LOOPBACK_PROXY.modelsUrl
+    || provider.chatUrl !== LOOPBACK_PROXY.baseUrl + "chat/completions"
+  )) {
+    throw new TypeError("CCS / CLIProxy requires its own gateway key and fixed endpoints.");
+  }
   if (!selected) {
     if (credential.kind !== "api-key") {
       throw new TypeError(`${provider.displayName} getApiKey() cannot supply an OAuth access token.`);
@@ -463,6 +506,11 @@ function openAiCompatibleAuthHeaders(
     );
   }
   if (credential.kind === "oauth-access-token") {
+    if (selected.authKind === "oauth-loopback-pkce" && provider.providerId === "chutes"
+      && selected.providerId === "chutes" && provider.contentEncryption === "chutes-e2ee-v1"
+      && provider.modelsUrl === "https://llm.chutes.ai/v1/models") {
+      return Object.freeze({ authorization: `Bearer ${credential.value}` });
+    }
     if (selected.authKind !== "oauth-public-pkce") {
       throw new TypeError(
         `${provider.displayName} connection metadata is incompatible with an OAuth access token.`,
@@ -488,7 +536,7 @@ function openAiCompatibleAuthHeaders(
 
 export class OpenAiCompatibleBrowserTransport implements InferenceTransport {
   readonly id: string;
-  readonly posture = "plaintext-remote" as const;
+  get posture() { return this.delegate.posture; }
   private readonly delegate: OpenAiChatCompletionsBrowserTransport;
 
   constructor(
@@ -506,21 +554,29 @@ export class OpenAiCompatibleBrowserTransport implements InferenceTransport {
     return this.delegate.listModels(signal);
   }
 
-  stream(request: InferenceRequest, signal: AbortSignal): AsyncIterable<InferenceEvent> {
-    return this.delegate.stream(request, signal);
+  stream(request: InferenceRequest, signal: AbortSignal, onSetup?: (status: string) => void): AsyncIterable<InferenceEvent> {
+    return this.delegate.stream(request, signal, onSetup);
   }
 }
 
 export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport {
+  private readonly chuteCatalog: NonNullable<BrowserCloudTransportOptions["chuteCatalog"]>;
+  private get chuteIds() { return this.chuteCatalog.routes; }
+  private checks?: ChutesChecks;
+  private readonly textOnly: boolean;
   readonly id: string;
-  readonly posture = "plaintext-remote" as const;
+  get posture() {
+    return this.provider.contentEncryption ? "encrypted-unattested" as const : "plaintext-remote" as const;
+  }
   private readonly options: ResolvedBrowserOptions;
 
   constructor(
     private readonly provider: ChatCompletionsProviderDefinition,
     options: BrowserCloudTransportOptions,
   ) {
-    this.id = provider.transportId;
+    this.textOnly = provider.providerId === LOOPBACK_PROXY.id && options.gatewayTextOnly === true;
+    this.chuteCatalog = options.chuteCatalog ?? { routes: new Map() };
+    this.id = this.textOnly ? `${provider.transportId}-text` : provider.transportId;
     this.options = resolveOptions(options);
   }
 
@@ -535,13 +591,25 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
         lifetime.signal,
         false,
       );
-      const payload = await readJson(response, this.options.maxJsonBytes, this.provider.displayName);
+      const payload = await readJson(response, this.options.maxJsonBytes, this.provider.displayName, lifetime.signal);
       const observedAt = new Date(this.options.now()).toISOString();
-      const sourceUrl = this.provider.modelsUrl;
-      return Object.freeze(
+      const sourceUrl = this.provider.providerId === LOOPBACK_PROXY.id ? undefined : this.provider.modelsUrl;
+      const chuteIds = new Map<string, string>();
+      const models = Object.freeze(
         catalogRecords(payload).slice(0, 2_048).flatMap((record) => {
           const id = boundedString(record.id, 512);
           if (!id) return [];
+          if (this.provider.contentEncryption === "chutes-e2ee-v1") {
+            const route = record.chute_id;
+            if (typeof route !== "string" || !/^[a-z0-9_-]{1,128}$/iu.test(route) || record.confidential_compute === false) return [];
+            chuteIds.set(id, route);
+          }
+          const encrypted = this.provider.contentEncryption === "venice-e2ee-v1";
+          const spec = isRecord(record.model_spec) ? record.model_spec : {};
+          const features = isRecord(spec.capabilities) ? spec.capabilities : {};
+          if (encrypted && (!/^e2ee-[a-zA-Z0-9._-]+$/u.test(id) || record.type !== "text"
+            || spec.offline === true || features.supportsE2EE !== true || features.supportsTeeAttestation !== true
+            || !stringArray(features.e2eeProtocols)?.includes("v1"))) return [];
           return [
             Object.freeze({
               version: 1 as const,
@@ -550,22 +618,42 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
               providerId: this.provider.providerId,
               id,
               label: id,
-              capabilities: chatDirectoryCapabilities(record, observedAt),
+              capabilities: this.textOnly ? Object.freeze({
+                "tool-calling": { state: "unsupported", source: "manual", observedAt } as const,
+                "image-input": { state: "unsupported", source: "manual", observedAt } as const,
+              }) : encrypted ? Object.freeze({
+                "text-input": capabilityEvidence(true, observedAt),
+                "text-output": capabilityEvidence(true, observedAt),
+                "tool-calling": capabilityEvidence(false, observedAt),
+                "image-input": capabilityEvidence(false, observedAt),
+                ...(typeof features.supportsReasoning === "boolean"
+                  ? { reasoning: capabilityEvidence(features.supportsReasoning, observedAt) } : {}),
+              }) : chatDirectoryCapabilities(record, observedAt),
               availability: Object.freeze({
                 state: "unknown" as const,
                 source: "provider-directory" as const,
                 observedAt,
               }),
-              ...directoryTokenLimits(record),
+              ...directoryTokenLimits(encrypted ? {
+                context_length: spec.availableContextTokens ?? record.context_length,
+                max_output_length: spec.maxCompletionTokens,
+              } : record),
               source: Object.freeze({
                 kind: "provider-directory" as const,
                 observedAt,
-                sourceUrl,
+                ...(sourceUrl ? { sourceUrl } : {}),
               }),
             }),
           ];
         }),
       );
+      lifetime.signal.throwIfAborted();
+      if (this.provider.contentEncryption === "chutes-e2ee-v1") {
+        const catalog = this.chuteCatalog;
+        if (catalog.stage) catalog.stage(models, () => { catalog.routes = chuteIds; });
+        else catalog.routes = chuteIds;
+      }
+      return models;
     } finally {
       lifetime.dispose();
     }
@@ -574,15 +662,90 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
   async *stream(
     request: InferenceRequest,
     parentSignal: AbortSignal,
+    onSetup?: (status: string) => void,
   ): AsyncIterable<InferenceEvent> {
     const lifetime = new RequestLifetime(parentSignal, this.options.totalTimeoutMs);
+    let encrypted: Awaited<ReturnType<typeof prepareVeniceRequest>> | undefined;
+    let chutes: Awaited<ReturnType<typeof sealChutesRequest>> | undefined;
+    let preparing = Boolean(this.provider.contentEncryption);
+    let setupStage = "Provider setup";
+    let chutesCheckFailure: string | undefined;
     try {
+      if (this.textOnly) {
+        if (request.messages.some((message) => message.images?.length || message.toolCalls?.length || message.role === "tool")) {
+          throw new TypeError("This gateway connection accepts text only. Start a new text conversation.");
+        }
+        request = { ...request, tools: [] };
+      }
+      if (this.provider.contentEncryption === "chutes-e2ee-v1") {
+        // Standalone transports discover on demand. Fabric connections have a committed roster.
+        if (!this.chuteCatalog.stage && !this.chuteIds.has(request.model)) await this.listModels(lifetime.signal);
+        const id = this.chuteIds.get(request.model);
+        if (!id) throw new ProviderTransportError("encryption-failed", "No encrypted route for model.");
+        setupStage = "Chutes endpoint discovery";
+        onSetup?.("Connecting to encrypted endpoint");
+        const [directory, { sealChutesRequest, ChutesChecks, ChutesCheckError, EvidenceLimit }] = await Promise.all([
+          this.request("https://api.chutes.ai/e2e/instances/" + encodeURIComponent(id),
+            { method: "GET" }, lifetime.signal, false)
+            .then((leases) => readJson(leases, this.options.maxJsonBytes, this.provider.displayName, lifetime.signal)),
+          abortable(lifetime.signal, () => import("./chutes-e2ee")),
+        ]);
+        const checks = this.checks ??= new ChutesChecks();
+        setupStage = "Chutes endpoint verification";
+        try {
+          chutes = await abortable(lifetime.signal, () => sealChutesRequest(directory, request.model, id, JSON.stringify(buildOpenAiPayload(request)), lifetime.signal,
+            async (url, authorized) => {
+              const response = authorized ? await this.request(url, { method: "GET" }, lifetime.signal, false)
+                : await sendProviderRequest({
+                  url, init: { method: "GET" }, headers: {}, streaming: false,
+                  options: this.options, displayName: this.provider.displayName, signal: lifetime.signal,
+                });
+              if (!response.ok) {
+                discardBody(response);
+                throw new ProviderTransportError("http", "TEE policy unavailable.", response.status, retryAfterOption(response));
+              }
+              return readJson(response, this.options.maxJsonBytes, this.provider.displayName, lifetime.signal);
+            }, checks, onSetup));
+          onSetup?.("Encrypted exchange");
+        } catch (error) {
+          if (lifetime.signal.aborted) throw normalizedAbort(lifetime.signal);
+          if (error instanceof EvidenceLimit) {
+            throw new ProviderTransportError("chutes-verification-limit", "Verification limited.", 429);
+          }
+          // Only the checker's fixed stage labels can become public setup text.
+          if (error instanceof ChutesCheckError) chutesCheckFailure = error.message;
+          throw error;
+        }
+      } else if (this.provider.contentEncryption === "venice-e2ee-v1") {
+        try {
+          const { prepareVeniceRequest } = await abortable(lifetime.signal, () => import("./venice-e2ee"));
+          lifetime.signal.throwIfAborted();
+          encrypted = await abortable(lifetime.signal, () => prepareVeniceRequest(request, async (url) => {
+            const report = await sendProviderRequest({
+              url, init: { method: "GET" }, headers: {}, streaming: false,
+              options: this.options, displayName: this.provider.displayName, signal: lifetime.signal,
+            });
+            if (!report.ok) {
+              discardBody(report);
+              throw new ProviderTransportError("http", "Attestation rejected.", report.status, retryAfterOption(report));
+            }
+            return readJson(report, this.options.maxJsonBytes, this.provider.displayName, lifetime.signal);
+          }, lifetime.signal));
+        } catch (error) {
+          if (lifetime.signal.aborted) throw normalizedAbort(lifetime.signal);
+          if (error instanceof ProviderTransportError) throw error;
+          throw new ProviderTransportError("encryption-failed", "Encryption failed.");
+        }
+      } else if (request.model.startsWith("e2ee-") && new URL(this.provider.chatUrl).hostname === "api.venice.ai") {
+        throw new TypeError("Select the Venice E2EE preset to use encrypted models.");
+      }
+      preparing = false;
       const response = await this.request(
-        this.provider.chatUrl,
+        chutes ? "https://api.chutes.ai/e2e/invoke" : this.provider.chatUrl,
         {
           method: "POST",
-          headers: { "content-type": "application/json", accept: "text/event-stream" },
-          body: JSON.stringify(buildOpenAiPayload(request)),
+          headers: { "content-type": "application/json", accept: "text/event-stream", ...encrypted?.headers, ...chutes?.headers },
+          body: chutes?.body ?? encrypted?.body ?? JSON.stringify(buildOpenAiPayload(request)),
         },
         lifetime.signal,
         true,
@@ -593,18 +756,15 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
         maxToolArgumentsChars: this.options.maxToolArgumentChars,
       });
       let sawDone = false;
-      for await (const message of parseSse(
+      const outer = parseSse(
         response,
         lifetime.signal,
         this.options.maxSseEventChars,
         this.provider.displayName,
-      )) {
-        if (sawDone) {
-          throw new ProviderTransportError(
-            "invalid-response",
-            `${this.provider.displayName} sent data after its completion marker.`,
-          );
-        }
+      );
+      const limit = this.options.maxSseEventChars;
+      const messages = chutes ? chutes.open(outer, new BoundedSseParser(limit), limit) : outer;
+      for await (const message of messages) {
         if (chatStreamReportedFailure(message)) {
           throw new ProviderTransportError(
             "invalid-response",
@@ -613,22 +773,65 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
         }
         if (message.data.trim() === "[DONE]") {
           sawDone = true;
-          continue;
+          break;
         }
-        yield* this.consume(assembler, message.data);
+        let data = message.data;
+        if (encrypted) {
+          try {
+            data = await encrypted.decryptFrame(data);
+          } catch {
+            throw new ProviderTransportError("encryption-failed", "Decryption failed.");
+          }
+          lifetime.signal.throwIfAborted();
+        }
+        yield* this.consume(assembler, data);
       }
-      if (!sawDone && !assembler.hasFinishReason) {
+      lifetime.signal.throwIfAborted();
+      if (!assembler.hasFinishReason || ((chutes || encrypted) && !sawDone)) {
         throw new ProviderTransportError(
           "stream-truncated",
           `${this.provider.displayName} ended its response before a completion marker.`,
         );
       }
       const final = this.finalize(assembler);
+      if (this.textOnly && final.toolCalls.length) {
+        throw new ProviderTransportError("tool-call-invalid", "A text-only gateway cannot invoke tools.");
+      }
+      const evidence = chutes?.evidence() ?? encrypted?.evidence();
+      if (evidence) this.options.onEncryptionEvidence?.(evidence);
       for (const call of final.toolCalls) yield { type: "tool-call", call };
-      yield { type: "completed", finishReason: final.finishReason };
+      yield {
+        type: "completed", finishReason: final.finishReason,
+        ...(evidence && this.provider.contentEncryption
+          ? { endpoint: { ...evidence, protocol: this.provider.contentEncryption } } : {}),
+      };
     } catch (error) {
+      if (lifetime.signal.aborted) throw providerStreamingFailure(normalizedAbort(lifetime.signal));
+      if (preparing && this.provider.contentEncryption === "chutes-e2ee-v1"
+        && (!(error instanceof ProviderTransportError) || error.code === "encryption-failed")) {
+        throw new ProviderTransportError("encryption-failed", chutesCheckFailure
+          ?? "Chutes could not prepare the encrypted request. No prompt was sent on this attempt.");
+      }
+      if (this.provider.contentEncryption === "chutes-e2ee-v1"
+        && error instanceof ProviderTransportError && error.code === "http" && error.status === 429) {
+        const code = preparing ? "chutes-discovery-limit" : "chutes-inference-limit";
+        throw new ProviderTransportError(code, providerTransportMessage(code), 429, { retryAfter: error.retryAfter });
+      }
+      if (preparing && error instanceof ProviderTransportError && (error.code === "network-or-cors"
+        || error.code === "stream-interrupted" || (error.code === "http" && (error.status ?? 0) >= 500))) {
+        const cause = error.status ? "HTTP " + error.status
+          : error.code === "stream-interrupted" ? "incomplete response" : "network or browser access";
+        throw new ProviderTransportError("setup-interrupted",
+          setupStage + " interrupted (" + cause + "). No prompt was sent on this attempt.",
+          error.status, { retryAfter: error.retryAfter });
+      }
+      if (chutes && !(error instanceof ProviderTransportError) && !(error instanceof OpenAiWireError)) {
+        throw new ProviderTransportError("encryption-failed", "Chutes stream decryption failed.");
+      }
       throw providerStreamingFailure(error);
     } finally {
+      chutes?.dispose();
+      encrypted?.dispose();
       lifetime.dispose();
     }
   }
@@ -676,7 +879,7 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
         streaming,
       });
       if (!response.ok) {
-        await discardBounded(response, this.options.maxErrorBytes);
+        discardBody(response);
         throw new ProviderTransportError(
           "http",
           `${this.provider.displayName} rejected the request with HTTP ${response.status}.`,
@@ -713,7 +916,7 @@ class OpenAiResponsesBrowserTransport implements InferenceTransport {
         lifetime.signal,
         false,
       );
-      const payload = await readJson(response, this.options.maxJsonBytes, this.provider.displayName);
+      const payload = await readJson(response, this.options.maxJsonBytes, this.provider.displayName, lifetime.signal);
       const observedAt = new Date(this.options.now()).toISOString();
       /*
        * A model directory publishes its array under `data` (OpenAI) or `models`
@@ -721,10 +924,12 @@ class OpenAiResponsesBrowserTransport implements InferenceTransport {
        * response, and it replaced a `providerId === "xai"` test that no other
        * provider could ever satisfy.
        */
+      const plan = this.provider.providerId === "chatgpt-plan";
       const records = catalogRecords(payload);
       return Object.freeze(
         records.slice(0, 2_048).flatMap((record) => {
-          const id = boundedString(record.id, 512);
+          if (plan && record.visibility !== "list") return [];
+          const id = boundedString(plan ? record.slug : record.id, 512);
           if (!id) return [];
           // Modality arrays are evidence when the record carries them and
           // absent when it does not, which is what the OpenAI lane always
@@ -737,7 +942,7 @@ class OpenAiResponsesBrowserTransport implements InferenceTransport {
               connectionGeneration: this.options.connectionGeneration,
               providerId: this.provider.providerId,
               id,
-              label: id,
+              label: plan ? boundedString(record.display_name, 512) || id : id,
               capabilities,
               availability: Object.freeze({
                 state: "unknown" as const,
@@ -787,6 +992,7 @@ class OpenAiResponsesBrowserTransport implements InferenceTransport {
           if (event.type === "completed") completed = true;
           yield event;
         }
+        if (completed) break;
       }
       if (!completed) {
         throw new ProviderTransportError(
@@ -836,7 +1042,7 @@ class OpenAiResponsesBrowserTransport implements InferenceTransport {
         streaming,
       });
       if (!response.ok) {
-        await discardBounded(response, this.options.maxErrorBytes);
+        discardBody(response);
         throw new ProviderTransportError(
           "http",
           `${this.provider.displayName} rejected the request with HTTP ${response.status}.`,
@@ -917,7 +1123,7 @@ export class AnthropicBrowserTransport implements InferenceTransport {
         url.searchParams.set("limit", "100");
         if (afterId) url.searchParams.set("after_id", afterId);
         const response = await this.request(url.toString(), { method: "GET" }, lifetime.signal, {});
-        const payload = await readJson(response, this.options.maxJsonBytes, "Anthropic");
+        const payload = await readJson(response, this.options.maxJsonBytes, "Anthropic", lifetime.signal);
         const pageRecords = catalogRecords(payload);
         records.push(...pageRecords);
         if (!isRecord(payload) || payload.has_more !== true) break;
@@ -988,6 +1194,7 @@ export class AnthropicBrowserTransport implements InferenceTransport {
           if (event.type === "completed") completed = true;
           yield event;
         }
+        if (completed) break;
       }
       if (!completed) {
         throw new ProviderTransportError(
@@ -1125,9 +1332,9 @@ export class AnthropicBrowserTransport implements InferenceTransport {
          * status plus Airship's own sentence, exactly as before.
          */
         if (captureErrorBody) {
-          captureErrorBody(await readErrorBody(response, this.options.maxErrorBytes));
+          captureErrorBody(await readErrorBody(response, this.options.maxErrorBytes, signal));
         } else {
-          await discardBounded(response, this.options.maxErrorBytes);
+          discardBody(response);
         }
         throw new ProviderTransportError(
           "http",
@@ -1146,7 +1353,6 @@ type AnthropicMessagesAttempt =
   | Readonly<{ kind: "response"; response: Response }>
   | Readonly<{ kind: "ceiling-refused"; statedCeiling: number; error: ProviderTransportError }>;
 
-type SseMessage = Readonly<{ event?: string; data: string }>;
 
 class ResponsesStreamAssembler {
   private readonly toolCalls = new Map<string, { id: string; name: string; argumentsJson: string }>();
@@ -1161,7 +1367,7 @@ class ResponsesStreamAssembler {
     }
     const payload = parseRecord(message.data, "Responses stream event");
     const type = boundedString(payload.type, 128) ?? message.event;
-    if (type === "error") {
+    if (type === "error" || type === "response.failed" || type === "response.cancelled") {
       throw new ProviderTransportError("invalid-response", "Provider returned a streaming error.");
     }
     if (type === "response.output_text.delta") {
@@ -1194,6 +1400,16 @@ class ResponsesStreamAssembler {
     if (type === "response.completed" || type === "response.incomplete") {
       this.sawTerminal = true;
       const response = isRecord(payload.response) ? payload.response : payload;
+      if ((response.status != null && response.status !== type.slice("response.".length)) || response.error != null) {
+        throw new ProviderTransportError("invalid-response", "Conflicting provider response status.");
+      }
+      if (type === "response.incomplete" && this.toolCalls.size > 0) {
+        throw new ProviderTransportError("tool-call-invalid", "Incomplete response with pending tools.");
+      }
+      if (type === "response.incomplete" && (!isRecord(response.incomplete_details)
+        || response.incomplete_details.reason !== "max_output_tokens")) {
+        throw new ProviderTransportError("stream-truncated", "No output limit was reported.");
+      }
       const events: InferenceEvent[] = [];
       const usage = isRecord(response.usage) ? response.usage : undefined;
       const inputTokens = tokenCount(usage?.input_tokens);
@@ -1201,7 +1417,10 @@ class ResponsesStreamAssembler {
       if (inputTokens !== undefined || outputTokens !== undefined) {
         events.push({ type: "usage", inputTokens, outputTokens });
       }
-      const calls = [...this.toolCalls.values()].map(parseToolCall);
+      const calls = [...this.toolCalls.values()].map((tool) => {
+        if (!tool.argumentsJson.trim()) throw new ProviderTransportError("tool-call-invalid", "No function arguments arrived.");
+        return parseToolCall(tool);
+      });
       events.push(...calls.map((call): InferenceEvent => ({ type: "tool-call", call })));
       events.push({
         type: "completed",
@@ -1333,6 +1552,9 @@ class AnthropicStreamAssembler {
     }
     if (type === "message_stop") {
       this.sawTerminal = true;
+      if ((this.tools.size > 0) !== (this.stopReason === "tool_use")) {
+        throw new ProviderTransportError("tool-call-invalid", "Incomplete tool-use response.");
+      }
       const calls = [...this.tools.values()].map(parseToolCall);
       const events: InferenceEvent[] = [];
       if (this.inputTokens !== undefined || this.outputTokens !== undefined) {
@@ -1604,7 +1826,8 @@ function chatStreamReportedFailure(message: SseMessage): boolean {
 /** Re-speak shared-wire parse verdicts without provider bytes or identifiers. */
 function chatWireFailure(error: unknown): unknown {
   if (!(error instanceof OpenAiWireError)) return error;
-  const code = error.code === "tool-call-invalid"
+  const code = error.code === "sse-truncated" ? "stream-truncated" as const
+    : error.code === "tool-call-invalid"
     ? "tool-call-invalid" as const
     : error.code === "sse-limit"
       ? "response-too-large" as const
@@ -1755,6 +1978,7 @@ function resolveOptions(options: BrowserCloudTransportOptions): ResolvedBrowserO
         return Object.freeze({
           authMethodId: metadata.authMethodId,
           authKind: metadata.authKind,
+          providerId: metadata.providerId,
         });
       }
     : undefined;
@@ -1793,6 +2017,7 @@ function resolveOptions(options: BrowserCloudTransportOptions): ResolvedBrowserO
     ...(options.maxOutputTokensForModel
       ? { maxOutputTokensForModel: options.maxOutputTokensForModel }
       : {}),
+    ...(options.onEncryptionEvidence ? { onEncryptionEvidence: options.onEncryptionEvidence } : {}),
     now: options.now ?? Date.now,
   });
 }
@@ -1824,18 +2049,12 @@ class RequestLifetime {
 }
 
 async function resolveApiKey(getter: ProviderApiKeyGetter, signal: AbortSignal): Promise<string> {
-  if (signal.aborted) throw normalizedAbort(signal);
-  let rejectAbort: ((reason?: unknown) => void) | undefined;
-  const abort = new Promise<never>((_, reject) => {
-    rejectAbort = reject;
-  });
-  const onAbort = () => rejectAbort?.(normalizedAbort(signal));
-  signal.addEventListener("abort", onAbort, { once: true });
   try {
-    const key = await Promise.race([Promise.resolve().then(getter), abort]);
+    const key = await abortable(signal, async () => getter());
     return requiredString(key, "Provider API key", 16 * 1024);
-  } finally {
-    signal.removeEventListener("abort", onAbort);
+  } catch (error) {
+    if (signal.aborted) throw normalizedAbort(signal);
+    throw error;
   }
 }
 
@@ -1863,7 +2082,7 @@ type ProviderSend = Readonly<{
 async function sendProviderRequest(request: ProviderSend): Promise<Response> {
   if (!request.bridgeProvider) {
     try {
-      return await request.options.fetch(request.url, {
+      return await abortable(request.signal, () => request.options.fetch(request.url, {
         ...request.init,
         cache: "no-store",
         credentials: "omit",
@@ -1871,7 +2090,7 @@ async function sendProviderRequest(request: ProviderSend): Promise<Response> {
         referrerPolicy: "no-referrer",
         signal: request.signal,
         headers: { ...request.headers },
-      });
+      }));
     } catch (error) {
       throw normalizeFetchFailure(error, request.signal, request.displayName);
     }
@@ -2012,16 +2231,16 @@ function normalizedAbort(signal: AbortSignal): ProviderTransportError {
       });
 }
 
-async function readJson(response: Response, maxBytes: number, provider: string): Promise<unknown> {
+export async function readJson(response: Response, maxBytes: number, provider: string, signal?: AbortSignal): Promise<unknown> {
   const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
   if (!contentType.includes("application/json")) {
-    await discardBounded(response, maxBytes);
+    discardBody(response);
     throw new ProviderTransportError(
       "invalid-content-type",
       `${provider} returned a non-JSON catalog response.`,
     );
   }
-  const text = await readBoundedText(response, maxBytes, provider);
+  const text = await readBoundedText(response, maxBytes, provider, signal);
   try {
     return JSON.parse(text);
   } catch (error) {
@@ -2037,7 +2256,7 @@ async function readJson(response: Response, maxBytes: number, provider: string):
 function requireEventStream(response: Response, provider: string) {
   const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
   if (!contentType.includes("text/event-stream")) {
-    void response.body?.cancel();
+    discardBody(response);
     throw new ProviderTransportError(
       "invalid-content-type",
       `${provider} returned a non-SSE inference response.`,
@@ -2057,18 +2276,23 @@ async function* parseSse(
   if (!response.body) throw new ProviderTransportError("invalid-response", "SSE body is missing.");
   const reader = response.body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  const parser = new ProviderSseParser(maxEventChars);
+  const parser = new BoundedSseParser(maxEventChars);
+  let ended = false;
   try {
     for (;;) {
       if (signal.aborted) throw normalizedAbort(signal);
-      const { done, value } = await reader.read();
-      if (done) break;
+      const { done, value } = await abortable(signal, () => reader.read()).catch((error) => {
+        if (error instanceof ExtensionBridgeError || signal.aborted) throw error;
+        throw new ProviderTransportError("stream-interrupted", "Stream read failed.");
+      });
+      if (done) { ended = true; break; }
       for (const message of parser.push(decoder.decode(value, { stream: true }))) yield message;
     }
     for (const message of parser.push(decoder.decode(), true)) yield message;
   } catch (error) {
     if (signal.aborted) throw normalizedAbort(signal);
     if (error instanceof ProviderTransportError) throw error;
+    if (error instanceof OpenAiWireError) throw chatWireFailure(error);
     // A bridged stream reports its own failure through the body, so the cause
     // arrives here rather than at the request call; it must keep its name.
     if (error instanceof ExtensionBridgeError) throw normalizeBridgeFailure(error, provider, signal);
@@ -2076,66 +2300,8 @@ async function* parseSse(
       cause: error,
     });
   } finally {
+    if (!ended) void reader.cancel().catch(() => undefined);
     reader.releaseLock();
-  }
-}
-
-class ProviderSseParser {
-  private buffer = "";
-  private data: string[] = [];
-  private event?: string;
-  private eventChars = 0;
-
-  constructor(private readonly maxEventChars: number) {}
-
-  push(chunk: string, final = false): SseMessage[] {
-    this.buffer += chunk;
-    if (this.buffer.length + this.eventChars > this.maxEventChars) this.limit();
-    const messages: SseMessage[] = [];
-    for (;;) {
-      const match = /\r\n|\n|\r/u.exec(this.buffer);
-      if (!match) break;
-      const line = this.buffer.slice(0, match.index);
-      this.buffer = this.buffer.slice(match.index + match[0].length);
-      this.line(line, messages);
-    }
-    if (final) {
-      if (this.buffer) this.line(this.buffer, messages);
-      this.buffer = "";
-      this.dispatch(messages);
-    }
-    return messages;
-  }
-
-  private line(line: string, messages: SseMessage[]) {
-    if (!line) {
-      this.dispatch(messages);
-      return;
-    }
-    if (line.startsWith(":")) return;
-    const colon = line.indexOf(":");
-    const field = colon < 0 ? line : line.slice(0, colon);
-    let value = colon < 0 ? "" : line.slice(colon + 1);
-    if (value.startsWith(" ")) value = value.slice(1);
-    if (field === "event") this.event = value;
-    if (field === "data") {
-      this.eventChars += value.length + 1;
-      if (this.eventChars > this.maxEventChars) this.limit();
-      this.data.push(value);
-    }
-  }
-
-  private dispatch(messages: SseMessage[]) {
-    if (this.data.length) {
-      messages.push(Object.freeze({ ...(this.event ? { event: this.event } : {}), data: this.data.join("\n") }));
-    }
-    this.data = [];
-    this.event = undefined;
-    this.eventChars = 0;
-  }
-
-  private limit(): never {
-    throw new ProviderTransportError("response-too-large", "Provider SSE event exceeds the client limit.");
   }
 }
 
@@ -2143,10 +2309,11 @@ async function readBoundedText(
   response: Response,
   maxBytes: number,
   provider = "provider",
+  signal?: AbortSignal,
 ): Promise<string> {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) {
-    void response.body?.cancel();
+    discardBody(response);
     throw new ProviderTransportError("response-too-large", "Provider response exceeds the client limit.");
   }
   if (!response.body) return "";
@@ -2159,7 +2326,7 @@ async function readBoundedText(
       let done: boolean;
       let value: Uint8Array | undefined;
       try {
-        ({ done, value } = await reader.read());
+        ({ done, value } = signal ? await abortable(signal, () => reader.read()) : await reader.read());
       } catch (error) {
         // A bridged body fails through the stream. Keep the bridge's own cause
         // rather than letting it surface as an unclassified read error, and
@@ -2167,30 +2334,28 @@ async function readBoundedText(
         // in `normalizeBridgeFailure` supply their own article, so a display
         // name is the whole argument and "The provider" reads back as "the The
         // provider request" in the one branch whose job is naming the provider.
+        if (signal?.aborted) throw normalizedAbort(signal);
         if (error instanceof ExtensionBridgeError) throw normalizeBridgeFailure(error, provider);
-        throw error;
+        throw new ProviderTransportError("stream-interrupted", "Response interrupted.");
       }
       if (done) break;
       if (!value) continue;
       bytes += value.byteLength;
       if (bytes > maxBytes) {
-        void reader.cancel();
         throw new ProviderTransportError("response-too-large", "Provider response exceeds the client limit.");
       }
       output += decoder.decode(value, { stream: true });
     }
     return output + decoder.decode();
   } finally {
+    void reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 }
 
-async function discardBounded(response: Response, maxBytes: number): Promise<void> {
-  try {
-    await readBoundedText(response, maxBytes);
-  } catch {
-    void response.body?.cancel();
-  }
+/** A refusal we won't inspect must not wait for an unbounded body or socket close. */
+function discardBody(response: Response): void {
+  void response.body?.cancel().catch(() => undefined);
 }
 
 /**
@@ -2200,11 +2365,10 @@ async function discardBounded(response: Response, maxBytes: number): Promise<voi
  * string rather than replacing the refusal with a parse failure: the caller's
  * original error is what the operator must see.
  */
-async function readErrorBody(response: Response, maxBytes: number): Promise<string> {
+async function readErrorBody(response: Response, maxBytes: number, signal: AbortSignal): Promise<string> {
   try {
-    return await readBoundedText(response, maxBytes);
+    return await readBoundedText(response, maxBytes, "Anthropic", signal);
   } catch {
-    void response.body?.cancel();
     return "";
   }
 }

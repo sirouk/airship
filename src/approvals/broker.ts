@@ -1,6 +1,7 @@
 import type {
   ApprovalDecision,
   ApprovalPolicy,
+  ApprovalProvenance,
   JsonValue,
   ToolContext,
   ToolDefinition,
@@ -95,6 +96,7 @@ export type ApprovalBrokerOptions = Readonly<{
 
 type PendingEntry = {
   request: PendingApproval;
+  context: ToolContext;
   resolve: (decision: ApprovalDecision) => void;
   timer: ReturnType<typeof setTimeout>;
   signal: AbortSignal;
@@ -160,6 +162,9 @@ export function approvalRequestId(context: Readonly<Pick<ToolContext, "sessionId
  * raw value after `request` returns.
  */
 export class ApprovalBroker {
+  // The requesting policy was captured before the dialog opened. Only this
+  // exact review may report a mode committed by its confirming button.
+  private readonly confirmedModes = new WeakMap<ToolContext, ApprovalProvenance["mode"]>();
   private readonly entries = new Map<string, PendingEntry>();
   private readonly outcomes = new Map<string, ApprovalOutcome>();
   private readonly postponed = new Set<string>();
@@ -313,7 +318,7 @@ export class ApprovalBroker {
       // Not `deny`: the clock running out is the absence of a decision, and the
       // record that reads this must not report it as one the person made.
       const timer = setTimeout(() => this.settle(id, "expired"), this.decisionTimeoutMs);
-      this.entries.set(id, { request, resolve, timer, signal: context.signal, abort });
+      this.entries.set(id, { request, context, resolve, timer, signal: context.signal, abort });
       // Filed as waiting rather than as a demand: see `focusSession`.
       if (this.focused !== undefined && context.sessionId !== this.focused) this.postponed.add(id);
       context.signal.addEventListener("abort", abort, { once: true });
@@ -328,7 +333,33 @@ export class ApprovalBroker {
    */
   decide(id: string, decision: ApprovalDecision): boolean {
     if (decision !== "allow" && decision !== "deny") return false;
+    const entry = this.entries.get(id);
+    if (!entry || this.expireIfDue(entry.request)) return false;
     return this.settle(id, decision);
+  }
+
+  // A suspended page can receive a click before its overdue timer runs.
+  private expireIfDue(request: PendingApproval): boolean {
+    if (Date.parse(request.expiresAt) > Date.parse(this.now())) return false;
+    this.settle(request.id, "expired");
+    return true;
+  }
+
+  canChangeMode(request: PendingApproval): boolean {
+    return this.entries.get(request.id)?.request === request && !this.postponed.has(request.id) && !this.expireIfDue(request);
+  }
+
+  allowWithMode(request: PendingApproval, mode: ApprovalProvenance["mode"]): boolean {
+    const entry = this.entries.get(request.id);
+    if (!entry || entry.signal.aborted || !this.canChangeMode(request)) return false;
+    this.confirmedModes.set(entry.context, mode);
+    return this.settle(request.id, "allow");
+  }
+
+  takeConfirmedMode(context: ToolContext) {
+    const mode = this.confirmedModes.get(context);
+    this.confirmedModes.delete(context);
+    return mode;
   }
 
   /**

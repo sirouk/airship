@@ -1,4 +1,5 @@
 import { render } from "preact";
+import { handleChatGPTCallback } from "./inference/providers/chatgpt-callback";
 import { App } from "./ui/app";
 import { applyPreferenceOverrides, loadPreferenceOverrides } from "./ui/platform-shell";
 import { observeKeyboardIntent } from "./ui/keyboard-intent";
@@ -24,7 +25,7 @@ applyPreferenceOverrides(loadPreferenceOverrides());
 // Modality tracking for the one ring `:focus-visible` cannot decide: focus
 // moved programmatically to the content pane. See `ui/keyboard-intent.ts`.
 observeKeyboardIntent();
-void bootAirship();
+if (!handleChatGPTCallback()) void bootAirship();
 
 async function bootAirship(): Promise<void> {
   if (import.meta.env.PROD) {

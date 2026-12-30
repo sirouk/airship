@@ -74,6 +74,8 @@
 
 .brand-mark {
   position: relative;
+  display: grid;
+  place-items: center;
   margin-right: 10px;
   color: var(--brand-mark);
 }
@@ -87,26 +89,19 @@
   white-space: nowrap;
 }
 
-.brand-mark::after {
-  position: absolute;
-  right: -5px;
-  bottom: 4px;
-  width: 7px;
-  border-top: 2px solid var(--brand-mark);
-  content: "";
-  transform: rotate(-28deg);
-  transform-origin: left center;
-}
+.brand-mark svg { max-width: 100%; }
 
 .brand-name {
   font-family: var(--font-display);
   font-size: var(--fs-title);
-  letter-spacing: 0.01em;
+  font-weight: var(--fw-title);
+  letter-spacing: -0.035em;
 }
 
 .edition {
-  align-self: flex-end;
-  margin: 0 0 13px 8px;
+  margin-left: var(--sp-3);
+  max-width: 9ch;
+  line-height: 1.25;
 }
 
 /*
@@ -592,19 +587,23 @@
 }
 
 .chat-nav-new {
-  display: grid;
-  place-items: center;
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
   min-width: 32px;
-  min-height: 32px;
+  min-height: 40px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-control);
-  color: var(--ink-faint);
-  background: transparent;
+  color: var(--ground);
+  background: var(--accent-bright);
   cursor: pointer;
-  font-size: var(--fs-lead);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-strong);
 }
-.chat-nav-new:hover:not(:disabled) { color: var(--accent-bright); border-color: var(--line-control); background: color-mix(in srgb, var(--ink) 2.6%, transparent); }
+.chat-nav-new:hover:not(:disabled) { background: var(--accent); }
 
 .chat-nav-disclosure,
 .rail-expander {
@@ -709,9 +708,7 @@
   gap: var(--sp-2);
   align-items: center;
   min-height: 36px;
-  padding: 0 var(--sp-1) 0 var(--sp-2);
-  border-bottom: 1px solid var(--line);
-  background: var(--surface-soft);
+  padding: var(--sp-1) 0 var(--sp-2);
 }
 
 .rail-recents__header strong {
@@ -750,7 +747,13 @@
   gap: 2px;
   align-items: center;
   min-width: 0;
+  border-radius: var(--radius-control);
 }
+.recent-conversation-row:has(.recent-conversation.active) {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.recent-conversation-row .recent-conversation.active { background: none; color: var(--ink); }
+.recent-conversation-row:has(.recent-conversation__running) .recent-conversation__meta { display: none; }
 
 .recent-conversation-row > .recent-conversation { grid-column: 1; grid-row: 1 / span 2; }
 /* The mark and the time stack in one narrow trailing column: two readings of
@@ -879,7 +882,7 @@
 }
 
 .recent-conversation:hover,
-.recent-conversation.active { color: var(--ink); background: color-mix(in srgb, var(--ink) 2.6%, transparent); }
+.recent-conversation.active { color: var(--ink); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .recent-conversation > span:first-child { color: var(--verdigris); font-size: var(--fs-micro); }
 .recent-conversation > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent-conversation--thread {
@@ -938,7 +941,16 @@
    not a bordered button: the hairline box it drew for itself was a third
    left-edge language in a rail that already had two, and the separation it was
    really buying belongs to the scroller's end, below. */
-.recent-conversations .nav-item { margin-top: var(--sp-1); }
+.recent-conversations .nav-item {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-body);
+}
+.recent-conversations .nav-item.active {
+  border-color: transparent;
+  background: var(--surface-raised);
+}
+.recent-conversations .nav-item.active::before { content: none; }
 
 /* This row carries no icon span, and `.nav-item`'s first track is the 25px
    reserved for one: without this its whole label owns exactly those 25px and
@@ -978,7 +990,8 @@
   color: var(--ink-muted);
   background: transparent;
   cursor: pointer;
-  font-size: var(--fs-caption);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-strong);
   text-align: left;
 }
 

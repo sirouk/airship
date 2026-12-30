@@ -19,6 +19,17 @@ function context(controller = new AbortController()): ToolContext {
 }
 
 describe("ApprovalBroker", () => {
+  it("expires a click received after suspension even before the timer is dispatched", async () => {
+    let now = 0;
+    const broker = new ApprovalBroker({ now: () => new Date(now).toISOString(), decisionTimeoutMs: 500 });
+    const pending = broker.request(writeTool, {}, context());
+    const { id } = broker.snapshot().pending[0]!;
+    now = 500;
+    expect(broker.decide(id, "allow")).toBe(false);
+    await expect(pending).resolves.toBe("deny");
+    expect(broker.takeOutcome(id)).toBe("expired");
+  });
+
   it("publishes a redacted request and settles it exactly once", async () => {
     const broker = new ApprovalBroker({ now: () => "2026-07-18T00:00:00.000Z" });
     const snapshots: number[] = [];

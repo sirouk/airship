@@ -70,7 +70,8 @@ test("the storage selector switches between its two stock modes by keyboard", as
   await page.keyboard.press("Enter");
 
   await expect(trigger).toContainText("Ephemeral");
-  await expect(page.getByText("No endpoint, credential authority, or workspace key is attached.", { exact: true })).toBeVisible();
+  await expect(page.getByText(/No cloud or device Vault is attached\./u)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Set up on this device" })).toBeEnabled();
   await expect.poll(() => page.evaluate(() =>
     JSON.parse(localStorage.getItem("airship.display-preferences.v1") ?? "null")?.vaultBackend
   )).toBe("ephemeral");

@@ -71,14 +71,35 @@ async function openThemeLibrary(page: Page, mode: "dark" | "light"): Promise<voi
   await expect(page.locator(".theme-options")).toBeVisible();
 }
 
+test("switching built-in agents applies each palette and layout without carrying over the last one", async ({ page }) => {
+  await page.goto("/#chat");
+  const root = page.locator("html");
+  // At tablet width the compact header and the sidebar both expose the picker.
+  const picker = page.getByRole("button", { name: "Agent profile", exact: true }).first();
+  await expect(root).toHaveAttribute("data-theme", "aurora");
+
+  for (const [name, theme, accent, density, typeScale] of [
+    ["Trace", "dune", "#ffb740", "comfortable", "large"],
+    ["Forge", "nightfall", "#bd93f9", "compact", "default"],
+    ["Echo", "aurora", "#28def4", "comfortable", "default"],
+  ] as const) {
+    await picker.click();
+    await page.getByRole("listbox", { name: "Agent profile" }).getByRole("option", { name, exact: true }).click();
+    await expect(root).toHaveAttribute("data-theme", theme);
+    await expect(root).toHaveAttribute("data-presentation-density", "balanced");
+    await expect(root).toHaveAttribute("data-density", density);
+    await expect(root).toHaveAttribute("data-type-scale", typeScale);
+    expect(await root.evaluate(el => getComputedStyle(el).getPropertyValue("--accent").trim())).toBe(accent);
+  }
+});
+
 test("previewing a theme leaves every display preference exactly where the user set it", async ({ page }) => {
   await openThemeLibrary(page, "dark");
   const before = await readPresentation(page);
   expect(before).toEqual({ ...PINNED });
-  // Foundry's palette *is* the dark stylesheet, so the shipped default profile
-  // writes no inline property at all. That is the baseline a preview departs
-  // from and the state Cancel must return to.
-  expect(await inlineSurface(page)).toBe("");
+  // Cancel must restore Echo's actual palette, not the base dark stylesheet.
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "aurora");
+  expect(await inlineSurface(page)).toBe("#102032");
 
   /*
    * Anchored on the option's own `<strong>`, not its accessible name: name
@@ -105,8 +126,8 @@ test("previewing a theme leaves every display preference exactly where the user 
   await expect(page.getByText("Previewing — not saved")).toBeVisible();
 
   await page.getByRole("button", { name: "Cancel preview" }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "foundry");
-  expect(await inlineSurface(page)).toBe("");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "aurora");
+  expect(await inlineSurface(page)).toBe("#102032");
   expect(await readPresentation(page), "cancelled preview").toEqual({ ...PINNED });
 });
 
@@ -120,7 +141,7 @@ test("previewing a dark-scheme theme on Paper keeps the light instrument", async
    * with the manifest the only truthful answer is to write nothing and let the
    * light stylesheet own the instrument — otherwise nine dark roles get pinned
    * inline over light dividers and inks, which is what made Paper unreadable on
-   * the Research and Developer profiles. Asserted on the inline layer, because
+   * the dark-themed profiles. Asserted on the inline layer, because
    * inline is precisely what outranked the light sheet.
    */
   await themeOption(page, "Verdigris").click();

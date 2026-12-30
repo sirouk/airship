@@ -107,6 +107,9 @@ export class InferenceModelCatalog {
     connectionGeneration: number,
   ): readonly InferenceModelDescriptor[] {
     const entry = this.#modelsByConnection.get(connectionId);
+    if (entry?.generation === connectionGeneration && entry.providerId === "chatgpt-plan") {
+      return Object.freeze([...entry.models.values()]);
+    }
     return Object.freeze(
       [...(entry?.generation === connectionGeneration ? entry.models.values() : [])]
         .sort((left, right) => left.id.localeCompare(right.id)),

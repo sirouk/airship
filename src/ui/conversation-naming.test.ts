@@ -63,7 +63,7 @@ describe("conversation naming", () => {
 
   it("keeps the approval dock reading through that one helper", () => {
     expect(source).toContain("return conversationDisplayTitle(");
-    expect(source).toContain("<ApprovalDockView broker={approvalBroker} conversationName={conversationDisplayName} />");
+    expect(source).toMatch(/<ApprovalDockView\s[^>]*conversationName=\{conversationDisplayName\}/u);
   });
 
   it("keeps minting and matching on the same helpers", () => {

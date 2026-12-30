@@ -4,7 +4,8 @@ import { isDeployableGoogleOAuthClientId } from "../storage/google-drive-configu
 import type { GoogleIdentityServicesAuthorizer, MemoryOnlyGoogleAccessTokenProvider } from "../storage/google-drive-auth";
 import type { ConfigureGoogleDriveVaultRequest } from "../vault";
 import type { JSX } from "preact";
-import type { WorkspaceRecoveryMaterial } from "../vault/recovery";
+import { recoverySeed, type WorkspaceRecoveryMaterial } from "../vault/recovery";
+import { LoopbackPasskeyHint, useVaultPasskey } from "./vault-passkey";
 import "./google-drive-setup.css";
 
 /**
@@ -51,9 +52,15 @@ export function GoogleDriveSetup({ onConfigure }: Readonly<{
   const [importedRecovery, setImportedRecovery] = useState("");
   const [showImportedRecovery, setShowImportedRecovery] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [prepared, setPrepared] = useState(false);
+  const [gis, setGis] = useState<"loading" | "ready" | "failed">("loading");
+  const prepared = gis === "ready";
+  const [preparation, setPreparation] = useState(0);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string>();
+  const passkey = useVaultPasskey(available);
+  const unlocking = useRef<AbortController>();
+  const unlocked = useRef<Awaited<ReturnType<typeof import("../vault/passkey").unlockVaultPasskey>>>();
+  const [passkeyReady, setPasskeyReady] = useState(false);
   const authorityHandedOff = useRef(false);
   const session = useMemo(() => ({ current: undefined as undefined | {
     provider: MemoryOnlyGoogleAccessTokenProvider;
@@ -63,24 +70,55 @@ export function GoogleDriveSetup({ onConfigure }: Readonly<{
   useEffect(() => {
     if (!available) return;
     let current = true;
+    setGis("loading");
+    setStatus(undefined);
     void loadDeferredCapabilities().then(async (capabilities) => {
+      if (!current) return;
       const provider = new capabilities.MemoryOnlyGoogleAccessTokenProvider();
       const authorizer = new capabilities.GoogleIdentityServicesAuthorizer(clientId, provider);
       session.current = { provider, authorizer };
       await authorizer.prepare();
-      if (current) setPrepared(true);
-    }).catch(() => current && setStatus(
-      "Google sign-in could not be prepared. Check this deployment’s Google client ID and script policy, then retry.",
-    ));
+      if (current) setGis("ready");
+    }).catch(() => { if (current) setGis("failed"); });
     return () => {
       current = false;
+      unlocking.current?.abort();
+      unlocked.current = undefined;
       // After a successful handoff the coordinator owns credential cleanup.
       // Resetting here would revoke the page-memory token between configure
       // and the mandatory live probe as this setup surface unmounts.
       if (!authorityHandedOff.current) session.current?.authorizer.reset();
       session.current = undefined;
     };
-  }, [available, clientId, session]);
+  }, [available, clientId, preparation, session]);
+
+  useEffect(() => () => recovery?.clear(), [recovery]);
+
+  // Keep Google consent a separate user gesture. A successful local unlock
+  // grants no Drive authority, and GIS may need to open a popup immediately.
+  async function unlock(): Promise<void> {
+    if (busy || !passkey?.linked || passkey.reason) return;
+    const controller = new AbortController();
+    unlocking.current = controller;
+    setBusy(true);
+    setStatus(undefined);
+    setImportedRecovery("");
+    setShowImportedRecovery(false);
+    try {
+      const api = await import("../vault/passkey");
+      const result = await api.unlockVaultPasskey(controller.signal).catch((error) => {
+        if (!controller.signal.aborted) setStatus(api.passkeyMessage(error));
+      });
+      if (!result || controller.signal.aborted) return;
+      unlocked.current = result;
+      setPasskeyReady(true);
+    } catch {
+      if (!controller.signal.aborted) setStatus("Passkey unlock failed. Use your saved recovery key.");
+    } finally {
+      unlocking.current = undefined;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
 
   async function generateRecovery(): Promise<void> {
     recovery?.clear();
@@ -92,6 +130,8 @@ export function GoogleDriveSetup({ onConfigure }: Readonly<{
   }
 
   function recoverExisting(): void {
+    unlocked.current = undefined;
+    setPasskeyReady(false);
     recovery?.clear();
     setRecovery(undefined);
     setImportedRecovery("");
@@ -103,24 +143,32 @@ export function GoogleDriveSetup({ onConfigure }: Readonly<{
   async function connect(): Promise<void> {
     const preparedSession = session.current;
     if (!preparedSession || !prepared) { setStatus("Google sign-in is not ready yet."); return; }
-    if (!recovery && !importedRecovery.trim()) { setStatus("Generate or import the workspace recovery key first."); return; }
+    const returned = unlocked.current;
+    if (!returned && !recovery && !importedRecovery.trim()) { setStatus("Generate or import the workspace recovery key first."); return; }
     if (recovery && !saved) { setStatus("Confirm that the one-time recovery key is saved before connecting."); return; }
     setBusy(true);
     setStatus("Waiting for Google account consent…");
     try {
-      const capabilities = await loadDeferredCapabilities();
-      const workspaceKey = recovery?.workspaceKey ?? await capabilities.importWorkspaceRecoveryKey(importedRecovery);
+      // GIS must open the account chooser in the original click. In particular
+      // don't spend its user activation waiting for a Web Crypto key import.
+      if (!returned && !recovery) recoverySeed(importedRecovery).fill(0);
       await preparedSession.authorizer.authorize({ selectAccount: true });
+      if (preparedSession !== session.current) return;
+      const capabilities = await loadDeferredCapabilities();
+      const workspaceKey = returned?.key ?? recovery?.workspaceKey ?? await capabilities.importWorkspaceRecoveryKey(importedRecovery);
       setStatus("Opening the encrypted Airship workspace in Google Drive…");
       const identity = await capabilities.readGoogleAccountIdentity(preparedSession.provider);
       const manager = new capabilities.GoogleDriveWorkspaceManager(preparedSession.provider, workspaceKey);
       const workspace = recovery
         ? await manager.connectOrCreate(folderName)
         : await manager.connectExisting();
+      await returned?.checkDrive(workspace);
+      if (preparedSession !== session.current) return;
       const store = new capabilities.GoogleDriveObjectStore({
         tokenProvider: preparedSession.provider,
         workspace,
         workspaceKey,
+        requireExistingIndex: !recovery,
       });
       authorityHandedOff.current = true;
       try {
@@ -132,7 +180,7 @@ export function GoogleDriveSetup({ onConfigure }: Readonly<{
           // The coordinator retains this closure with the active direct store.
           // It invokes GIS only from a later Vault click/tap and replaces the
           // expiring access token in the same memory-only provider.
-          reauthorize: async () => { await preparedSession.authorizer.reauthorize(); },
+          reauthorize: async () => { await preparedSession.authorizer.reauthorize(identity.subject); },
           reset: () => preparedSession.authorizer.reset(),
         }));
       } catch (error) {
@@ -140,11 +188,14 @@ export function GoogleDriveSetup({ onConfigure }: Readonly<{
         throw error;
       }
       recovery?.clear();
+      unlocked.current = undefined;
+      setPasskeyReady(false);
       setRecovery(undefined);
       setImportedRecovery("");
       setShowImportedRecovery(false);
       setStatus(`Connected ${identity.email}. Live storage verification is next.`);
     } catch (error) {
+      if (!authorityHandedOff.current) preparedSession.provider.reset();
       setStatus(error instanceof Error ? error.message : "Google Drive connection failed safely.");
     } finally {
       setBusy(false);
@@ -161,13 +212,12 @@ export function GoogleDriveSetup({ onConfigure }: Readonly<{
       <h2 id="google-drive-setup-title">{available
         ? "Connect your Google Drive"
         : "Google Drive is not available in this build"}</h2>
-      {available ? <p class="google-drive-setup__eyebrow">Recommended durability</p> : null}
-      <span data-state={available ? "ready" : "unavailable"}>{available ? "Browser → Drive" : "Unavailable in this build"}</span>
+      {available ? <p class="google-drive-setup__eyebrow">{passkeyReady || recovery ? "3. Sign in to Google" : "2. Choose a workspace"}</p> : null}
     </header>
     {/* A build with no OAuth client cannot open a Drive folder, so it does not
         claim it can. The capability sentence renders only where it is true. */}
     {available
-      ? <p>Airship creates a visible folder in your Drive and stores only client-encrypted manifests and segments. Google never receives the workspace key.</p>
+      ? <p>Only encrypted files go into your Drive folder. Google never receives the workspace key.</p>
       /* "no usable", not "no": this state is now also reached by a deployment
          that set a malformed client ID, and telling that operator they set
          nothing would send them looking in the wrong place. */
@@ -191,13 +241,20 @@ export function GoogleDriveSetup({ onConfigure }: Readonly<{
         </div>
       </details>
     </> : <>
-      {recovery ? <label>New workspace folder<input value={folderName} maxLength={120} onInput={(event) => setFolderName(event.currentTarget.value)} /></label> : <div class="google-drive-setup__notice">
-        <strong>Recover an existing workspace</strong>
-        <p>Airship discovers the app-created folder from the key after Google account selection. A wrong account or key fails closed and never creates a blank replacement.</p>
-      </div>}
-      <div class="google-drive-setup__key">
-        <strong>Workspace recovery</strong>
-        <p>This key—not your Google account—decrypts the vault. Save it once so another device can open the same workspace.</p>
+      {passkey?.linked && !recovery ? <div class="google-drive-setup__notice">
+        <strong>{passkeyReady ? "Vault key unlocked" : "Return with your passkey"}</strong>
+        <p>{passkeyReady ? "Choose the Google account that holds this Vault. Airship will check the original workspace before opening it."
+          : passkey.reason ?? "Unlock in this browser, then sign in to Google. No Google access token was saved."}</p>
+        <div class="google-drive-setup__actions">
+          {passkeyReady ? <button type="button" disabled={busy} onClick={recoverExisting}>Use recovery key instead</button>
+            : !passkey.reason ? <button type="button" data-vault-unlock onClick={() => void unlock()} disabled={busy || !prepared}>
+              Unlock with passkey
+            </button> : null}
+        </div>
+      </div> : null}
+      {recovery ? <label>New workspace folder<input value={folderName} maxLength={120} onInput={(event) => setFolderName(event.currentTarget.value)} /></label> : null}
+      {passkeyReady ? null : <div class="google-drive-setup__key">
+        {recovery ? <strong>Save this key outside Airship. You’ll need it on a new device.</strong> : null}
         {/* Starting a new workspace is the first-run path, so its control leads
             the block rather than trailing the paste box as a grey afterthought. */}
         <div class="google-drive-setup__recovery-actions">
@@ -208,6 +265,8 @@ export function GoogleDriveSetup({ onConfigure }: Readonly<{
           <output><RecoveryKeyGroups value={recovery.displayValue} /></output>
           <label class="google-drive-setup__check"><input type="checkbox" checked={saved} onChange={(event) => setSaved(event.currentTarget.checked)} /> I saved this recovery key</label>
         </> : <>
+          <strong>Recover an existing workspace</strong>
+          <p>Paste your key below. A different key or account won’t create a blank replacement.</p>
           <textarea
             class={showImportedRecovery ? "" : "google-drive-setup__masked"}
             value={importedRecovery}
@@ -224,12 +283,16 @@ export function GoogleDriveSetup({ onConfigure }: Readonly<{
           />
           <label class="google-drive-setup__check"><input type="checkbox" checked={showImportedRecovery} onChange={(event) => setShowImportedRecovery(event.currentTarget.checked)} /> Show imported recovery key</label>
         </>}
-      </div>
-      <div class="google-drive-setup__actions">
-        <button type="button" onClick={() => void connect()} disabled={!prepared || busy}>{busy ? "Connecting…" : prepared ? recovery ? "Create with Google Drive" : "Recover with Google Drive" : "Preparing Google sign-in…"}</button>
-      </div>
+      </div>}
+      {gis === "failed" ? <>
+        <p class="google-drive-setup__status" role="status">Google sign-in could not be prepared. Check this deployment’s Google client ID and script policy, then retry.</p>
+        <button type="button" onClick={() => setPreparation(n => n + 1)}>Retry Google sign-in preparation</button>
+      </> : <div class="google-drive-setup__actions">
+        <button type="button" onClick={() => void connect()} disabled={!prepared || busy}>{busy ? "Connecting…" : prepared ? passkeyReady ? "Continue with Google" : recovery ? "Create with Google Drive" : "Recover with Google Drive" : "Preparing Google sign-in…"}</button>
+      </div>}
     </>}
     {status && <p class="google-drive-setup__status" role="status">{status}</p>}
+    {available && <LoopbackPasskeyHint />}
     <small>OAuth tokens remain in page memory. Airship requests <code>drive.file</code>, not access to your whole Drive.</small>
   </section>;
 }

@@ -96,7 +96,7 @@ test("production UI activates the same-origin semantic worker and rebuilds the i
   const index = page.locator("#memory-index");
   await openMemoryIndex(page);
   await expect(index).toHaveJSProperty("open", true);
-  await page.getByRole("button", { name: "Local semantic" }).click();
+  await page.getByRole("button", { name: "Local semantic", exact: true }).click();
   const semanticStatus = page.locator(".embedding-engine-state");
   await expect(semanticStatus).toContainText(/semantic model ready|semantic unavailable/i, { timeout: 180_000 });
   await expect(semanticStatus).toContainText(/semantic model ready/i);

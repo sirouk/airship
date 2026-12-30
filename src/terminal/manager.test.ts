@@ -773,6 +773,31 @@ describe("BrowserTerminalManager metadata", () => {
     await manager.quiesce("test cleanup");
   });
 
+  it("closes a cold tab without waiting for the shared Node boot or spawning it later", async () => {
+    let boot!: (host: WebContainer) => void;
+    const pending = new Promise<WebContainer>((resolve) => { boot = resolve; });
+    const activateHost = vi.fn(() => pending);
+    const manager = new BrowserTerminalManager(new MemoryWorkspace(), { activateHost });
+    await manager.ready;
+    const id = manager.list()[0]!.id;
+    const starting = manager.start(id);
+    const spawn = vi.fn();
+    try {
+      await vi.waitFor(() => expect(activateHost).toHaveBeenCalledOnce());
+      const closing = manager.close(id);
+      await vi.waitFor(() => expect(manager.list()).toEqual([]));
+      await closing;
+    } finally {
+      boot({
+        fs: { async mkdir() {}, async rm() {} },
+        async mount() {}, async export() { return {}; }, spawn,
+      } as unknown as WebContainer);
+      await starting;
+      await manager.quiesce("test cleanup");
+    }
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
   it("close does not archive a tab until its process confirms exit", async () => {
     const workspace = new MemoryWorkspace();
     let resolveExit!: (code: number) => void;

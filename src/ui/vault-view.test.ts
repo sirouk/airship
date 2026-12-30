@@ -114,7 +114,7 @@ describe("route bar phase label", () => {
       .toBe("Encrypted device Vault ready");
     expect(label({ state: "verified", phase: "disconnected", localDevice: true }))
       .toBe("Encrypted device Vault ready");
-    expect(label({ state: "ephemeral" })).toBe("Page memory · by choice");
+    expect(label({ state: "ephemeral" })).toBe("This tab only");
   });
 
   it("never lets a passed contract report itself as an adopted runtime", () => {
@@ -191,33 +191,18 @@ describe("prerequisite itemisation", () => {
           const counted = rows.filter((row) => row.attached !== "unknown");
           const summary = attachedSummary(rows);
 
-          expect(summary).toContain(`of ${counted.length})`);
-          for (const row of counted) expect(summary).toContain(row.label.toLowerCase());
-          for (const row of rows.filter((item) => item.attached === "unknown")) {
-            expect(summary).toContain("only you can confirm");
-            expect(summary.indexOf(row.label.toLowerCase())).toBeGreaterThan(summary.indexOf(")"));
-          }
+          const verified = rows.filter(row => row.attached === true);
+          expect(summary).toBe(`What's attached (${verified.length} of ${counted.length})`);
+          expect(summary).not.toContain("recovery key");
         }
       }
     }
   });
 
-  it("reaches its own denominator once a device Vault is fully set up", () => {
-    expect(attachedSummary(attachedRows(disconnected, openedDevice, true)))
-      .toBe("What's attached (2 of 2) — the device key and the encrypted object store; the recovery key only you can confirm");
-    expect(attachedSummary(attachedRows(disconnected, undefined, true)))
-      .toBe("What's attached (0 of 2) — the device key and the encrypted object store; the recovery key only you can confirm");
-  });
-
-  it("enumerates the prerequisites the surface actually has, not the device ones", () => {
-    // A Drive/S3 Vault itemises endpoint, credential authority and workspace
-    // key. The old literal summary named the device key and the object store on
-    // that surface, which are not among its rows.
-    const summary = attachedSummary(attachedRows(readySnapshot, undefined, false));
-
-    expect(summary).toBe("What's attached (3 of 3) — the endpoint, the credential authority and the workspace key");
-    expect(summary).not.toContain("device key");
-    expect(summary).not.toContain("recovery key");
+  it("separates verifiable storage from recovery custody across destinations", () => {
+    expect(attachedSummary(attachedRows(disconnected, openedDevice, true))).toBe("What's attached (2 of 2)");
+    expect(attachedSummary(attachedRows(disconnected, undefined, true))).toBe("What's attached (0 of 2)");
+    expect(attachedSummary(attachedRows(readySnapshot, undefined, false))).toBe("What's attached (3 of 3)");
   });
 });
 
@@ -387,33 +372,10 @@ describe("provider comparison", () => {
     expect(styles).toContain(".vault-view__attached li strong { color: var(--v-caution); overflow-wrap: anywhere; text-align: end; }");
   });
 
-  /*
-   * The comparison has to be open at the moment of choice, on the screen the
-   * choice is actually made on.
-   *
-   * Measured on the built tree at 3114a9b, iPhone 13, following the one link a
-   * first-time person is given for this decision — "Keep it on this device →"
-   * in the chat transcript: it landed on #vault with
-   * `details.vault-provider-compare` reporting `open: false`, while the same
-   * route's "Choose a durable provider" button opened it and every desktop path
-   * opened it. Six questions about where a person's work lives, folded away at
-   * the moment they choose, on the smaller screen where hunting costs most.
-   *
-   * The gate was a `matchMedia("(min-width: 681px)")` read taken once at mount.
-   * It is gone: the disclosure's `open` now depends only on whether there is a
-   * choice still to make. The stacked layout below 1023px is what makes that
-   * affordable, and it is asserted two tests above.
-   */
-  it("opens the comparison wherever the choice is made, not only on a wide screen", () => {
+  it("keeps the comparison accessible beside the chooser without obscuring setup", () => {
     const source = readFileSync(new URL("./vault-view.tsx", import.meta.url), "utf8");
-
-    expect(source).toContain(
-      '<details class="vault-provider-compare" ref={compare} open={snapshot.phase === "disconnected" && !localDeviceStatus}>',
-    );
-    // The viewport read is not merely unused — it is not in the file, so no
-    // later edit can re-attach the width to this decision by reviving it.
+    expect(source).toContain('<details class="vault-provider-compare">');
     expect(source).not.toContain("min-width: 681px");
-    expect(source).not.toContain("compareDefault");
   });
 
   it("states plainly that the ephemeral option keeps nothing", () => {
@@ -478,7 +440,7 @@ describe("provider comparison", () => {
     const view = readFileSync(new URL("./vault-view.tsx", import.meta.url), "utf8");
     expect(view).not.toContain('"Local Device setup required"');
     expect(view).toContain("Keep this browser’s work on this device");
-    expect(view).toContain("Nothing is enrolled until you save that key, and cancelling changes nothing.");
+    expect(view).toContain("Save one recovery key, then confirm. Cancelling changes nothing.");
     // And the consequence a person cannot discover any other way (J110).
     expect(view).toContain("Conversations already in this tab are copied into the Vault when it opens");
     expect(view).toContain("Fork to continue");

@@ -499,7 +499,7 @@ export function workbenchDiscardConfirmation(path: string): Readonly<{ title: st
   const name = path.replace("/workspace/", "");
   return Object.freeze({
     title: `Discard changes in ${name}?`,
-    consequence: `Every uncommitted edit to ${name} in this worktree is replaced by the copy at HEAD. Airship keeps no undo for this, and an unsaved editor draft of the same file is not what is restored — save or copy it first if you want to keep it.`,
+    consequence: "This restores the last staged or committed copy. Staged changes stay intact. Discarded edits can’t be undone.",
     confirm: "Discard changes",
   });
 }

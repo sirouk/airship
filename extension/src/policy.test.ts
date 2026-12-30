@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   BRIDGE_DESTINATIONS,
   BRIDGE_LIMITS,
+  allowedGitHubDeviceRequest,
+  withGitHubDevice,
   FORWARDED_REQUEST_HEADERS,
   RELEASE_CALLERS,
   callerAllowlist,
   developmentCallers,
+  developmentDestinations,
   callerMatchPatterns,
   checkCallerUrl,
   checkSender,
@@ -17,6 +20,26 @@ import {
 } from "./policy";
 
 describe("destination allowlist", () => {
+  it("carries only the configured GitHub App device grant, never a secret, extra scopes or client", () => {
+    const id = "Iv1.airshiptest";
+    expect(withGitHubDevice("")).toBe(BRIDGE_DESTINATIONS);
+    const [device, token] = withGitHubDevice(id, []);
+    expect(resolveDestination("github-device", device!.prefix).ok).toBe(false);
+    expect(resolveDestination("github-device", device!.prefix + "?scope=repo", BRIDGE_LIMITS, withGitHubDevice(id)).ok).toBe(false);
+    const request = {
+      method: "POST" as const, stream: false, body: "client_id=" + id,
+      headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
+    };
+    expect(allowedGitHubDeviceRequest(device!, request)).toBe(true);
+    for (const extra of ["&scope=repo", "&client_secret=no", "&client_id=other", "wrong"]) {
+      expect(allowedGitHubDeviceRequest(device!, { ...request, body: request.body + extra })).toBe(false);
+    }
+    expect(allowedGitHubDeviceRequest(token!, request)).toBe(false);
+    const poll = { ...request, body: request.body + "&device_code=" + "a".repeat(40) + "&grant_type=urn:ietf:params:oauth:grant-type:device_code" };
+    expect(allowedGitHubDeviceRequest(token!, poll)).toBe(true);
+    expect(allowedGitHubDeviceRequest(token!, { ...poll, headers: { ...poll.headers, authorization: "none" } })).toBe(false);
+  });
+
   it("is exactly the five contract destinations and nothing else", () => {
     expect(BRIDGE_DESTINATIONS.map((destination) => destination.prefix)).toEqual([
       "https://auth.x.ai/oauth2/",
@@ -26,6 +49,16 @@ describe("destination allowlist", () => {
       "https://api.anthropic.com/v1/",
     ]);
     expect(Object.isFrozen(BRIDGE_DESTINATIONS)).toBe(true);
+  });
+
+  it("reads only the exact public OpenAI signing document, and only with the development list", () => {
+    const endpoint = "https://auth.openai.com/.well-known/jwks.json";
+    const lookup = (url: string) => resolveDestination("openai-jwks", url, BRIDGE_LIMITS, developmentDestinations());
+    expect(resolveDestination("openai-jwks", endpoint).ok).toBe(false);
+    expect(lookup(endpoint).ok).toBe(true);
+    for (const url of [endpoint + "?q=1", endpoint + "/x", "https://auth.openai.com/api/accounts/oauth/token"]) {
+      expect(lookup(url).ok).toBe(false);
+    }
   });
 
   it("accepts an allowlisted URL with a query string", () => {

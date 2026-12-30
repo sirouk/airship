@@ -15,6 +15,7 @@ const STOCK_CLOUD_PROVIDERS = Object.freeze([
   ["anthropic", "Anthropic"],
   ["xai", "xAI"],
   ["chutes", "Chutes"],
+  ["venice", "Venice E2EE"],
 ] as const);
 
 test.beforeEach(async ({ page }) => {
@@ -35,7 +36,7 @@ function customProviderForm(page: Page) {
   return page.locator("form.provider-setup-card--custom");
 }
 
-test("Providers exposes four ordinary browser-direct API-key presets and no account lane", async ({ page }) => {
+test("Providers exposes five API-key presets and a separate local ChatGPT plan option", async ({ page }) => {
   await openProviders(page);
 
   const main = page.getByRole("main");
@@ -43,20 +44,47 @@ test("Providers exposes four ordinary browser-direct API-key presets and no acco
   await expect(main.locator('a[href="#account"]')).toHaveCount(0);
   await expect(main.getByRole("tab", { name: /OAuth|Account/u })).toHaveCount(0);
 
+  const localPlan = new URL(page.url()).origin === "http://127.0.0.1:4173";
+  await expect(main.getByRole("button", { name: "Continue with ChatGPT" })).toHaveCount(localPlan ? 1 : 0);
   await expect(page.locator(".provider-fabric__cloud-grid > .provider-setup-card")).toHaveCount(5);
   for (const [id, label] of STOCK_CLOUD_PROVIDERS) {
     const card = page.locator(`#provider-setup-${id}`);
     await expect(card.getByRole("heading", { name: label, level: 4, exact: true })).toBeVisible();
-    await expect(card.getByLabel(`${label} API key · page memory only`, { exact: true })).toHaveAttribute("type", "password");
+    const keyLabel = id === "venice" ? "Venice" : label;
+    await expect(card.getByLabel(`${keyLabel} API key · page memory only`, { exact: true })).toHaveAttribute("type", "password");
     await expect(card.getByRole("checkbox", { name: /I accept this browser-direct credential boundary/u })).toBeVisible();
     await expect(card.getByRole("button", { name: `Connect ${label}`, exact: true })).toBeDisabled();
     await expect(card.getByText("API key · page memory", { exact: true })).toBeVisible();
   }
 
+  await expect(customProviderForm(page)).toBeHidden();
+  await page.locator(".provider-custom-disclosure > summary").click();
   await expect(customProviderForm(page).getByRole("heading", {
     name: "OpenAI-compatible endpoint",
     level: 4,
   })).toBeVisible();
+});
+
+test("a local callback clears its query and returns only to the waiting page", async ({ page, context, baseURL }) => {
+  test.skip(baseURL !== "http://127.0.0.1:4173", "Root-path local OSS build only");
+  await openProviders(page);
+  const state = "a".repeat(43);
+  const callback = await context.newPage();
+  await page.evaluate((registration) => {
+    const channel = new BroadcastChannel("airship-chatgpt-" + registration);
+    channel.onmessage = (event) => {
+      const query = new URLSearchParams(event.data);
+      if (query.get("state") === registration && query.get("error") === "access_denied") {
+        document.body.dataset.callbackAcknowledged = "yes";
+      }
+      channel.close();
+    };
+  }, state);
+  await callback.goto(`/auth/callback?state=${state}&error=access_denied`);
+  await expect(callback).toHaveURL(baseURL + "/auth/callback");
+  await expect(callback.locator("main")).toHaveCount(0);
+  await expect(page.locator("body")).toHaveAttribute("data-callback-acknowledged", "yes");
+  await callback.close();
 });
 
 test("a real custom OpenAI-compatible form submits with Enter and discovers its live model catalog", async ({ page }) => {
@@ -81,6 +109,7 @@ test("a real custom OpenAI-compatible form submits with Enter and discovers its 
   });
 
   await openProviders(page);
+  await page.locator(".provider-custom-disclosure > summary").click();
   const form = customProviderForm(page);
   await form.getByLabel("Provider name", { exact: true }).fill("E2E Custom");
   await form.getByLabel("API base URL · HTTPS", { exact: true }).fill("https://models.e2e.example/v1/");
@@ -107,6 +136,7 @@ test("a real custom OpenAI-compatible form submits with Enter and discovers its 
 
 test("custom validation routes the error to its exact field and preserves the unnamed credential", async ({ page }) => {
   await openProviders(page);
+  await page.locator(".provider-custom-disclosure > summary").click();
   const form = customProviderForm(page);
   await form.getByLabel("Provider name", { exact: true }).fill("Unsafe transport");
   const baseUrl = form.getByLabel("API base URL · HTTPS", { exact: true });
@@ -143,7 +173,7 @@ test("local provider discovery keeps the full provider setup surface available",
   await expect(connected.getByRole("heading", { name: "Ollama", level: 3 })).toBeVisible();
   await expect(connected).toContainText("This machine · loopback");
   await expect(page.locator("#provider-setup-openai")).toBeVisible();
-  await expect(customProviderForm(page)).toBeVisible();
+  await expect(page.locator(".provider-custom-disclosure > summary")).toBeVisible();
 
   const capabilities = connected.getByRole("group", { name: "Capabilities reported for the selected model" });
   /*
@@ -172,9 +202,9 @@ test("local provider discovery keeps the full provider setup surface available",
 test("every cloud provider form is reachable by keyboard alone", async ({ page }) => {
   await openProviders(page);
 
-  const expected = ["custom", "provider-setup-openai", "provider-setup-anthropic", "provider-setup-xai", "provider-setup-chutes"];
+  const expected = ["custom", ...STOCK_CLOUD_PROVIDERS.map(([id]) => `provider-setup-${id}`)];
   const reached = new Set<string>();
-  await customProviderForm(page).getByLabel("Provider name", { exact: true }).focus();
+  await page.locator("#provider-setup-openai input[type=password]").focus();
 
   for (let step = 0; step < 60 && reached.size < expected.length; step += 1) {
     const card = await page.evaluate(() => {
@@ -183,6 +213,7 @@ test("every cloud provider form is reachable by keyboard alone", async ({ page }
       return owner.id || (owner.classList.contains("provider-setup-card--custom") ? "custom" : "");
     });
     if (card) reached.add(card);
+    if (await page.locator(".provider-custom-disclosure > summary:focus").count()) await page.keyboard.press("Enter");
     await page.keyboard.press("Tab");
   }
 
@@ -192,11 +223,12 @@ test("every cloud provider form is reachable by keyboard alone", async ({ page }
 test("the Providers setup stays contained and its actions keep the pointer-appropriate control floor", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 844 });
   await openProviders(page);
+  await page.locator(".provider-custom-disclosure > summary").click();
 
   const geometry = await page.evaluate(() => {
     const surface = document.querySelector<HTMLElement>(".provider-fabric");
     const grid = document.querySelector<HTMLElement>(".provider-fabric__cloud-grid");
-    const cards = [...document.querySelectorAll<HTMLElement>(".provider-fabric__cloud-grid > .provider-setup-card")];
+    const cards = [...document.querySelectorAll<HTMLElement>(".provider-fabric__cloud-grid > .provider-setup-card, .provider-setup-card--custom")];
     return {
       documentOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       surfaceOverflow: surface ? surface.scrollWidth - surface.clientWidth : Number.POSITIVE_INFINITY,
@@ -211,15 +243,15 @@ test("the Providers setup stays contained and its actions keep the pointer-appro
   expect(geometry.documentOverflow).toBeLessThanOrEqual(1);
   expect(geometry.surfaceOverflow).toBeLessThanOrEqual(1);
   expect(geometry.gridOverflow).toBeLessThanOrEqual(1);
-  expect(geometry.cards).toHaveLength(5);
+  expect(geometry.cards).toHaveLength(6);
   for (const [index, card] of geometry.cards.entries()) {
     expect(card.left, `cloud card ${index} stays inside the viewport`).toBeGreaterThanOrEqual(-1);
     expect(card.right, `cloud card ${index} stays inside the viewport`).toBeLessThanOrEqual(321);
     expect(card.width, `cloud card ${index} has a measurable width`).toBeGreaterThan(0);
   }
 
-  const actions = page.locator(".provider-fabric__cloud-grid > .provider-setup-card > button");
-  await expect(actions).toHaveCount(5);
+  const actions = page.locator(".provider-fabric__cloud-grid > .provider-setup-card > button, .provider-setup-card--custom > button");
+  await expect(actions).toHaveCount(6);
   const controlFloor = await page.evaluate(() => matchMedia("(pointer: coarse)").matches ? 44 : 40);
   for (let index = 0; index < await actions.count(); index += 1) {
     const box = await actions.nth(index).boundingBox();

@@ -8,7 +8,6 @@ import {
   type InferenceConnectionHealth,
   type InferenceConnectionMetadata,
   type InferenceConnectionSnapshot,
-  type PublicPkceAuthMethod,
 } from "./contracts";
 import type { InferenceProviderCatalog } from "./provider-catalog";
 import {
@@ -28,10 +27,11 @@ type ApiKeyRecord = {
 };
 
 type OAuthRecord = {
-  kind: "oauth-public-pkce";
+  kind: "oauth-public-pkce" | "oauth-loopback-pkce";
   metadata: InferenceConnectionMetadata;
   accessToken: string;
   refreshToken?: string;
+  renewing?: Promise<string>;
 };
 
 type LocalRecord = {
@@ -40,6 +40,14 @@ type LocalRecord = {
 };
 
 type ConnectionRecord = ApiKeyRecord | OAuthRecord | LocalRecord;
+
+export class ChatGPTRenewalError extends Error {
+  constructor(readonly expired: boolean) {
+    super(expired
+      ? "ChatGPT authorization expired. Disconnect and sign in again."
+      : "Could not renew ChatGPT right now. Check the connection and try again.");
+  }
+}
 
 export type ConnectApiKeyInput = Readonly<{
   id: string;
@@ -115,9 +123,16 @@ export class InferenceConnectionRegistry {
   }
 
   connectOAuth(input: ConnectOAuthInput): InferenceConnectionMetadata {
-    const prepared = this.#prepareConnection(input, "oauth-public-pkce");
-    const method = prepared.method as PublicPkceAuthMethod;
+    const kind = input.authMethodId === "chutes-local" && input.providerId === "chutes"
+      ? "oauth-loopback-pkce" : "oauth-public-pkce";
+    const prepared = this.#prepareConnection(input, kind);
+    const method = prepared.method;
+    if (method.kind !== kind) throw new TypeError("OAuth method mismatch.");
     const grantedScopes = scopes(input.scopes, "Granted OAuth scopes");
+    if (kind === "oauth-loopback-pkce" && (input.refreshToken !== undefined
+      || !method.scopes.every((scope) => grantedScopes.includes(scope)))) {
+      throw new TypeError("Chutes requires a scoped access grant only.");
+    }
     for (const scope of grantedScopes) {
       if (!method.scopes.includes(scope)) {
         throw new TypeError(`OAuth returned an unregistered scope: ${scope}.`);
@@ -134,7 +149,7 @@ export class InferenceConnectionRegistry {
       refreshable: input.refreshToken !== undefined,
     }) as InferenceConnectionMetadata;
     const record: OAuthRecord = {
-      kind: "oauth-public-pkce",
+      kind,
       metadata,
       accessToken: credential(input.accessToken, "OAuth access token"),
       ...(input.refreshToken
@@ -200,6 +215,22 @@ export class InferenceConnectionRegistry {
     });
     this.#revision += 1;
     return metadata;
+  }
+
+  /** The UI releases the local authority first, then awaits this one-shot
+   * revocation. No caller receives either token, even if rotation is pending. */
+  prepareChatGPTLogout(connectionId: string): (() => Promise<boolean>) | undefined {
+    const record = this.#requireRecord(connectionId);
+    if (record.kind !== "oauth-public-pkce" || record.metadata.providerId !== "chatgpt-plan"
+      || !record.refreshToken) return undefined;
+    const method = this.providers.require(record.metadata.providerId).provider.authMethods[0];
+    if (method?.kind !== "oauth-public-pkce") return undefined;
+    const refresh = record.refreshToken;
+    return async () => {
+      const latest = await record.renewing?.catch(() => undefined);
+      const { revokeChatGPT } = await import("./chatgpt-plan");
+      return revokeChatGPT(method.clientId, latest ?? refresh);
+    };
   }
 
   disconnect(connectionId: string): boolean {
@@ -284,7 +315,45 @@ export class InferenceConnectionRegistry {
     use: (credential: EphemeralInferenceCredential) => T | Promise<T>,
   ): Promise<T> {
     request.signal?.throwIfAborted();
-    const record = this.#requireRecord(connectionId);
+    let record = this.#requireRecord(connectionId);
+    if (record.kind === "oauth-public-pkce" && record.metadata.providerId === "chatgpt-plan"
+      && record.refreshToken && record.metadata.expiresAt
+      && (request.expectedGeneration === undefined || request.expectedGeneration === record.metadata.generation)
+      && Date.parse(record.metadata.expiresAt) - this.#readNow() < 60_000) {
+      const current = record;
+      const refresh = record.refreshToken;
+      const expectedGeneration = record.metadata.generation;
+      const method = this.providers.require(record.metadata.providerId).provider.authMethods[0];
+      if (method?.kind !== "oauth-public-pkce") throw new Error("ChatGPT registration is unavailable.");
+      // A rotating refresh token must never be spent by two simultaneous reads.
+      current.renewing ??= import("./chatgpt-plan").then(async ({ renewChatGPT, ChatGPTGrantExpired }) => {
+        const tokens = await renewChatGPT(method.clientId, refresh).catch((error) => {
+          if (error instanceof ChatGPTGrantExpired && this.#records.get(connectionId) === current) {
+            // Retain the pin for explicit disconnect, but retire both unusable credentials.
+            current.accessToken = "";
+            delete current.refreshToken;
+            current.metadata = deepFreeze({
+              ...current.metadata, refreshable: false, expiresAt: new Date(this.#readNow()).toISOString(),
+              health: { state: "expired" },
+            }) as InferenceConnectionMetadata;
+            this.#revision += 1;
+          }
+          throw error;
+        });
+        if (this.#records.get(connectionId) === current) {
+          this.rotateOAuth({ connectionId, expectedGeneration, ...tokens });
+          this.updateHealth(connectionId, { state: "ready", checkedAt: new Date(this.#readNow()).toISOString() });
+        }
+        return tokens.refreshToken;
+      }).catch(() => {
+        current.renewing = undefined;
+        throw new ChatGPTRenewalError(!current.refreshToken);
+      });
+      await current.renewing;
+      request.signal?.throwIfAborted();
+      record = this.#requireRecord(connectionId);
+      if (record.metadata.generation !== expectedGeneration) throw new Error("The ChatGPT connection changed.");
+    }
     const metadata = this.#liveMetadata(record.metadata);
     if (
       request.expectedGeneration !== undefined
@@ -310,7 +379,7 @@ export class InferenceConnectionRegistry {
     request.signal?.throwIfAborted();
     const ephemeral: EphemeralInferenceCredential = record.kind === "api-key"
       ? deepFreeze({ kind: "api-key", value: record.credential })
-      : record.kind === "oauth-public-pkce"
+      : record.kind === "oauth-public-pkce" || record.kind === "oauth-loopback-pkce"
         ? deepFreeze({ kind: "oauth-access-token", value: record.accessToken })
         : deepFreeze({ kind: "local-none" });
     return await use(ephemeral);

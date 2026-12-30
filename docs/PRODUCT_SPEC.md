@@ -80,8 +80,12 @@ an application server.
 - Every conversation is pinned to one of `ask-first`, `auto-approve`, or
   `full-access`, and each decision is journaled with the mode, the authority
   that decided, and the reason.
-- Auto Approve is deterministic. It never asks a model to authorize an action
-  and never bills a request the person did not ask for.
+- Fresh profiles start on Auto Approve. Existing profiles, profile forks and
+  conversations keep their saved policy. Imported conversations cannot supply
+  a policy; they use this device's legacy preference (Ask First unless changed).
+- Auto Approve allows registered agent writes in the browser workspace and
+  asks before execution, network or identity actions. It never asks a model
+  to authorize an action or bills a request the person did not ask for.
 - Any non-read effect naming an attached device folder is reviewed in every
   mode, because such a write cannot be undone.
 
@@ -91,7 +95,7 @@ an application server.
   capability-gated approval layer.
 - Airship exposes browser Git, a terminal, execution packs, and context/memory
   retrieval in the same product.
-- PRIME is the default recursive agent engine.
+- New chats run [Nodecode in the browser](NODECODE.md). Existing chats retain their recorded engine.
 
 ### Static deployment
 

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import { airshipPyodideAssets } from "./scripts/pyodide-assets";
 import { airshipSemanticPackAssets, readVerifiedSemanticPack } from "./scripts/semantic-pack-assets";
+import speechManifest from "./src/indexing/speech-artifact-manifest.json";
 
 const DEFERRED_HTML_PRELOAD = /(?:^|\/)(?:prime|prime-runtime|prime-kernel|prime-harness|prime-subagents|prime-tools|prime-ai|prime-agent|transport-adapter|deferred-capabilities|load-deferred-capabilities|execution-runtime-pack|execution-engine|runtime-registry|execution-tools|wasi-preview1-worker|node-webcontainer-pack|dist|index|agent|multimodal|context-policy|tool-bundle|client-context-runtime|context-selection|repository-admission|editor-view|workspace-binding|content-codec|sources-view|source-selection|workspace-adapter|sessions-route|session-manifest|session-pins|session-fork|fork-context|capabilities-view|browser-runtime|memory-view|skills-manager-view|skill-editor|kind-visual|client|request-state|terminal-view|terminal-dock-state|semantic\.worker|fabric|openai|provider-connections-view|providers|session-route|inference-bridge-pack|extension-bridge|local-device-vault-setup|local-device-keyring|encrypted-envelope|local-lab|local-folder|local-folder-panel|work-bundle)-[A-Za-z0-9_-]+\.(?:js|css)$/u;
 /**
@@ -217,6 +218,7 @@ const VERIFIED_SEMANTIC_PACK = process.env.AIRSHIP_DISABLE_SEMANTIC_PACK === "1"
   ? null
   : readVerifiedSemanticPack();
 const SEMANTIC_PACK_AVAILABLE = VERIFIED_SEMANTIC_PACK !== null;
+const SPEECH_PACK = VERIFIED_SEMANTIC_PACK && readVerifiedSemanticPack(undefined, speechManifest.assets);
 /*
  * The loopback storage lab is host composition, not a product feature, so it is
  * replaced with a literal rather than read at runtime: `"0" === "1"` folds, and
@@ -279,6 +281,7 @@ export default defineConfig({
   base: PUBLIC_BASE_PATH,
   define: {
     "import.meta.env.VITE_AIRSHIP_SEMANTIC_PACK_AVAILABLE": JSON.stringify(SEMANTIC_PACK_AVAILABLE ? "true" : "false"),
+    "import.meta.env.VITE_AIRSHIP_SPEECH_PACK": JSON.stringify(SPEECH_PACK ? "true" : "false"),
     "import.meta.env.VITE_AIRSHIP_ENABLE_LOCAL_LAB": JSON.stringify(LOCAL_LAB_ENABLED ? "1" : "0"),
   },
   optimizeDeps: {
@@ -295,7 +298,7 @@ export default defineConfig({
   plugins: [
     preact(),
     airshipPyodideAssets(),
-    airshipSemanticPackAssets(VERIFIED_SEMANTIC_PACK),
+    airshipSemanticPackAssets(VERIFIED_SEMANTIC_PACK && [...VERIFIED_SEMANTIC_PACK, ...SPEECH_PACK ?? []]),
     airshipLocalLabComposition(LOCAL_LAB_ENABLED),
     {
       name: "airship-local-development-csp",

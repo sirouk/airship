@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
+import { DEFAULT_LOCAL_MODEL_ORIGINS, resolveLocalEndpoint } from "../src/inference/local/endpoint-policy";
 
 import {
   checkStaticSecurity,
@@ -37,6 +38,18 @@ const sources = {
 describe("the synchronized policy sources", () => {
   it("agree in the shipped tree", () => {
     expect(checkStaticSecurity(sources)).toEqual([]);
+  });
+
+  it("allows exactly one gateway beside the reviewed local-model origins", () => {
+    const gateway = "http://127.0.0.1:8317";
+    const policy = parseNetlifyHeaders(sources.headers).get("/*").get("content-security-policy").value;
+    const origins = new Map(parsePolicy(policy)).get("connect-src").split(/\s+/u).filter((value) => value.startsWith("http://"));
+    expect(origins.sort()).toEqual([...DEFAULT_LOCAL_MODEL_ORIGINS, gateway].sort());
+    expect(() => resolveLocalEndpoint(gateway)).toThrow("local-model allowlist");
+    for (const extra of ["http://localhost:8317", "http://127.0.0.1:8318", "http://[::1]:8317"]) {
+      expect(checkStaticSecurity(replaceInAllPolicies(sources, gateway, extra)))
+        .toContain(`connect-src contains an unreviewed loopback origin: ${extra}.`);
+    }
   });
 
   it("names a connect-src grant the Caddyfile kept after the reviewed policy dropped it", () => {

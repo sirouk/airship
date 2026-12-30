@@ -585,6 +585,7 @@ describe("work bundle", () => {
     const everyField: Required<SessionRecord> = {
       id: record.id,
       title: record.title,
+      archived: true,
       manifest: record.manifest,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,

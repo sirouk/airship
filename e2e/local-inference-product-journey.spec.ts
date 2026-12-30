@@ -75,6 +75,8 @@ test("connects, pins, invokes, and disconnects an Ollama model through the mount
   // next turn and its trace use qwen without changing the Profile default or
   // weakening the provider/transport/protocol pins.
   await modelChip.click();
+  await expect(page.getByRole("option", { name: "gemma3:latest" }))
+    .toHaveAccessibleDescription(/This machine · loopback/u);
   await page.getByRole("listbox", { name: /Ollama conversation model/u })
     .getByRole("option", { name: "qwen3:latest" })
     .click();
@@ -280,6 +282,280 @@ test("Skills starts its pinned conversation while another turn is still running"
   }
 });
 
+
+declare global {
+  interface Window {
+    speechTest: { speaks: string[]; cancels: number; result(text: string): void; done(): void };
+    nativePlayback: string[];
+  }
+}
+
+async function mockSpeech(page: Page) {
+  await page.addInitScript(() => {
+    const state = { starts: 0, speaks: [] as string[], cancels: 0, result: (_words: string) => {}, done: () => {} };
+    class Recognizer {
+      get processLocally() { return true; }
+      set processLocally(local: boolean) { if (!local) throw new Error("Expected local recognition."); }
+      onresult?: (event: { results: { transcript: string }[][] }) => void;
+      start() {
+        state.starts++;
+        state.result = transcript => this.onresult?.({ results: [Object.assign([{ transcript }], { isFinal: true })] });
+      }
+      abort() {}
+    }
+    Object.defineProperty(window, "SpeechRecognition", { value: Recognizer });
+    Object.defineProperty(window, "SpeechSynthesisUtterance", { value: class {
+      text: string;
+      constructor(text: string) { this.text = text; }
+    } });
+    Object.defineProperty(window, "speechSynthesis", { value: Object.assign(new EventTarget(), {
+      getVoices: () => [{ localService: true, lang: navigator.language }],
+      speak: (line: SpeechSynthesisUtterance) => {
+        state.speaks.push(line.text);
+        state.done = () => line.onend?.(new Event("end") as SpeechSynthesisEvent);
+      },
+      cancel: () => { state.cancels++; },
+    }) });
+    Object.assign(window, { speechTest: state });
+  });
+}
+
+function voiceToolSse(): string {
+  const result = [
+    { content: "Intermediate text", tool_calls: [{
+      index: 0, id: "voice-eval", type: "function",
+      function: { name: "eval", arguments: JSON.stringify({ form: "(+ 20 22)" }) },
+    }] }, {},
+  ].map((delta, index) => "data: " + JSON.stringify({
+    choices: [{ index: 0, delta, finish_reason: index ? "tool_calls" : null }],
+  }));
+  return [...result, "data: [DONE]", ""].join("\n\n");
+}
+
+test("spoken setup failures only retry an unchanged draft on request and resume after playback", async ({ page }) => {
+  await mockSpeech(page);
+  // Exercise the mounted transport and retry policy without a real endpoint or speech engine.
+  await page.context().route(/\/(?:src\/inference\/providers\/chutes-e2ee\.ts|assets\/chutes-e2ee-[\w-]+\.js)(?:\?.*)?$/u,
+    route => route.fulfill({ contentType: "application/javascript", body: `
+      export class ChutesChecks {}
+      export class EvidenceLimit extends Error {}
+      export async function sealChutesRequest() {
+        return { body: "fixture", headers: {}, open(events) { return events; }, evidence() {}, dispose() {} };
+      }` }));
+  let available = false;
+  let sends = 0;
+  await page.route("https://llm.chutes.ai/v1/models", route =>
+    json(route, { data: [{ id: "org/voice", chute_id: "voice-demo" }] }));
+  await page.route("https://api.chutes.ai/e2e/**", async route => {
+    if (route.request().method() === "OPTIONS") return cors(route, 204, "");
+    if (route.request().method() === "GET") return available ? json(route, {}) : cors(route, 503, "");
+    sends++;
+    await cors(route, 200, sends === 1 ? ollamaSse("Retry worked.") : voiceToolSse(), "text/event-stream");
+  });
+  await page.goto("/#connection");
+  const card = page.locator("#provider-setup-chutes");
+  await card.locator("input[type=password]").fill("test-only");
+  await card.getByRole("checkbox").check();
+  await card.getByRole("button", { name: "Connect Chutes", exact: true }).click();
+  const connected = page.locator("article.provider-connection", { hasText: "Chutes" });
+  await connected.getByRole("button", { name: "Chutes model for a new pinned conversation" }).click();
+  await page.getByRole("option", { name: "org/voice", exact: true }).click();
+  await connected.getByRole("button", { name: "Use in new conversation" }).click();
+  const draft = page.getByRole("combobox", { name: "Message Airship" });
+  await page.getByRole("button", { name: "Voice conversation" }).click();
+  const start = page.getByRole("button", { name: "Start voice" });
+  await start.click();
+  const listening = page.getByText("Listening…", { exact: true });
+  await expect(listening).toBeVisible();
+  await page.evaluate(() => window.speechTest.result("First question"));
+  const retry = page.getByRole("button", { name: "Retry voice" });
+  await expect(retry).toBeEnabled();
+  await expect(page.locator(".message.assistant").last()).toContainText(
+    "Chutes endpoint discovery interrupted (HTTP 503). No prompt was sent on this attempt.",
+  );
+  await expect(draft).toHaveValue("First question");
+  expect(sends).toBe(0);
+  available = true;
+  await retry.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+  await expect(page.getByRole("button", { name: "Interrupt" })).toBeVisible();
+  await expect(draft).toHaveValue("");
+  expect(sends).toBe(1);
+  expect(await page.evaluate(() => window.speechTest.speaks)).toEqual(["Retry worked."]);
+  await page.evaluate(() => window.speechTest.done());
+  await expect(listening).toBeVisible();
+
+  available = false;
+  await page.evaluate(() => window.speechTest.result("Second question"));
+  await expect(retry).toBeEnabled();
+  await draft.fill("Edited question");
+  await expect(retry).toHaveCount(0);
+  await expect(page.locator(".voice-confirm")).toContainText("Send the draft or clear it");
+  await expect(draft).toHaveValue("Edited question");
+  await draft.fill("Second question");
+  await expect(start).toBeDisabled();
+  await draft.clear();
+  await expect(start).toBeEnabled();
+  expect(sends).toBe(1);
+
+  // A setup failure on a later step must never offer to repeat the tools.
+  available = true;
+  await start.click();
+  await expect(listening).toBeVisible();
+  await page.evaluate(() => window.speechTest.result("Calculate this"));
+  const approve = page.getByRole("button", { name: "Allow once", exact: true });
+  await expect(approve).toBeVisible();
+  available = false;
+  await approve.click();
+  await expect(draft).toHaveValue("Calculate this");
+  await expect(retry).toHaveCount(0);
+  await expect(start).toBeDisabled();
+  expect(sends).toBe(2);
+});
+
+test("spoken tool turns use normal approvals, speak only a final answer and resume listening", async ({ page }) => {
+  await mockSpeech(page);
+
+  const payloads: string[] = [];
+  await mockOllama(page, async route => {
+    const body = route.request().postDataJSON();
+    payloads.push(JSON.stringify(body.messages));
+    if (payloads.length === 1) {
+      await cors(route, 200, voiceToolSse(), "text/event-stream");
+    } else {
+      await cors(route, 200, ollamaSse(payloads.length === 2 ? "Forty two." : "Second reply."), "text/event-stream");
+    }
+  });
+  await page.goto("/#connection");
+  await page.waitForLoadState("networkidle");
+  const fabric = page.locator(".provider-fabric");
+  await fabric.getByRole("button", { name: "Check Ollama" }).click();
+  const connected = fabric.locator("article.provider-connection", { hasText: "Ollama" });
+  await chooseOllamaModel(page, connected);
+  await connected.getByRole("button", { name: "Use in new conversation" }).click();
+  const draft = page.getByRole("combobox", { name: "Message Airship" });
+  await page.getByRole("button", { name: "Dictate message" }).click();
+  await page.getByRole("button", { name: "Speak", exact: true }).click();
+  await page.evaluate(() => window.speechTest.result("Review before sending"));
+  await expect(draft).toHaveValue("Review before sending");
+  expect(payloads).toHaveLength(0);
+  await page.getByRole("button", { name: "Voice conversation" }).click();
+  const start = page.getByRole("button", { name: "Start voice" });
+  await expect(start).toBeDisabled();
+  await draft.clear();
+  await expect(page.locator(".voice-confirm")).toContainText("Auto-sends text to Ollama");
+  await start.click();
+  const listening = page.getByText("Listening…", { exact: true });
+  await expect(listening).toBeVisible();
+  await page.evaluate(() => window.speechTest.result("Please calculate this"));
+  const approve = page.getByRole("button", { name: "Allow once", exact: true });
+  await expect(approve).toBeVisible();
+  expect(await page.evaluate(() => window.speechTest.speaks)).toEqual([]);
+  await approve.click();
+  await expect(page.getByRole("button", { name: "Interrupt" })).toBeVisible();
+  expect(payloads[0]).toContain("Live voice turn");
+  expect(payloads[1]).toContain("42");
+  expect(await page.evaluate(() => window.speechTest.speaks)).toEqual(["Forty two."]);
+  await page.evaluate(() => window.speechTest.done());
+  await expect(listening).toBeVisible();
+  await page.evaluate(() => window.speechTest.result("Next question"));
+  await page.getByRole("button", { name: "Interrupt" }).click();
+  await expect(listening).toBeVisible();
+  expect(await page.evaluate(() => window.speechTest.cancels)).toBe(1);
+  await page.getByRole("button", { name: "End voice" }).click();
+  await page.evaluate(() => window.speechTest.result("Must not be sent"));
+  await expect(draft).toHaveValue("");
+  await expect(page.locator(".voice-panel")).toHaveCount(0);
+  // Commands are drafts even in auto-send mode. Reject rather than run them.
+  await page.getByRole("button", { name: "Voice conversation" }).click();
+  await start.click();
+  await expect(listening).toBeVisible();
+  await page.evaluate(() => window.speechTest.result("/eval (+ 2 3)"));
+  await expect(draft).toHaveValue("/eval (+ 2 3)");
+  await expect(approve).toHaveCount(0);
+  expect(payloads).toHaveLength(3);
+  await draft.clear();
+  await start.click();
+  await expect(listening).toBeVisible();
+  await page.evaluate(() => { location.hash = "connection"; });
+  await expect(page.locator(".voice-panel")).toHaveCount(0);
+  await page.evaluate(() => window.speechTest.result("Wrong thread"));
+  await page.goBack();
+  await expect(draft).toHaveValue("");
+  await draft.fill("Normal text");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect.poll(() => payloads.length).toBe(4);
+  expect(payloads[3]).not.toContain("Live voice turn");
+  expect(payloads[3]).not.toContain("Must not be sent");
+  expect(payloads[3]).not.toContain("Wrong thread");
+});
+
+// Opt in with a repeating, synthetic English WAV (see README). Keep the
+// microphone virtual even on a machine with real recording devices.
+test.describe("local English recognition", () => {
+  const wav = process.env.AIRSHIP_TEST_SPEECH_WAV;
+  test.skip(!wav, "Requires a synthetic WAV, the speech pack and Chrome with a local voice.");
+  test("Whisper hears two separate turns and stops with the call", async ({ playwright, baseURL, viewport, isMobile, hasTouch }) => {
+    test.setTimeout(100_000);
+    const browser = await playwright.chromium.launch({
+      channel: "chrome",
+      args: [
+        "--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
+        "--use-file-for-fake-audio-capture=" + wav,
+      ],
+    });
+    try {
+      const page = await browser.newPage({ baseURL, viewport, isMobile, hasTouch });
+      await verifySpokenTurns(page);
+    } finally {
+      await browser.close();
+    }
+  });
+
+  async function verifySpokenTurns(page: Page) {
+    const turns: string[] = [];
+    // Observe the browser's actual utterance lifecycle without replacing playback.
+    await page.addInitScript(() => {
+      window.nativePlayback = [];
+      const speak = speechSynthesis.speak.bind(speechSynthesis);
+      speechSynthesis.speak = line => {
+        for (const type of ["start", "end", "error"]) {
+          line.addEventListener(type, () => {
+            window.nativePlayback.push([type, line.voice?.localService, line.text].join(":"));
+          });
+        }
+        speak(line);
+      };
+    });
+    const answer = "Paris is the capital of France.";
+    await mockOllama(page, async route => {
+      const { messages } = route.request().postDataJSON() as { messages: { role: string; content: unknown }[] };
+      turns.push(JSON.stringify(messages.filter(m => m.role === "user").at(-1)?.content));
+      await cors(route, 200, ollamaSse(answer), "text/event-stream");
+    });
+    await page.goto("/#connection");
+    const fabric = page.locator(".provider-fabric");
+    await fabric.getByRole("button", { name: "Check Ollama" }).click();
+    const connected = fabric.locator("article.provider-connection", { hasText: "Ollama" });
+    await chooseOllamaModel(page, connected);
+    await connected.getByRole("button", { name: "Use in new conversation" }).click();
+    await page.getByRole("button", { name: "Voice conversation" }).click();
+    await page.getByRole("button", { name: "Whisper", exact: true }).click();
+    const panel = page.locator(".voice-panel");
+    await page.getByRole("button", { name: "Start voice" }).click();
+    for (const count of [1, 2]) {
+      await expect(panel).toContainText("Listening…", { timeout: 40_000 });
+      await expect(panel).toContainText("Speaking…", { timeout: 20_000 });
+      expect(turns).toHaveLength(count);
+      expect(turns[count - 1]).toMatch(/capital of France/iu);
+      await expect.poll(() => page.evaluate(() => window.nativePlayback), { timeout: 15_000 })
+        .toEqual(Array(count).fill(["start:true:" + answer, "end:true:" + answer]).flat());
+    }
+    await page.getByRole("button", { name: "End voice" }).click();
+    await expect(panel).toHaveCount(0);
+    await expect(page.locator("[data-transcript-card]")).toHaveCount(4);
+    await expect(page.locator("[data-transcript-card]").first()).toContainText(/capital of France/iu);
+  }
+});
 
 async function mockOllama(
   page: Page,

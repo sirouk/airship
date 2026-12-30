@@ -71,3 +71,4 @@ export {
   restoreLocalDeviceVaultBackup,
 } from "./vault/local-device";
 export { SourcesView } from "./ui/sources-view";
+export { loadRecentConversations } from "./ui/recent-lineage";

@@ -28,10 +28,12 @@ describe("manifests", () => {
   it("marks a development build and carries the loopback origins only there", () => {
     const development = buildManifest("chromium", "development");
     expect(development.name).toContain("development");
+    expect(development.host_permissions).toContain("https://auth.openai.com/.well-known/jwks.json");
     const scripts = development.content_scripts as readonly Readonly<Record<string, unknown>>[];
     expect(scripts[0]?.matches).toContain("http://localhost:4173/*");
     const release = buildManifest("chromium", "release");
     expect(JSON.stringify(release.content_scripts)).not.toContain("localhost");
+    expect(JSON.stringify(release.host_permissions)).not.toContain("openai.com");
   });
 
   it("asks each browser only for the mechanism that browser actually has", () => {

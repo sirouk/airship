@@ -28,7 +28,7 @@ export function createLoadedAirshipToolRegistry(options: AirshipToolRegistryOpti
     ...(options.liveEnvironment ? { supplement: options.liveEnvironment } : {}),
   }));
   const workspaceTurnContext = options.workspaceTurnContextProvider ?? contextRuntime;
-  registry.attachTurnContextProvider(new FederatedTurnContextProvider(workspaceTurnContext, workspace, options.journal));
+  registry.attachTurnContextProvider(new FederatedTurnContextProvider(workspaceTurnContext, workspace, options.journal, contextRuntime));
   registerTaskTools(registry, workspace);
   registerMemoryTools(registry, workspace, options.journal);
   registerFederatedMemoryTool(registry, workspace, options.journal, contextRuntime);

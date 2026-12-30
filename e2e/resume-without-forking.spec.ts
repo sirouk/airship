@@ -107,9 +107,7 @@ test.describe("a conversation you finished yesterday", () => {
     await completeLocalDeviceCeremony(page);
     await page.goto(`/?airshipLabNamespace=${namespace}`);
     await expectVaultAdopted(page);
-    /* Finalized Run details are telemetry: the house default — minimal —
-       unmounts them. This journey waits on that local completion record, so it
-       runs one rung up where the record exists. */
+    // Balanced exposes the finalized Run details this test waits for.
     await setProfilePresentationDensity(page, "Balanced");
     await page.goto(`/?airshipLabNamespace=${namespace}#chat`);
     await sendOneTurn(page, "Draft the Q3 pricing memo intro paragraph.");
@@ -178,9 +176,8 @@ test.describe("a conversation you finished yesterday", () => {
 
     /*
      * Approval policy is a boundary a turn is genuinely governed by: a
-     * conversation pinned under "Ask First" may not be continued under "Full
-     * Access" because it agreed to be asked. This is the refusal the fix above
-     * must not have swallowed.
+     * conversation pinned under Auto Approve may not be continued under Full
+     * Access, which would remove prompts for execution and network effects.
      */
     await page.goto(`/?airshipLabNamespace=${namespace}#profiles`);
     await expect(page.getByRole("heading", { name: "Profiles", level: 1 })).toBeVisible({ timeout: 20_000 });

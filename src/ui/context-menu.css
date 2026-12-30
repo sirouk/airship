@@ -1,0 +1,31 @@
+.context-actions {
+  position: fixed;
+  z-index: 1200;
+  width: 242px;
+  padding: 5px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--surface-raised);
+  color: var(--ink);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow);
+}
+.context-actions button {
+  display: block;
+  min-height: 44px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--radius-control);
+  text-align: left;
+  color: inherit;
+  background: none;
+  font-size: var(--fs-meta);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.context-actions .danger { color: var(--v-failed); }
+.context-actions [aria-disabled] { color: var(--ink-faint); cursor: default; }
+.context-actions button:is(:hover, :focus) { background: var(--surface-soft); }
+.context-actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }

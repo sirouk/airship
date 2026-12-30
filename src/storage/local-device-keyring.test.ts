@@ -3,6 +3,7 @@ import {
   MemoryLocalDeviceKeyHandleStore,
   importLocalDeviceWorkspaceRecoveryKey,
   openLocalDeviceWorkspaceKey,
+  openLocalDeviceWorkspaceKeyForReturn,
   prepareLocalDeviceWorkspaceKeyEnrollment,
 } from "./local-device-keyring";
 
@@ -19,6 +20,7 @@ describe("local device keyring", () => {
 
     expect(enrollment.recoveryKey).toMatch(/^airship-wrk-v1\.[A-Za-z0-9_-]{43}$/u);
     expect(JSON.stringify(enrollment)).not.toContain(enrollment.recoveryKey);
+    await expect(openLocalDeviceWorkspaceKeyForReturn({ partition: "personal", store })).resolves.toBeUndefined();
     await expect(openLocalDeviceWorkspaceKey({ partition: "personal", store })).resolves.toBeUndefined();
     expect(initializeAuthority).not.toHaveBeenCalled();
 
@@ -29,6 +31,9 @@ describe("local device keyring", () => {
 
     const committed = await enrollment.commit({ recoveryKeySavedAcknowledged: true });
     const reopened = await openLocalDeviceWorkspaceKey({ partition: "personal", store });
+    await expect(openLocalDeviceWorkspaceKeyForReturn({ partition: "personal", store })).resolves.toMatchObject({
+      custody: "origin-private-non-extractable",
+    });
     expect(initializeAuthority).toHaveBeenCalledTimes(1);
     expect(committed.created).toBe(true);
     expect(reopened).toMatchObject({

@@ -13,6 +13,8 @@ import {
 } from "../../src/inference/bridge/protocol";
 import {
   BRIDGE_DESTINATIONS,
+  developmentDestinations,
+  withGitHubDevice,
   FORWARDED_REQUEST_HEADERS,
   type BridgeRuntimeCapabilities,
 } from "./policy";
@@ -66,10 +68,33 @@ function pageRequest(overrides: Readonly<Record<string, unknown>> = {}): Record<
 }
 
 describe("wire compatibility with the page bridge client", () => {
+  it("carries the configured GitHub App form but refuses an unconfigured client before sending", async () => {
+    const sent: BridgeReply[] = [];
+    const calls: string[] = [];
+    const relay = createBridgeRelay({
+      destinations: withGitHubDevice("Iv1.airshiptest"),
+      fetchImpl: async (url) => {
+        calls.push(url);
+        return { status: 200, ok: true, headers: new Headers({ "content-type": "application/json" }), body: streamOf(["{}"]) };
+      },
+      clock, send: (message) => sent.push(message), resolveCapabilities: async () => LIVE, version: "1.0.0",
+    });
+    const path = "https://github.com/login/device/code";
+    const form = {
+      provider: "github-device", path, stream: false,
+      headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
+    };
+    await relay.handle(pageRequest({ ...form, body: "client_id=Iv1.airshiptest" }));
+    expect(sent.map((reply) => reply.kind)).toEqual(["head", "chunk", "end"]);
+    await relay.handle(pageRequest({ ...form, body: "client_id=Iv1.wrongapp" }));
+    expect(sent.at(-1)).toMatchObject({ kind: "error", reason: expect.stringContaining("configured GitHub App") });
+    expect(calls).toEqual([path]);
+  });
+
   it("agrees on the destination allowlist, provider by provider", () => {
     for (const [provider, prefixes] of Object.entries(PAGE_DESTINATIONS)) {
       expect(
-        BRIDGE_DESTINATIONS
+        withGitHubDevice("Iv1.airshiptest", developmentDestinations())
           .filter((destination) => destination.provider === provider)
           .map((destination) => destination.prefix)
           .sort(),

@@ -409,11 +409,7 @@ test("the rail keeps three states, remembers its width, and reaches every filed 
 });
 
 test("an empty conversation centres its zero state without ever clipping it", async ({ page }) => {
-  /* The first-run zero state — the intro with its offerings — is suggestion
-     class: at the minimal house rung the transcript keeps only its
-     consequence lines and the `no-turns` centring never applies, so the
-     geometry this journey protects is the Balanced transcript's. The test's
-     own gotos re-navigate back to #chat at each viewport. */
+  // Measure the Balanced intro; Minimal omits the starter suggestions.
   await setProfilePresentationDensity(page, "Balanced");
   const readTranscript = () => page.locator(".transcript").evaluate((element) => {
     const first = element.firstElementChild as HTMLElement | null;
@@ -523,13 +519,13 @@ test("mobile workspace and terminal controls preserve their content lanes", asyn
   //
   // AMENDED AGAIN, and the number is the honest part of it. The 34% ceiling
   // left this route 4px of slack, and the folder tier spent those 4px by being
-  // a `<details>` that is closed on load and that nothing ever opened — its
+  // a `<details>` that was closed on load and that nothing ever opened — its
   // rendered text was 46 characters while its `textContent` was 1,041, and four
   // e2e assertions about approvals and the Terminal were passing on the
-  // difference. The tier states its own state in rendered text now: "No folder
-  // is open. Nothing on this device is readable by Airship until you open one."
-  // Measured at 390×844, that sentence is 82px and the first file row moves
-  // from 283px to 365px.
+  // difference. The governing terms are visible now in a compact 60.05px status
+  // at 390×844; its clipped prefix announces "No folder open" without spending
+  // another visual line. The workbench starts at 369.05px and remains 370.95px
+  // tall on the measured build.
   //
   // So the ceiling moves and the floor arrives, because "how much chrome" was
   // only ever a proxy for "how much workbench". A budget with 4px of slack is
@@ -540,9 +536,8 @@ test("mobile workspace and terminal controls preserve their content lanes", asyn
     return { top: box.top, height: box.height };
   });
   expect(workbench.top).toBeLessThanOrEqual(844 * .44);
-  // Measured 374px on this build with no folder open; 360 is that reading with
-  // the slack a font metric can move it by, and nothing like the 82px a
-  // sentence costs.
+  // Measured 370.95px on this build with no folder open; 360 is that reading
+  // with enough slack for font metrics without accepting another text row.
   expect(workbench.height).toBeGreaterThanOrEqual(360);
   await expect(page.getByRole("button", { name: /About Workspace/u })).toBeVisible();
   await expect(page.locator(".route-header__status")).toContainText("Ephemeral");
@@ -862,7 +857,8 @@ test("profile approval picker exposes all three policies at a constrained viewpo
   const boundaries = page.locator("details.profile-editor-disclosure").filter({ hasText: "Profile boundaries" });
   await expect(boundaries.getByRole("button", { name: "Profile approval policy" })).toBeVisible();
   const picker = boundaries.getByRole("button", { name: "Profile approval policy" });
-  for (const option of ["Auto Approve", "Full Access", "Ask First"] as const) {
+  await expect(picker).toContainText("Auto Approve");
+  for (const option of ["Ask First", "Full Access", "Auto Approve"] as const) {
     await picker.click();
     const listbox = page.getByRole("listbox", { name: "Profile approval policy" });
     await expect(listbox).toBeVisible();

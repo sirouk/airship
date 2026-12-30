@@ -8,6 +8,7 @@ import { capabilityTierDetail, capabilityTierLabel } from "./capability-tier";
 import { ASSISTANT_LENGTH_CODE } from "./message-parts";
 import type { MessagePart, TextPart, ToolCallAuthority, ToolCallPart, ToolResultPart } from "./message-parts";
 import { MarkdownView } from "./markdown";
+import { WorkspaceReference } from "./workspace-reference";
 import { useTranscriptOperations, type TranscriptOperationsMode } from "./transcript-operations";
 import { useReasoningVisibility } from "./reasoning-visibility";
 import { densityAllows, usePresentationDensity, type DensityTag } from "../density";
@@ -476,6 +477,15 @@ export function resultDigest(result: ToolResultPart): string {
   if (result.status !== "success") return firstClause(result.summary);
   const metadata = parseRecord(result.metadataSummary);
   if (metadata) {
+    if (result.name === "fork" && Array.isArray(metadata.children)) {
+      return metadata.children.filter(Boolean).length + " / " + metadata.children.length + " joined";
+    }
+    if (result.name === "eval") {
+      if (Array.isArray(metadata.nodecodeCells) && metadata.nodecodeCells.length) {
+        return metadata.nodecodeCells.length === 1 ? "1 cell" : metadata.nodecodeCells.length + " cells";
+      }
+      return firstClause(result.summary).slice(0, 44);
+    }
     for (const key of DIGEST_BYTE_KEYS) {
       const value = metadata[key];
       if (typeof value === "number") return formatBytes(value);
@@ -488,6 +498,29 @@ export function resultDigest(result: ToolResultPart): string {
   if (!result.summary) return "";
   const bytes = DIGEST_ENCODER.encode(result.summary).length;
   return `${formatBytes(bytes)}${result.summary.endsWith("…") ? "+" : ""}`;
+}
+
+function NodecodeActivity({ operation }: { operation: PairedOperation }) {
+  if (operation.outcome !== "ran") return null;
+  if (operation.name === "eval") {
+    const cells = parseRecord(operation.metadataSummary)?.nodecodeCells;
+    if (!Array.isArray(cells) || cells.length === 0) return null;
+    return <ul class="nodecode-activity" aria-label="Nodecode cells">
+      {cells.slice(0, 32).map((cell) => cell && typeof cell.name === "string" && typeof cell.enabled === "boolean"
+        ? <li><strong>{cell.name}</strong> · {cell.enabled ? "Active" : "Parked"}
+          {Number.isInteger(cell.generation) ? " · generation " + cell.generation : ""}
+          {Array.isArray(cell.definitions) && <small>{cell.definitions.filter((v: unknown) => typeof v === "string").join(" · ")}</small>}
+        </li> : null)}
+    </ul>;
+  }
+  if (operation.name !== "fork" || !operation.resultSummary) return null;
+  let forks;
+  try { forks = JSON.parse(operation.resultSummary); } catch { return null; }
+  if (!Array.isArray(forks)) return null;
+  return <ol class="nodecode-activity" aria-label="Parallel tasks">{forks.slice(0, 4).map((fork, index) =>
+    <li><strong>Fork {index + 1}</strong> · {typeof fork?.status === "string" ? fork.status : fork?.error ? "Failed" : "Returned"}
+      <small>{typeof fork?.error === "string" ? fork.error : typeof fork?.answer === "string" ? fork.answer.slice(0, 280) : ""}</small>
+    </li>)}</ol>;
 }
 
 function parseRecord(value: string | undefined): Record<string, unknown> | undefined {
@@ -623,6 +656,7 @@ function OperationRow({ operation, onCapture, onSettle, liveOutput }: {
   const density = usePresentationDensity();
   const tier = operation.capabilityTier;
   const chip = operationAuthorityChip(operation);
+  const path = parseRecord(operation.argumentsSummary)?.path;
   return (
     <details class="op" data-outcome={operation.outcome} onToggle={(event) => onSettle(event.currentTarget as unknown as HTMLDetailsElement)}>
       <summary class="op__summary" onClick={onCapture}>
@@ -647,6 +681,8 @@ function OperationRow({ operation, onCapture, onSettle, liveOutput }: {
         <span class="op__result">{operation.resultDigest}</span>
       </summary>
       <div class="op__body">
+        <NodecodeActivity operation={operation} />
+        {typeof path === "string" && <WorkspaceReference text={path} />}
         {operation.authority ? (
           <p class="op__sheet-head">
             <span class="op__label">Authority</span>
@@ -679,7 +715,7 @@ function OperationRow({ operation, onCapture, onSettle, liveOutput }: {
           </>
         ) : null}
         <pre>{operation.hasResult ? operation.resultSummary || "No visible output" : "No result is recorded for this call yet."}</pre>
-        {operation.metadataSummary ? <><p class="op__sheet-head"><span class="op__label">Metadata · bounded display</span></p><pre>{operation.metadataSummary}</pre></> : null}
+        {operation.metadataSummary ? <details><summary class="op__label">Metadata · bounded display</summary><pre>{operation.metadataSummary}</pre></details> : null}
       </div>
     </details>
   );

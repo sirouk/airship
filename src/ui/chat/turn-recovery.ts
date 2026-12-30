@@ -1,5 +1,23 @@
+import type { WorkspacePort } from "../../workspace/contracts";
+import { clearClaimedDurableDraft } from "./durable-draft";
+export {
+  clearClaimedDurableDraft,
+  createDurableDraftWriter,
+  readDurableDraft,
+  readDurableDraftRecord,
+  writeDurableDraft,
+} from "./durable-draft";
+import { threadDraftKey } from "./thread-draft";
 import type { RequestFailureKind } from "../request-state";
 import type { ErrorPart, FooterPart, MessagePart, TextPart } from "./message-parts";
+
+/** A bounded, printable cause for the live-region failure announcement. */
+export function turnFailureCause(error: unknown): string | undefined {
+  const raw = error instanceof Error ? error.message : "";
+  const clean = raw.replace(/[\u0000-\u001F\u007F]+/gu, " ").replace(/\s+/gu, " ").trim();
+  if (!clean || clean.length > 400) return undefined;
+  return clean;
+}
 
 /**
  * The cause a failed turn ends on, in the failure vocabulary the product owns.
@@ -124,4 +142,28 @@ export function recoverPartialTurn(
   }
   next.push(footer);
   return Object.freeze(next);
+}
+
+/** Clears only the exact logical draft claim an admitted resend created. */
+export async function clearAdmittedResendDraft(
+  capturedWorkspace: WorkspacePort | undefined,
+  currentWorkspace: WorkspacePort | undefined,
+  sessionId: string,
+  threadDraft: string | null,
+  durableClaim: string,
+  durableWrite: Promise<unknown>,
+  clearThread: boolean,
+  storage: Pick<Storage, "getItem" | "removeItem">,
+): Promise<void> {
+  try {
+    if (clearThread && threadDraft !== null && storage.getItem(threadDraftKey(sessionId)) === threadDraft) {
+      storage.removeItem(threadDraftKey(sessionId));
+    }
+  } catch {
+    // Optional tab storage cannot weaken the Vault claim fence below.
+  }
+  await durableWrite;
+  await Promise.all([...new Set([capturedWorkspace, currentWorkspace])]
+    .filter((workspace): workspace is WorkspacePort => Boolean(workspace))
+    .map((workspace) => clearClaimedDurableDraft(workspace, sessionId, durableClaim)));
 }

@@ -182,12 +182,12 @@ export function recentSessionPaletteSources(
 }
 
 export async function loadRecentSessionPaletteSources(
-  library: Readonly<{ list(query: Readonly<{ sort: "updated-desc"; limit: number; profileId?: string }>, signal?: AbortSignal): Promise<Readonly<{ items: readonly SessionListItem[] }>> }>,
+  library: Readonly<{ list(query: Readonly<{ sort: "updated-desc"; limit: number; profileId?: string; archived?: boolean }>, signal?: AbortSignal): Promise<Readonly<{ items: readonly SessionListItem[] }>> }>,
   open: (sessionId: string) => void,
   signal?: AbortSignal,
   profileId?: string,
 ): Promise<readonly Readonly<{ id: string; title: string; open(): void }>[]> {
-  const page = await library.list({ sort: "updated-desc", limit: 12, ...(profileId ? { profileId } : {}) }, signal);
+  const page = await library.list({ sort: "updated-desc", limit: 12, archived: false, ...(profileId ? { profileId } : {}) }, signal);
   if (signal?.aborted) return Object.freeze([]);
   return recentSessionPaletteSources(page.items, open);
 }

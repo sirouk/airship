@@ -12,10 +12,40 @@ const MAX_TOOL_CALLS = 512;
 const TOOL_CALL_TEXT_MAX = 512;
 const HAS_UNSAFE_CONTROL = /[\u0000-\u001f\u007f]/u;
 
+/** Local observation of the final inference exchange, not a signed transcript. */
+export type EndpointCheck = Readonly<{
+  protocol: "chutes-e2ee-v1" | "venice-e2ee-v1";
+  checkedAt: string;
+  mrTd: string;
+  decryptedChunks: number;
+  gpuSignatures?: number;
+  verification?: "fresh" | "shared" | "cached";
+  quoteDigest?: string;
+}>;
+
+export function endpointCheck(input: unknown): EndpointCheck | undefined {
+  const source = plainRecord(input);
+  if (!source) return undefined;
+  const { protocol, checkedAt, mrTd, decryptedChunks, gpuSignatures, quoteDigest } = source;
+  if ((protocol !== "chutes-e2ee-v1" && protocol !== "venice-e2ee-v1")
+    || typeof checkedAt !== "string" || !Number.isFinite(Date.parse(checkedAt))
+    || new Date(checkedAt).toISOString() !== checkedAt
+    || typeof mrTd !== "string" || !/^(?:0x)?[a-f0-9]{96}$/iu.test(mrTd)
+    || typeof decryptedChunks !== "number" || !Number.isSafeInteger(decryptedChunks) || decryptedChunks < 1) return undefined;
+  const common = { checkedAt, mrTd, decryptedChunks };
+  if (protocol === "venice-e2ee-v1") return Object.freeze({ ...common, protocol });
+  if (typeof gpuSignatures !== "number" || !Number.isInteger(gpuSignatures) || gpuSignatures < 1 || gpuSignatures > 32
+    || typeof quoteDigest !== "string" || !/^[a-f0-9]{64}$/u.test(quoteDigest)) return undefined;
+  const verification = source.verification;
+  return Object.freeze({ ...common, protocol, gpuSignatures, quoteDigest,
+    ...(verification === "fresh" || verification === "shared" || verification === "cached" ? { verification } : {}) });
+}
+
 export type ConversationReceipt = Readonly<{
   version: 1;
   origin: "local" | "provider";
   attestation: "none";
+  endpointCheck?: EndpointCheck;
   receiptId: string;
   sessionId: string;
   turnId: string;
@@ -39,7 +69,7 @@ export type ConversationReceiptAuthority = Readonly<{
   responseDigest?: string;
 }>;
 
-export function createLocalReceipt(args: ConversationReceiptAuthority & Readonly<{ now?: string }>): ConversationReceipt {
+export function createLocalReceipt(args: ConversationReceiptAuthority & Readonly<{ now?: string; endpoint?: EndpointCheck }>): ConversationReceipt {
   // Snapshot caller-owned fields exactly once before creating the receipt.
   const sessionId = requiredText(args.sessionId, "Conversation session ID", SESSION_ID_MAX);
   const turnId = requiredText(args.turnId, "Conversation turn ID", TURN_ID_MAX);
@@ -48,6 +78,7 @@ export function createLocalReceipt(args: ConversationReceiptAuthority & Readonly
   const requestDigest = optionalDigest(args.requestDigest, "Conversation request digest");
   const responseDigest = optionalDigest(args.responseDigest, "Conversation response digest");
   const suppliedNow = args.now;
+  const checked = endpointCheck(args.endpoint);
   const createdAt = suppliedNow === undefined
     ? new Date().toISOString()
     : canonicalTimestamp(suppliedNow, "Conversation receipt timestamp");
@@ -55,6 +86,7 @@ export function createLocalReceipt(args: ConversationReceiptAuthority & Readonly
     version: 1,
     origin: "local",
     attestation: "none",
+    ...(checked ? { endpointCheck: checked } : {}),
     receiptId: `urn:receipt:${randomUuid()}`,
     sessionId,
     turnId,

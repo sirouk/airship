@@ -136,39 +136,47 @@
  * one says which surface it came from — the label is a claim about the corpus,
  * so it has to be as checkable as any other claim on this route.
  */
-.memory-starters {
-  display: grid;
-  gap: var(--sp-2);
-  padding: var(--sp-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: color-mix(in srgb, var(--surface-soft) 94%, transparent);
-}
-
-.memory-starters > p {
-  margin: 0;
+.memory-scopes, .memory-starters {
   color: var(--ink-muted);
   font-size: var(--fs-caption);
   line-height: 1.55;
 }
 
+.memory-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--sp-3);
+}
+
+.memory-scopes span::before {
+  content: "✓ ";
+  color: var(--accent);
+}
+
+.memory-starters {
+  display: grid;
+  gap: var(--sp-2);
+}
+
 .memory-starters > div {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--sp-2);
 }
 
 .memory-starters button {
   display: grid;
+  align-content: center;
   gap: 1px;
   min-height: 44px;
   min-width: 0;
   max-width: 100%;
-  padding: var(--sp-1) var(--sp-3);
-  border: 1px solid var(--line-control);
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--line);
   border-radius: var(--radius-control);
-  color: inherit;
-  background: transparent;
+  color: var(--accent-bright);
+  background: var(--surface-soft);
   cursor: pointer;
   text-align: left;
 }
@@ -424,6 +432,59 @@
   cursor: default;
 }
 
+.memory-ranking {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  color: var(--ink-muted);
+  font-size: var(--fs-caption);
+}
+
+.memory-ranking [role="group"] {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--radius-control);
+  background: var(--surface-soft);
+}
+
+.memory-ranking button,
+.memory-hit__related {
+  min-height: 44px;
+  padding: 0 var(--sp-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: var(--fs-caption);
+  cursor: pointer;
+}
+
+.memory-ranking button[aria-pressed="true"] {
+  border-color: var(--line-control);
+  background: var(--surface-raised);
+  color: var(--ink);
+  font-weight: var(--fw-strong);
+}
+
+.memory-ranking__graph { margin-inline-start: auto; }
+.memory-ranking > button, .memory-hit__related { color: var(--accent-bright); }
+.memory-ranking button:hover, .memory-hit__related:hover { border-color: var(--accent); }
+.memory-hit__line { font-family: var(--font-mono); color: var(--ink-muted); }
+.memory-hit[data-source-line] .memory-hit__text { font-family: var(--font-mono); }
+.memory-hit__text mark { color: var(--ink); background: color-mix(in srgb, var(--accent) 26%, transparent); }
+.memory-view .memory-hit[data-source-line] > header > strong {
+  flex-basis: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 540px) {
+  .memory-ranking > span { display: none; }
+  .memory-ranking { column-gap: 0; }
+  .memory-ranking button, .memory-hit__related { padding-inline: var(--sp-2); }
+}
+
 .memory-view .memory-result-lanes {
   display: grid;
   gap: var(--sp-3);
@@ -492,6 +553,10 @@
   min-height: 44px;
   padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-3);
   background: color-mix(in srgb, var(--surface-soft) 94%, transparent);
+}
+
+.memory-view .memory-result-lane[data-state="hits"] {
+  grid-column: 1 / -1;
 }
 
 .memory-view .memory-result-lane[data-state="hits"] > header,
@@ -807,10 +872,6 @@
   border-top: 1px solid var(--line);
 }
 
-.memory-stats > .eyebrow {
-  margin: 0;
-}
-
 /*
  * The two posture claims, each under the question it answers.
  *
@@ -822,23 +883,23 @@
  * "pill that carries no understandable information" the review named.
  */
 .memory-posture {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--sp-2) var(--sp-4);
   margin: 0;
 }
 
 .memory-posture > div {
-  display: grid;
-  gap: var(--sp-1);
-  align-content: start;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
   min-width: 0;
 }
 
 .memory-posture dt {
-  color: var(--ink-faint);
-  font: var(--fs-micro)/1.3 var(--font-mono);
-  text-transform: uppercase;
+  color: var(--ink-muted);
+  font-size: var(--fs-caption);
 }
 
 .memory-posture dd {
@@ -999,8 +1060,16 @@
   background: var(--surface-soft);
 }
 
-.memory-view .memory-boundary strong {
-  flex: 0 0 auto;
+.memory-graph-stats {
+  font-size: var(--fs-caption);
+  color: var(--ink-muted);
+}
+
+.memory-graph-stats summary {
+  min-height: 44px;
+  padding: var(--sp-3) 0;
+  cursor: pointer;
+  color: var(--accent-bright);
 }
 
 /*

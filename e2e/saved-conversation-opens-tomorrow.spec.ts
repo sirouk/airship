@@ -202,6 +202,7 @@ function refusal(page: Page) {
 
 async function connectEndpointAndPin(page: Page): Promise<void> {
   await page.goto("/#connection");
+  await page.locator(".provider-custom-disclosure > summary").click();
   const form = page.locator("form.provider-setup-card--custom");
   await expect(form).toBeVisible({ timeout: 30_000 });
   await form.getByLabel("Provider name", { exact: true }).fill(ENDPOINT.label);
@@ -251,8 +252,7 @@ test("a saved conversation opens at its own address the next day, and continues"
     await completeLocalDeviceCeremony(page);
     await page.goto("/#chat");
     await expect(composer(page)).toBeVisible({ timeout: 40_000 });
-    /* Finalized Run details retire at the house density; this journey fences on
-       that local completion record, so it runs one rung up. */
+    // Balanced exposes the finalized Run details this test waits for.
     await setProfilePresentationDensity(page, "Balanced");
 
     await connectEndpointAndPin(page);
@@ -291,7 +291,7 @@ test("a saved conversation opens at its own address the next day, and continues"
      */
     const screens = (await conversationScreens(page)).join(" | ");
     expect(screens).not.toContain("The encrypted Local Device Vault is active");
-    expect(screens).not.toContain("General · encrypted vault");
+    expect(screens).not.toContain("Echo · encrypted vault");
     // What it said instead, while it was opening.
     expect(screens).toContain("Opening this conversation");
     expect(screens).toContain("No other conversation is shown in its place.");

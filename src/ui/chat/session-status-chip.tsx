@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { Popover } from "../popover";
 import { DetailRows, type DetailRow } from "../platform-shell";
 import { StatusMark, type StatusMarkState } from "../status-mark";
@@ -66,7 +67,8 @@ export function sessionStatusName(
 export function SessionStatusChip({
   facts,
   durabilityLabel,
-}: Readonly<{ facts: readonly SessionStatusFact[]; durabilityLabel: string }>) {
+  children,
+}: Readonly<{ facts: readonly SessionStatusFact[]; durabilityLabel: string; children?: ComponentChildren }>) {
   const worst = worstSessionFact(facts);
   if (!worst) return null;
   const rows: readonly DetailRow[] = facts.map((fact) => Object.freeze({
@@ -92,6 +94,7 @@ export function SessionStatusChip({
       </>}
     >
       <DetailRows rows={rows} />
+      {children}
     </Popover>
   );
 }

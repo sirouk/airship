@@ -125,8 +125,8 @@ test("two unnamed conversations are told apart, and both waiting decisions are r
   const secondName = (await second.locator(".eyebrow").textContent() ?? "").trim();
   // Neither has been named by a person, and they are still not the same name.
   expect(firstName).not.toBe(secondName);
-  expect(firstName).toContain("General conversation");
-  expect(secondName).toContain("General conversation");
+  expect(firstName).toContain("Echo conversation");
+  expect(secondName).toContain("Echo conversation");
   await second.press("Escape");
   await expect(approvalDialog(page)).toHaveCount(0);
 

@@ -5,6 +5,7 @@ import type {
   SemanticPowerPreference,
 } from "./semantic-worker-provider";
 import artifactManifest from "./semantic-artifact-manifest.json";
+import speechManifest from "./speech-artifact-manifest.json";
 
 export function semanticPackRoot(base = import.meta.env.BASE_URL): string {
   return `${base.endsWith("/") ? base : `${base}/`}semantic-pack/v1/`;
@@ -34,10 +35,10 @@ export const transformersSemanticLoader: SemanticModelLoader = Object.freeze({
       // The policy's power preference reaches the real adapter request, not
       // only the capability probe's throwaway adapter.
       if (!gpu || !await gpu.requestAdapter(adapterPower ? { powerPreference: adapterPower } : {})) {
-        throw new Error("WebGPU has no usable adapter; continuing with the WASM semantic backend.");
+        throw new Error("No WebGPU adapter. Trying WASM.");
       }
     }
-    if (artifactManifest.modelRevision !== manifest.revision) throw new Error("Semantic artifact revision is not the pinned model revision.");
+    if (artifactManifest.modelRevision !== manifest.revision) throw new Error("Embedding revision mismatch.");
     // Refused before the multi-megabyte verification fetch, not after: the
     // pinned ORT bundle cannot start without these artifacts, and an unpinned
     // artifact can be neither byte- nor hash-checked. The manifest does pin
@@ -46,29 +47,12 @@ export const transformersSemanticLoader: SemanticModelLoader = Object.freeze({
     // read than this sentence.
     const unpinned = unpinnedOrtRuntimeBinaries();
     if (unpinned.length) {
-      throw new Error(`The reviewed semantic artifact manifest does not pin ${unpinned.join(" and ")}, which the pinned ONNX Runtime bundle loads before any model runs.`);
+      throw new Error(`Unpinned ONNX assets: ${unpinned.join(", ")}`);
     }
     await verifySemanticAssets(backend, signal, onProgress);
-    // The reviewed library is part of the separately deployed same-origin
-    // semantic pack, not the application or worker bundle.
-    const runtimeUrl = `${RUNTIME_ROOT}transformers.web.js`;
-    const transformers = await import(/* @vite-ignore */ runtimeUrl) as TransformersModule;
+    const transformers = await modelRuntime(manifest.revision, backend, wasmThreads, powerPreference);
     if (transformers.env.version !== manifest.transformersVersion) {
       throw new Error(`Transformers.js ${transformers.env.version} does not match pinned ${manifest.transformersVersion}.`);
-    }
-    transformers.env.allowRemoteModels = false;
-    transformers.env.allowLocalModels = true;
-    transformers.env.localModelPath = MODEL_ROOT;
-    transformers.env.useBrowserCache = true;
-    transformers.env.cacheKey = `airship-semantic-${manifest.revision}`;
-    const onnx = transformers.env.backends.onnx as OrtBackendEnv;
-    applyOrtAcceleration(onnx, { backend, powerPreference, wasmThreads });
-    pinOrtRuntimePaths(onnx);
-    // Must precede the pipeline call: ORT constructs its pthread workers while
-    // instantiating the WebAssembly module, and this page's CSP rejects an
-    // untrusted script URL there.
-    if (ortSpawnsThreadWorkers({ crossOriginIsolated: globalThis.crossOriginIsolated === true, wasmThreads })) {
-      installOrtThreadWorkerPolicy();
     }
 
     const progress = (event: Progress) => {
@@ -384,24 +368,71 @@ export function pinOrtRuntimePaths(onnx: OrtBackendEnv, runtimeRoot: string = RU
   if (onnx.wasm) onnx.wasm.wasmPaths = runtimeRoot;
 }
 
+async function modelRuntime(revision: string, backend: SemanticBackend, wasmThreads?: number, powerPreference?: SemanticPowerPreference) {
+  // The reviewed library is part of the separately deployed same-origin
+  // semantic pack, not the application or worker bundle.
+  const runtimeUrl = `${RUNTIME_ROOT}transformers.web.js`;
+  const transformers = await import(/* @vite-ignore */ runtimeUrl) as TransformersModule;
+
+  transformers.env.allowRemoteModels = false;
+  transformers.env.allowLocalModels = true;
+  transformers.env.localModelPath = MODEL_ROOT;
+  transformers.env.useBrowserCache = true;
+  transformers.env.cacheKey = `airship-semantic-${revision}`;
+  const onnx = transformers.env.backends.onnx as OrtBackendEnv;
+  applyOrtAcceleration(onnx, { backend, powerPreference, wasmThreads });
+  pinOrtRuntimePaths(onnx);
+  // Must precede the pipeline call: ORT constructs its pthread workers while
+  // instantiating the WebAssembly module, and this page's CSP rejects an
+  // untrusted script URL there.
+  if (ortSpawnsThreadWorkers({ crossOriginIsolated: globalThis.crossOriginIsolated === true, wasmThreads })) {
+    installOrtThreadWorkerPolicy();
+  }
+  return transformers;
+}
+
+export async function localTranscriber() {
+  const runtimeFiles = SHARED_PACK_ASSETS.filter(path => path.startsWith("runtime/"));
+  await verifyPinnedAssets([
+    ...runtimeFiles.map(path => [path, artifactManifest.assets[path]] as const),
+    ...Object.entries(speechManifest.assets),
+  ], new AbortController().signal);
+  const lib = await modelRuntime(speechManifest.modelRevision, "wasm", Math.min(4, navigator.hardwareConcurrency || 1));
+  // Extended ORT optimization tries to transpose a missing quantization scale
+  // in this merged Whisper decoder. Keep the basic passes for speech only.
+  const transcribe = await lib.pipeline("automatic-speech-recognition", speechManifest.modelId, {
+    revision: speechManifest.modelRevision, local_files_only: true, dtype: "q8", device: "wasm", session_options: { graphOptimizationLevel: "basic" },
+  });
+  return async (audio: Float32Array) => {
+    const output = await transcribe(audio, { chunk_length_s: 25, stride_length_s: 4 });
+    return (Array.isArray(output) ? output[0] : output).text.trim();
+  };
+}
+
 async function verifySemanticAssets(
   backend: SemanticBackend,
   signal: AbortSignal,
   onProgress: Parameters<SemanticModelLoader["load"]>[0]["onProgress"],
 ): Promise<void> {
-  const suffixes = semanticPackAssetPaths(backend);
-  const totalBytes = semanticPackBytes(backend);
+  return verifyPinnedAssets(semanticPackAssetPaths(backend).map(path => [path, artifactManifest.assets[path]]), signal, onProgress);
+}
+
+async function verifyPinnedAssets(
+  files: readonly (readonly [string, { bytes: number; sha256: string }])[],
+  signal: AbortSignal,
+  onProgress?: Parameters<SemanticModelLoader["load"]>[0]["onProgress"],
+) {
+  const totalBytes = files.reduce((sum, [, file]) => sum + file.bytes, 0);
   let loadedBytes = 0;
-  for (const path of suffixes) {
-    const expected = artifactManifest.assets[path];
+  for (const [path, expected] of files) {
     const response = await fetch(`${PACK_ROOT}${path}`, { signal, credentials: "same-origin", cache: "force-cache" });
-    if (!response.ok || response.type === "opaque") throw new Error(`Semantic pack asset ${path} is unavailable (${response.status}).`);
+    if (!response.ok || response.type === "opaque") throw new Error(`${path}: HTTP ${response.status}.`);
     const bytes = await response.arrayBuffer();
-    if (bytes.byteLength !== expected.bytes) throw new Error(`Semantic pack asset ${path} has an unexpected byte length.`);
+    if (bytes.byteLength !== expected.bytes) throw new Error(`${path}: wrong size.`);
     const actual = hex(await crypto.subtle.digest("SHA-256", bytes));
-    if (actual !== expected.sha256) throw new Error(`Semantic pack asset ${path} failed its SHA-256 check.`);
+    if (actual !== expected.sha256) throw new Error(`${path}: SHA-256 mismatch.`);
     loadedBytes += bytes.byteLength;
-    onProgress({ loadedBytes, totalBytes, message: `Verified ${path.split("/").pop()}.` });
+    onProgress?.({ loadedBytes, totalBytes, message: `Verified ${path.split("/").pop()}.` });
   }
 }
 

@@ -2,6 +2,7 @@ import type { Ref } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Icon } from "./icons";
 import { MenuSelect } from "./menu-select";
+import { bindContextActions, type ContextAction } from "./context-actions";
 import {
   CANONICAL_DESTINATIONS,
   MOBILE_MORE_ENTRIES,
@@ -61,6 +62,7 @@ export type RailConversation = Readonly<{
    */
   hiddenBranchCount?: number;
   open(): void;
+  actions(): ContextAction[];
   toggleFavorite(): void;
   /** Omitted anchor means move after every current favorite. */
   moveFavorite(beforeSessionId?: string): void;
@@ -356,7 +358,6 @@ export function Rail({
   const [activeKey, setActiveKey] = useState<string>(() =>
     rovingKey(view, railTraversal({ workspace: railRowFor(view)?.id === "workspace" })));
   const items = useRef(new Map<string, HTMLButtonElement>());
-  const recentsTrigger = useRef<HTMLButtonElement>(null);
   // The rail's half of the phone band's "Current page: …" line. Undefined on
   // every view the rail already draws a marked row for — which includes a
   // nested Editor or Terminal only while `expanded` is what draws it.
@@ -484,8 +485,11 @@ export function Rail({
   useEffect(() => {
     if (!flyout || !recentsOpen) return;
     const dismiss = ({ target }: Event) => {
+      // The thread's menu lives outside the rail. Keep its owner mounted
+      // through the click, or the menu will reject it as a stale action.
+      if (target instanceof Element && target.closest(".context-actions")) return;
       if (target instanceof Node
-        && !recentsTrigger.current?.contains(target)
+        && !items.current.get(RECENTS_KEY)?.contains(target)
         && !document.getElementById(RECENTS_PANEL_ID)?.contains(target)) setRecentsOpen(false);
     };
     addEventListener("pointerdown", dismiss, true);
@@ -622,11 +626,17 @@ export function Rail({
       .filter((button) => !button.disabled);
   }
 
-  function itemProps(key: string) {
+  const chatActions = () => [
+    { label: "New conversation", run: onNewConversation },
+    { label: "All conversations", run: () => onNavigate("sessions") },
+  ];
+
+  function itemProps(key: string, actions: () => ContextAction[] = chatActions) {
     return {
       "data-rail-key": key,
       tabIndex: activeKey === key ? 0 : -1,
       ref: (element: HTMLButtonElement | null) => {
+        bindContextActions(element, actions, key);
         if (element) items.current.set(key, element);
         else items.current.delete(key);
       },
@@ -671,7 +681,12 @@ export function Rail({
             if (row.id === "chat") chooseRecentsOpen(!recentsOpen);
             if (row.nested.length > 0) setRowExpanded(row.id, !open);
           }}
-          {...itemProps(row.id)}
+          {...itemProps(row.id, () => [
+            { label: `Open ${row.label}`, run: () => onNavigate(row.id) },
+            ...(row.id === "chat" ? chatActions() : row.nested.map((child) => ({
+              label: child.label, run: () => onNavigate(child.id),
+            }))),
+          ])}
         >
           <Icon name={row.icon} />
           <span class="nav-item__label">{row.label}</span>
@@ -710,7 +725,7 @@ export function Rail({
         data-scope={nested.scope}
         title={`${nested.label} · ${nested.scope} scope`}
         onClick={() => onNavigate(nested.id)}
-        {...itemProps(nested.id)}
+        {...itemProps(nested.id, () => [{ label: `Open ${nested.label}`, run: () => onNavigate(nested.id) }])}
       >
         <Icon name={nested.icon} />
         <span class="nav-item__label">{nested.label}</span>
@@ -821,7 +836,10 @@ export function Rail({
             : undefined}
           aria-current={session.id === activeConversationId ? "page" : undefined}
           aria-keyshortcuts={session.favorite ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
-          {...itemProps(`${CONVERSATION_PREFIX}${session.id}`)}
+          {...itemProps(`${CONVERSATION_PREFIX}${session.id}`, () => [
+            ...session.actions(),
+            ...chatActions(),
+          ])}
           onClick={session.open}
           onKeyDown={(event) => {
             if (!session.favorite || !event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
@@ -888,11 +906,6 @@ export function Rail({
           title={`${recentsOpen ? "Collapse" : "Expand"} recent conversations · ${visible.length} in this profile`}
           onClick={() => chooseRecentsOpen(!recentsOpen)}
           {...itemProps(RECENTS_KEY)}
-          ref={(element: HTMLButtonElement | null) => {
-            recentsTrigger.current = element;
-            if (element) items.current.set(RECENTS_KEY, element);
-            else items.current.delete(RECENTS_KEY);
-          }}
         ><span aria-hidden="true">›</span>{/*
           * The count badge the collapsed rail is priced at.
           *
@@ -917,14 +930,14 @@ export function Rail({
               if (event.key !== "Escape") return;
               event.stopPropagation();
               setRecentsOpen(false);
-              recentsTrigger.current?.focus();
+              items.current.get(RECENTS_KEY)?.focus();
             }}
           >
             <div class="rail-recents__header">
-              <strong>{profiles.find((profile) => profile.profileId === profileId)?.name ?? "Profile"} conversations</strong>
+              <strong class="sr-only">{profiles.find((profile) => profile.profileId === profileId)?.name ?? "Profile"} conversations</strong>
               {/* The affordance states its own cost: this is how many of the
                   ledger's conversations the shortcut is showing. */}
-              <small>{visible.length}</small>
+              <small class="sr-only">{visible.length}</small>
               <button
                 class="chat-nav-new"
                 type="button"
@@ -938,7 +951,7 @@ export function Rail({
                 // page, so it still yields once its verb has been used.
                 onClick={() => { if (state !== "standard") setRecentsOpen(false); onNewConversation(); }}
                 {...itemProps(NEW_CONVERSATION_KEY)}
-              ><span aria-hidden="true">+</span></button>
+              ><Icon name="plus" size={16} />New chat</button>
             </div>
             {/*
               * The threads scroll; the panel does not.

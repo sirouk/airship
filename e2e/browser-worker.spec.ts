@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { waitForShellSettled } from "./support/settled";
 import { DISPOSABLE_WORKER_AMBIENT_GLOBALS } from "../src/execution/disposable-worker-isolation-source";
 import { RUST_WASI_PREVIEW1_BASE64 } from "./fixtures/rust-wasi-preview1";
 
@@ -366,6 +367,7 @@ test("the baseline tool proxy loads the execution pack only when invoked", async
 
 test("the built-in WASI tier executes a command artifact in a disposable worker", async ({ page }) => {
   await page.goto("/#chat");
+  await waitForShellSettled(page);
   const observed = await page.evaluate(async () => {
     const module = await import("/src/tools/execution-tools.ts");
     const chunks: Array<{ stream: string; text: string }> = [];
@@ -750,7 +752,7 @@ test("the Prime JavaScript kernel runs only behind its exact worker response pol
     const url = new URL(response.url());
     if (
       url.pathname.endsWith(".prime-kernel-worker.js")
-      || url.searchParams.has("worker_file")
+      || (url.pathname.endsWith("/prime-kernel-worker.ts") && url.searchParams.has("worker_file"))
     ) {
       workerResponses.push(response.allHeaders().then((headers) => ({ url: response.url(), headers })));
     }
