@@ -349,7 +349,7 @@
 /* `padding-right` was 0 while the 34px lane stood in for it. With the lane
    closed at rest the byte size ran into the rail's own border and lost its
    unit — measured "1.0 KiB" arriving as "1.0 Ki". */
-.tree-row { position: relative; z-index: 0; display: grid; grid-template-columns: 12px 18px minmax(0,1fr) auto; align-items: center; gap: var(--sp-1); width: calc(100% - var(--tree-action-lane)); height: var(--tree-row); padding-right: var(--sp-2); border: 0; color: var(--ink-muted); background: transparent; text-align: left; cursor: default; }
+.tree-row { position: relative; z-index: 0; display: grid; grid-template-columns: 12px max-content minmax(0,1fr) auto; align-items: center; gap: var(--sp-1); width: calc(100% - var(--tree-action-lane)); height: var(--tree-row); padding-right: var(--sp-2); border: 0; color: var(--ink-muted); background: transparent; text-align: left; cursor: default; }
 .tree-row:hover, .tree-row.active { color: var(--ink); background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .tree-row.drop-target { box-shadow: inset 2px 0 var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .tree-row:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
@@ -417,7 +417,10 @@
   padding: var(--sp-1) var(--sp-2) 0;
   background: var(--surface-soft);
 }
-.tabs.editor-tabs .tabs__tab { border-color: transparent; }
+.editor-tabs .tabs__strip { display: grid; }
+.tabs__documents { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; grid-row: 1; }
+.editor-tabs .tabs__close { grid-row: 1; justify-self: end; min-width: var(--touch-target); }
+.tabs.editor-tabs .tabs__tab { border-color: transparent; padding-inline-end: var(--touch-target); }
 .tabs.editor-tabs .tabs__tab[data-active="true"] { background: var(--surface-raised); }
 
 /*
@@ -458,7 +461,7 @@
 .code-editor-frame { display: flex; flex: 1 1 auto; min-height: 0; min-width: 0; overflow: hidden; background: var(--code-ground, transparent); }
 /* The gutter must share the textarea's exact metrics or the numbers drift out
    of register as the file scrolls. Keep the font/line-height/padding paired. */
-.code-gutter { position: relative; box-sizing: border-box; flex: 0 0 auto; width: calc(4ch + 1.35rem); margin: 0; padding: 1rem .55rem 2rem .8rem; border-right: 1px solid var(--line); color: color-mix(in srgb, var(--code-ink, var(--ink-faint)) 62%, transparent); background: color-mix(in srgb, var(--code-ground, var(--surface-soft)) 92%, var(--ink)); font: var(--fs-caption)/1.72 var(--font-mono); text-align: right; overflow: hidden; user-select: none; -webkit-user-select: none; }
+.code-gutter { position: relative; box-sizing: border-box; flex: 0 0 auto; width: calc(4ch + 1.35rem); margin: 0; padding: 1rem .55rem 2rem .8rem; border-right: 1px solid var(--line); color: var(--code-ink, var(--ink)); background: color-mix(in srgb, var(--code-ground, var(--surface-soft)) 92%, var(--ink)); font: var(--fs-caption)/1.72 var(--font-mono); text-align: right; overflow: hidden; user-select: none; -webkit-user-select: none; }
 .code-gutter[data-wrap="on"] { padding: 0; }
 .code-gutter__lines { position: relative; box-sizing: border-box; min-height: 100%; padding: 1rem .55rem 2rem .8rem; }
 .code-gutter__line { position: absolute; inset-inline: .55rem; display: block; line-height: inherit; }
@@ -761,33 +764,13 @@
 .workbench-empty strong { color: var(--ink); font-size: var(--fs-title); }
 .workbench-empty > span { max-width: 44ch; color: var(--ink-muted); font-size: var(--fs-meta); }
 
-.workbench-empty__files {
-  display: grid;
-  gap: 0;
-  width: min(26rem, 100%);
-  margin-top: var(--sp-2);
+.workbench-empty > .primary {
+  max-width: 100%;
+  min-height: var(--touch-target);
+  margin-top: var(--sp-3);
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
-
-.workbench-empty__files button {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: var(--sp-2);
-  align-items: center;
-  min-height: 40px;
-  padding: 0 var(--sp-2);
-  border: 0;
-  border-radius: 0;
-  color: var(--ink-muted);
-  background: transparent;
-  cursor: pointer;
-  font-size: var(--fs-caption);
-  text-align: left;
-}
-
-.workbench-empty__files button + button { border-top: 1px solid var(--line); }
-.workbench-empty__files button:hover { color: var(--ink); background: var(--surface-raised); }
-.workbench-empty__files button > span:nth-of-type(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.workbench-empty__files small { color: var(--ink-faint); font-family: var(--font-mono); font-size: var(--fs-micro); }
 
 .workbench-empty__actions {
   display: flex;
@@ -801,41 +784,15 @@
 .workbench-empty__actions button:not(.primary) { border-color: transparent; color: var(--ink-muted); }
 .workbench-empty__actions button:not(.primary):hover { background: var(--surface-raised); color: var(--ink); }
 
-/*
- * The empty workbench is the whole route until a file is open, and every
- * control on it was 40px on a touch tablet.
- *
- * Measured on the built tree with `(pointer: coarse)` true: the three
- * suggested-file rows 381×40 at 768×1024 and 442×40 at 932×430, and beneath
- * them "New file" 90×40, "New folder" 108.7×40 and "Import a repository
- * snapshot" 245.3×40. Four pixels under, on the only controls the route offers
- * before there is anything to edit — this is the state a person arrives in, so
- * it is the state the floor matters most in.
- *
- * `button.primary` ("New file") is floored product-wide by `tokens.css` under
- * this same query and still rendered 40px, because `.workbench-empty__actions
- * button` is (0,1,1) against that rule's (0,1,0) and wins on specificity
- * regardless of which query either sits in. Restating the route's own selectors
- * here is what makes the floor reach them; a coarse-pointer rule at lower
- * specificity would have looked correct and changed nothing.
- *
- * Both groups wrap (`flex-wrap: wrap`, and the file list is a column), so the
- * four extra pixels are absorbed by the block growing downward inside a centred
- * empty state — no neighbour moves sideways and nothing reflows.
- */
 @media (pointer: coarse) {
-  .workbench-empty__files button,
-  .workbench-empty__actions button {
-    min-height: var(--touch-target);
-  }
+  .workbench-empty__actions button { min-height: var(--touch-target); }
 }
-
-.workbench-empty__note {
-  max-width: 52ch;
-  margin: var(--sp-4) 0 0;
-  color: var(--ink-faint);
-  font-size: var(--fs-micro);
-  line-height: 1.5;
+@media (max-width: 1260px) {
+  .workbench-mode-tabs .tabs__leading { display: none; }
+}
+@media (max-height: 540px) {
+  .workbench-empty > svg { display: none; }
+  .workbench-empty { padding: var(--sp-2); }
 }
 
 /*
@@ -1103,7 +1060,7 @@
    * the route strip is now inside the 44px route bar, and Explorer/Source
    * Control merge into the pane switch with the change count intact.
    */
-  .tabs.workbench-mobile-switch { display: flex; flex: 0 0 auto; padding-inline: var(--sp-2); }
+  .tabs.workbench-mobile-switch { display: flex; flex: 0 0 auto; padding-inline: var(--sp-2); container-type: inline-size; }
   /*
    * The switch contains itself. It never sends a third of itself behind a `⌄`.
    *
@@ -1130,16 +1087,18 @@
   .tabs.workbench-mobile-switch .tabs__tab,
   .tabs.workbench-mobile-switch .tabs__tab-button { min-width: 0; }
   .tabs.workbench-mobile-switch .tabs__tab-button { font-size: var(--fs-meta); }
+  @container (width < 17rem) {
+    .workbench-mobile-switch .tabs__strip { flex-wrap: wrap; }
+  }
 
-  /* Keep the file and the save control on screen together. The revision,
-     encoding and wrap details remain readable in their own scrollable row. */
+  /* File metadata wraps so keyboard users can read every value. */
   .editor-strip {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     gap: var(--sp-1) var(--sp-2);
     padding-inline: var(--sp-2);
   }
-  .editor-strip__meta,
+  .editor-strip__meta { grid-column: 1 / -1; overflow-wrap: anywhere; }
   .editor-strip__controls {
     grid-column: 1 / -1;
     width: 100%;

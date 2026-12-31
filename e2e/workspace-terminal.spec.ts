@@ -19,9 +19,10 @@ async function openEphemeralTerminal(page: Page): Promise<void> {
   const setup = page.locator("details.terminal-route__setup");
   const boundary = page.getByText("This is not your device shell", { exact: false });
   if (await setup.locator("summary").isVisible()) {
-    await expect(setup.locator("summary")).toContainText("Node.js · WebContainer · jsh");
+    await expect(setup.locator("summary")).toContainText("airship-sh and Node.js");
     await setup.locator("summary").click();
     await expect(boundary).toBeVisible();
+    await expect(boundary).toContainText("Node.js · WebContainer · jsh");
     await setup.locator("summary").click();
     await expect(boundary).toBeHidden();
   } else {
@@ -226,10 +227,12 @@ test("desktop terminal manages page-local tabs without claiming host Bash", asyn
   await expect(page.getByText("Metadata · Ephemeral · content not saved")).toBeVisible();
   await expect(page.getByText("Shared Git", { exact: true })).toHaveCount(0);
 
-  await tabs.getByRole("button", { name: /Rename Terminal 1/ }).click();
+  await expect(tabs.getByRole("button")).toHaveCount(0);
+  await page.getByRole("button", { name: /Rename Terminal 1/ }).click();
   const name = page.getByRole("textbox", { name: "Rename Terminal 1" });
   await name.fill("Build console");
   await name.press("Enter");
+  await expect(tabs.getByRole("tab").first()).toBeFocused();
   await expect(tabs.getByRole("tab", { name: /Build console/ })).toBeVisible();
 
   await page.getByRole("button", { name: "New terminal", exact: true }).click();
@@ -275,7 +278,8 @@ test("desktop terminal manages page-local tabs without claiming host Bash", asyn
   await expect(tabs.getByRole("tab")).toHaveCount(3);
   await closeConfirm.getByRole("button", { name: "Close terminal", exact: true }).click();
   await expect(tabs.getByRole("tab")).toHaveCount(2);
-  await expect(page.locator(".terminal-route__footer")).toContainText("bounded lineage remains only for this page/workspace lifetime");
+  await expect(tabs.getByRole("tab").nth(1)).toBeFocused();
+  await expect(page.locator(".terminal-route__footer")).toContainText("Recent activity stays in this page until reload");
   await page.screenshot({ path: testInfo.outputPath("workspace-terminal-desktop.png"), fullPage: true });
 });
 
@@ -350,6 +354,7 @@ test("Workspace opens, resizes, collapses, and promotes one profile-scoped termi
   await expect(page.getByRole("region", { name: "Workspace editor" })).toBeVisible();
   const dock = page.getByRole("region", { name: "Workspace terminal dock" });
   await expect(dock).toHaveAttribute("data-open", "false");
+  await expect(dock.getByText("Browser shells", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Actions for docs" }).click();
   await page.getByRole("menuitem", { name: "Open terminal here" }).click();
 
@@ -366,7 +371,7 @@ test("Workspace opens, resizes, collapses, and promotes one profile-scoped termi
     await expect(dock.locator(".terminal-panel__bar code")).toHaveText("/home/airship-node/airship-workspace/docs");
     await expect(dock.locator(".terminal-panel__mirror")).toHaveText("= /workspace/docs");
     await expect(dock.getByText("Profile Echo", { exact: true })).toBeVisible();
-    await expect(dock.getByText(/WebContainer · jsh · page-local, not Bash\/Linux/u)).toBeVisible();
+    await expect(dock.getByText(/airship-sh or WebContainer · jsh · page-local, not Bash\/Linux/u)).toBeVisible();
 
     const splitter = dock.getByRole("separator", { name: "Terminal dock height" });
     const beforeDrag = Number(await splitter.getAttribute("aria-valuenow"));

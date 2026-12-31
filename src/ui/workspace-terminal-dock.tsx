@@ -195,7 +195,7 @@ function ProfileScopedWorkspaceTerminalDock(props: WorkspaceTerminalDockProps) {
       <button type="button" aria-expanded="false" aria-keyshortcuts="Control+`" title="Toggle terminal (Ctrl + `)" onClick={() => commit({ open: true })}>
         <Icon name="terminal" size={16} />
         <strong>Terminal</strong>
-        <span>WebContainer jsh</span>
+        <span>Browser shells</span>
         <small>Open terminal <kbd>Ctrl `</kbd></small>
       </button>
       <button type="button" onClick={props.onOpenFullView} aria-label="Open full Terminal view">↗ <span>Full view</span></button>

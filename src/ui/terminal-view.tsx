@@ -566,26 +566,39 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
    * place. The manager owns the process teardown and its refusals name a
    * remedy, so a failure leaves the tab open and says why.
    */
-  const closeTab = (session: TerminalSessionSnapshot) => {
-    const order = sessions.map(({ id }) => id);
-    const index = order.indexOf(session.id);
-    const neighbour = order[index + 1] ?? order[index - 1];
-    void manager.close(session.id)
-      .then(() => {
-        if (activeId === session.id) setActiveId(neighbour);
-        setNotice(`Closed ${session.name}. Its process ended.`);
-      })
-      .catch((error) => setNotice(
-        error instanceof Error ? `${session.name} remains open: ${error.message}` : `${session.name} remains open.`,
-      ));
+  const [closing, setClosing] = useState<{ id: string; others?: string[] }>();
+  const target = sessions.find(item => item.id === closing?.id);
+  const closeCopy = target && terminalCloseConfirmation(target, effectiveDurability);
+  const confirmClose = async () => {
+    if (!closing || !target) return;
+    setClosing(undefined);
+    if (closing.others) {
+      setActiveId(target.id);
+      const results = await Promise.allSettled(closing.others.map(id => manager.close(id)));
+      const failed = results.find(result => result.status === "rejected");
+      setNotice(failed ? "Some terminals remain open: " + String(failed.reason) : `Closed the other terminals. Kept ${target.name}.`);
+      return;
+    }
+    const i = sessions.indexOf(target);
+    const neighbour = sessions[i + 1] ?? sessions[i - 1];
+    try {
+      await manager.close(target.id);
+      setNotice(`${target.name} closed. ${terminalRecordNotice(effectiveDurability)}`);
+      // A slow shutdown must not move a user who has since switched tabs.
+      if (activeId !== target.id || document.activeElement !== document.body) return;
+      setActiveId(neighbour?.id);
+      requestAnimationFrame(() => {
+        const box = strip.current;
+        if (!box || document.activeElement !== document.body) return;
+        const next = box.querySelector<HTMLButtonElement>('[aria-selected="true"]')
+          ?? box.closest(".terminal-route")?.querySelector<HTMLButtonElement>(".terminal-empty button");
+        next?.focus();
+      });
+    } catch (error) {
+      setNotice(error instanceof Error ? `${target.name} remains open: ${error.message}` : "Terminal remains open.");
+    }
   };
-
-  const closeOthers = async (session: TerminalSessionSnapshot) => {
-    setActiveId(session.id);
-    const results = await Promise.allSettled(sessions.filter((other) => other.id !== session.id).map((other) => manager.close(other.id)));
-    const failed = results.find((result) => result.status === "rejected");
-    setNotice(failed ? "Some terminals remain open: " + String(failed.reason) : `Closed every terminal except ${session.name}.`);
-  };
+  const requestClose = (session: TerminalSessionSnapshot) => setClosing({ id: session.id });
 
   const beginRename = (session: TerminalSessionSnapshot) => {
     cancelRename.current = false;
@@ -652,7 +665,7 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
         <div class="terminal-dock__identity">
           <Icon name="terminal" size={16} />
           <strong id="workspace-terminal-dock-title">Terminal</strong>
-          <small>{WEB_CONTAINER_TERMINAL_RUNTIME.engineLabel} · {WEB_CONTAINER_TERMINAL_RUNTIME.shellLabel} · page-local, not Bash/Linux</small>
+          <small>airship-sh or WebContainer · jsh · page-local, not Bash/Linux</small>
           <span>{profileId ? `Profile ${profileName ?? compactId(profileId)}` : "Legacy unscoped"}</span>
         </div>
         <div class="terminal-dock__actions">
@@ -674,8 +687,8 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
         writeTerminalSetupOpen(event.currentTarget.open);
       }}>
         <summary>
-          <span><Icon name="terminal" size={16} /><strong>{WEB_CONTAINER_TERMINAL_RUNTIME.engineLabel} · {WEB_CONTAINER_TERMINAL_RUNTIME.shellLabel}</strong></span>
-          <small>Interactive PTY, not Bash/Linux or a device shell — read the boundary</small>
+          <span><Icon name="terminal" size={16} /><strong>airship-sh and Node.js</strong></span>
+          <small>Browser shells, not your device shell</small>
           <span class="terminal-assurance" role="note">
             {/* The assurance sentence is commentary above the boundary copy
                 and retires with the density; the boundary itself stays read
@@ -683,7 +696,7 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
                 an unreconciled drift stays loud at every perch. */}
             {densityAllows("commentary", density) ? (
               <>
-                <span>Interactive process · this page</span>
+                <span>Node · Interactive process · this page</span>
                 <span>Metadata · {terminalDurabilityLabel(effectiveDurability)}</span>
                 <span>{profileId ? `Profile ${profileName ?? compactId(profileId)}` : "Legacy unscoped"}</span>
               </>
@@ -692,7 +705,7 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
           </span>
         </summary>
         <div class="terminal-route__setup-body">
-          <p>Real interactive Node processes run inside this page's WebContainer. This is not your device shell, host Bash, SSH, or a remote Airship backend. {effectiveDurability.detail ?? terminalPersistenceNotice(effectiveDurability, profileName ?? profileId)}</p>
+          <p>airship-sh handles workspace commands without Node. {WEB_CONTAINER_TERMINAL_RUNTIME.engineLabel} · {WEB_CONTAINER_TERMINAL_RUNTIME.shellLabel} supports interactive processes. This is not your device shell, host Bash, SSH, or a remote Airship backend. {effectiveDurability.detail ?? terminalPersistenceNotice(effectiveDurability, profileName ?? profileId)}</p>
           {/* Stated where someone can act on it: the mount is the Profile
               boundary, and the shell can reach past it. A Profile switch
               unmounts the workspace projection, which is all this manager
@@ -704,19 +717,13 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
         </div>
       </details> : null}
 
-      {/* `role="tab"` obliges the whole widget contract, not just the styling:
-          one tab in the tab order, ←/→/Home/End moving selection and focus.
-          The movement rule is `tabs.tsx`'s `nextTabId` rather than a second
-          copy of it — this strip cannot adopt `Tabs` itself because a tab
-          being renamed is replaced by a text input, which `TabItem` has no
-          shape for. */}
+      {/* Keep rename and close outside the tablist. A rename must not remove
+          the tab that labels its panel or interrupt roving focus. */}
       {/* Rail, splitter and panel share one row; the route grid stacks its
           other children above and below it. */}
       <div class="terminal-workbench">
       <div class="terminal-tab-rail" style={{ width: `${railWidth}px` }}>
-      <div ref={strip} class="terminal-tabs" role="tablist" aria-label="Terminal tabs" onKeyDown={(event) => {
-        // The rename input lives inside the strip and owns its own arrows.
-        if (event.target instanceof HTMLInputElement) return;
+      {sessions.length > 0 && <div ref={strip} class="terminal-tabs" role="tablist" aria-label="Terminal tabs" onKeyDown={(event) => {
         if (moveTab(event.key)) event.preventDefault();
       }}>
         {sessions.map((session) => <div
@@ -731,32 +738,22 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
           onAuxClick={(event) => {
             if (event.button !== 1) return;
             event.preventDefault();
-            closeTab(session);
+            requestClose(session);
           }}
         >
-          {renamingId === session.id ? <input
-            class="terminal-tab__name-input"
-            aria-label={`Rename ${session.name}`}
-            value={renameValue}
-            maxLength={80}
-            autoFocus
-            onInput={(event) => setRenameValue(event.currentTarget.value)}
-            onBlur={(event) => commitRename(session.id, event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") event.currentTarget.blur();
-              if (event.key === "Escape") { cancelRename.current = true; event.currentTarget.blur(); }
-            }}
-          /> : <button
+          <button
             type="button"
             role="tab"
             id={terminalTabId(session.id)}
             {...contextActions(() => [
               { label: "Rename", run: () => beginRename(session) },
-              { label: "Close", run: () => closeTab(session) },
-              { label: "Close others", disabled: sessions.length < 2, run: () => closeOthers(session) },
+              { label: "Close", run: () => requestClose(session) },
+              { label: "Close others", disabled: sessions.length < 2, run: () => setClosing({
+                id: session.id, others: sessions.filter(item => item !== session).map(item => item.id),
+              }) },
             ], session.id)}
             aria-selected={session.id === activeId}
-            aria-controls={terminalPanelId(session.id)}
+            aria-controls={session.id === activeId ? terminalPanelId(session.id) : undefined}
             tabIndex={session.id === activeId ? 0 : -1}
             onClick={() => setActiveId(session.id)}
             onDblClick={() => beginRename(session)}
@@ -766,19 +763,24 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
                 dropped is the status mark's accessible name. */}
             <StatusMark state={terminalStatusMarkState(session.status)} label={statusLabel(session)} density="dot" size={16} />
             <span class="terminal-tab__label"><strong>{session.name}</strong></span>
-          </button>}
-          <button class="terminal-tab__rename" type="button" aria-label={`Rename ${session.name}`} title="Rename terminal" onClick={() => beginRename(session)}>✎</button>
-          {/* Visible on hover and focus-within, so the strip stays quiet while
-              the verb is still reachable without a pointer. */}
-          <button
-            class="terminal-tab__close"
-            type="button"
-            aria-label={`Close ${session.name}`}
-            title="Close terminal"
-            onClick={() => closeTab(session)}
-          >×</button>
+          </button>
         </div>)}
-      </div>
+      </div>}
+      {active && (renamingId === active.id ? <input
+        class="terminal-tab__name-input"
+        aria-label={`Rename ${active.name}`}
+        value={renameValue}
+        maxLength={80}
+        autoFocus
+        onInput={(event) => setRenameValue(event.currentTarget.value)}
+        onBlur={(event) => commitRename(active.id, event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" && event.key !== "Escape") return;
+          event.preventDefault();
+          cancelRename.current = event.key === "Escape";
+          strip.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
+        }}
+      /> : <button class="terminal-tab__rename" type="button" aria-label={`Rename ${active.name}`} onClick={() => beginRename(active)}>Rename</button>)}
       </div>
       <div
         class="terminal-tab-rail__splitter"
@@ -810,6 +812,7 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
         docked={variant === "dock"}
         manager={manager}
         session={active}
+        close={() => requestClose(active)}
         onNotice={setNotice}
         durability={effectiveDurability}
         profileLabel={profileName ?? profileId}
@@ -833,6 +836,16 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
       )}
       </div>
 
+      {target && closeCopy && <ConfirmDialog
+        title={closing?.others ? `Keep only ${target.name}?` : closeCopy.title}
+        titleDetail={terminalShellPath(target.cwd)}
+        confirmLabel={closing?.others ? "Close others" : closeCopy.confirm}
+        destructive
+        onCancel={() => setClosing(undefined)}
+        onConfirm={() => void confirmClose()}
+      ><p>{closing?.others
+        ? `This closes ${closing.others.length} other terminal tabs and ends their processes. ${terminalRecordNotice(effectiveDurability)}`
+        : closeCopy.consequence}</p></ConfirmDialog>}
       <footer class="terminal-route__footer" role="status">
         {persistenceFailure
           ? <StatusMark state="attention" label="Terminal metadata is not reaching storage" density="dot" size={15} />
@@ -843,7 +856,7 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
   );
 }
 
-function TerminalPanel({ manager, session: initial, onNotice, durability, profileLabel, docked, onNewHere, ...local }: Readonly<{
+function TerminalPanel({ manager, session: initial, onNotice, durability, profileLabel, docked, onNewHere, close, ...local }: Readonly<{
   docked: boolean;
   manager: BrowserTerminalManager;
   session: TerminalSessionSnapshot;
@@ -851,22 +864,14 @@ function TerminalPanel({ manager, session: initial, onNotice, durability, profil
   durability: TerminalDurability;
   profileLabel?: string;
   onNewHere(): void;
+  close(): void;
 }> & Pick<TerminalViewProps, "workspace" | "git" | "reviewGit" | "onWorkspaceChanged">) {
   const [session, setSession] = useState(initial);
   const [stayLocal, setStayLocal] = useState(false);
   const localShell = stayLocal || session.status === "failed";
-  /**
-   * Closing a tab ends a live process, and it shipped with no gate at all.
-   *
-   * One tap on "×" killed the shell, its scrollback and its input history while
-   * deleting a 40-byte scratch file two panes away opened a designed modal that
-   * named the revision check. Same product, same finger, two orders of
-   * magnitude between the consequences — so the more careful shape wins here.
-   */
-  const [closing, setClosing] = useState(false);
+
   /** Whether the shell currently holds the keyboard, so the meta row can say so. */
   const [captured, setCaptured] = useState(false);
-  const closeButton = useRef<HTMLButtonElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal>();
   const renderedSequence = useRef<number>();
@@ -997,17 +1002,6 @@ function TerminalPanel({ manager, session: initial, onNotice, durability, profil
     if (key === "Ctrl+C") interrupt();
     else emulator.input(terminalTouchInput(key, emulator.modes.applicationCursorKeysMode));
   };
-  const close = async () => {
-    try {
-      await manager.close(session.id);
-      onNotice(durability.state === "ephemeral"
-        ? "Terminal tab closed. Its process ended; bounded lineage remains only for this page/workspace lifetime."
-        : "Terminal tab closed. Its process ended; bounded lineage remains retained by the active encrypted workspace.");
-    } catch (error) {
-      onNotice(error instanceof Error ? `Terminal remains open: ${error.message}` : "Terminal remains open because workspace reconciliation failed.");
-    }
-  };
-  const closeCopy = terminalCloseConfirmation(session, durability);
   const pasteInput = (command: string) => {
     void manager.write(session.id, command).then(() => {
       onNotice("Pasted prior input into the interactive PTY without submitting it.");
@@ -1056,17 +1050,10 @@ function TerminalPanel({ manager, session: initial, onNotice, durability, profil
             survived it, so "Restart" alone stayed ~100px wide on a 390px bar
             and pushed the directory chip's two spellings off the row. */}
         <button type="button" onClick={restart} disabled={session.status === "starting"} aria-label={localShell ? "Restart Node" : "Restart"}><Icon name="branch" size={14} /> <span>{localShell ? "Restart Node" : "Restart"}</span></button>
-        <button ref={closeButton} type="button" onClick={() => setClosing(true)} aria-label="Close terminal tab">× <span>Close</span></button>
+        <button type="button" onClick={close} aria-label="Close terminal tab">× <span>Close</span></button>
       </div>
     </div>
-    {closing ? <ConfirmDialog
-      title={closeCopy.title}
-      titleDetail={terminalShellPath(session.cwd)}
-      confirmLabel={closeCopy.confirm}
-      destructive
-      onCancel={() => { setClosing(false); closeButton.current?.focus(); }}
-      onConfirm={() => { setClosing(false); closeButton.current?.focus(); void close(); }}
-    ><p>{closeCopy.consequence}</p></ConfirmDialog> : null}
+
     {localShell && <WorkspaceShell {...local} initialCwd={session.cwd} detail={session.detail} ephemeral={durability.state === "ephemeral"}
       onReturn={session.status === "running" ? () => setStayLocal(false) : undefined}
       onUse={() => setStayLocal(true)} />}
@@ -1144,18 +1131,22 @@ export function terminalCloseConfirmation(
   durability: TerminalDurability,
 ): Readonly<{ title: string; consequence: string; confirm: string }> {
   const live = session.status === "running" || session.status === "starting";
-  const lineage = durability.state === "ephemeral"
-    ? "bounded lineage remains only for this page and workspace lifetime"
-    : "bounded lineage remains retained by the active encrypted workspace";
+  const record = terminalRecordNotice(durability);
   return Object.freeze({
     title: `Close ${session.name}?`,
     consequence: live
       // Both spellings, because the sentence is about a process (shell path)
       // and about files the reader will look for afterwards (workspace path).
-      ? `This ends the process running in ${terminalShellPath(session.cwd)} — ${session.cwd} in Explorer — and closes its shell, scrollback and input history. No workspace file is changed by closing, and ${lineage}.`
-      : `This session's process has already ended. Closing removes the tab, its scrollback and its input history; ${lineage}.`,
+      ? `This ends the process running in ${terminalShellPath(session.cwd)} — ${session.cwd} in Explorer. ${record}`
+      : `This process has already ended. ${record}`,
     confirm: "Close terminal",
   });
+}
+
+function terminalRecordNotice(durability: TerminalDurability): string {
+  return durability.state === "ephemeral"
+    ? "Recent activity stays in this page until reload."
+    : "Recent activity stays in the encrypted workspace.";
 }
 
 function statusLabel(session: TerminalSessionSnapshot): string {

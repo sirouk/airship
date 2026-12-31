@@ -90,7 +90,7 @@ test("opens a folder on this device, reads it, has the agent edit it with approv
    * passed, against 995 characters the panel did not draw. `renderedText` is
    * `innerText`, which is the browser's own answer to what is on screen.
    */
-  await expectRenderedText(panel, "None open");
+  await expectRenderedText(panel, "Open a folder");
   await expect(panel.locator("details")).toHaveCount(0);
 
   const ask = panel.getByRole("button", { name: "Open a folder…" });
@@ -103,15 +103,15 @@ test("opens a folder on this device, reads it, has the agent edit it with approv
    * The governing terms are already on screen and describe the direct picker
    * button. Full comparison detail is optional, not an interstitial.
    */
-  await expectRenderedText(panel, "This Profile reads opened folders in place");
-  await expectRenderedText(panel, "Airship stores no copy");
-  await expectRenderedText(panel, "Agent reads enter that conversation");
+  await expectRenderedText(panel, "Files stay in place");
+  await expectRenderedText(panel, "No copy");
+  await expectRenderedText(panel, "Agent reads enter chat");
   await expectRenderedText(panel, "writes need approval");
   await expectRenderedText(panel, "Terminal stays blocked");
   await expect(ask).toHaveAccessibleDescription(
-    /No folder open.*This Profile reads opened folders in place.*Airship stores no copy.*Agent reads enter that conversation.*writes need approval.*Terminal stays blocked/u,
+    /No folder open.*Files stay in place.*No copy.*Agent reads enter chat.*writes need approval.*Terminal stays blocked/u,
   );
-  await panel.getByRole("button", { name: "Folder terms" }).click();
+  await panel.getByRole("button", { name: "Folder access" }).click();
   await expectRenderedText(panel, "stores no copy of the folder");
   await expectRenderedText(panel, "becomes part of that conversation");
   await expectRenderedText(panel, "refused rather than shown in part");
@@ -226,16 +226,16 @@ test("opens a folder on this device, reads it, has the agent edit it with approv
   // and the bytes stay exactly where they were.
   await page.getByRole("region", { name: "Folder on this device" })
     .getByRole("button", { name: "Forget folder" }).click();
-  await expectRenderedText(page.getByRole("region", { name: "Folder on this device" }), "None open", 20_000);
+  await expectRenderedText(page.getByRole("region", { name: "Folder on this device" }), "Open a folder", 20_000);
   // Forgetting is the other event a screen reader has to hear.
   const forgottenStatus = page.getByRole("region", { name: "Folder on this device" }).locator("[role=status]");
   await expect(forgottenStatus).toContainText("No folder open.");
-  await expectRenderedText(forgottenStatus, "This Profile reads opened folders in place; Airship stores no copy.");
+  await expectRenderedText(forgottenStatus, "Files stay in place. No copy.");
   await expect(page.getByRole("treeitem", { name: /^NOTES\.md/u })).toHaveCount(0);
   expect(await readFolderFile(page, "NOTES.md")).toBe("edited-through-approvals");
 });
 
-test("tells a browser without the File System Access API the truth and keeps every other capability", async ({ page }, testInfo) => {
+test("offers workspace alternatives without the File System Access API", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "the refusal is browser-independent; the picker is what is removed");
   await page.addInitScript(() => {
     delete (self as unknown as Record<string, unknown>).showDirectoryPicker;
@@ -244,8 +244,8 @@ test("tells a browser without the File System Access API the truth and keeps eve
   await waitForShellSettled(page);
 
   const panel = page.getByRole("region", { name: "Folder on this device" });
-  await expectRenderedText(panel, "only Chromium browsers");
-  await expectRenderedText(panel, "Everything else in Airship works in this browser");
+  await expectRenderedText(panel, "This browser can’t open device folders");
+  await expectRenderedText(panel, "Use the browser workspace or import a public GitHub repository");
   await expect(panel.getByRole("button")).toHaveCount(0);
   // The rest of the route is untouched: the workspace it always had is there.
   await expect(page.getByRole("treeitem", { name: /^README\.md/u })).toBeVisible({ timeout: 20_000 });
@@ -274,8 +274,8 @@ test("a phone shows the attached folder's terms and keeps a usable workbench", a
   await waitForShellSettled(page);
 
   const panel = page.getByRole("region", { name: "Folder on this device" });
-  await expectRenderedText(panel, "None open");
-  await expectRenderedText(panel, "This Profile reads opened folders in place; Airship stores no copy");
+  await expectRenderedText(panel, "Open a folder");
+  await expectRenderedText(panel, "Files stay in place. No copy.");
   await panel.getByRole("button", { name: "Open a folder…" }).click();
   await expectRenderedText(panel, `is open at /workspace/local/${FOLDER}`, 20_000);
 

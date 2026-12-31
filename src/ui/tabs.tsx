@@ -327,18 +327,17 @@ export function Tabs({
     return true;
   }
 
-  return (
-    <div class={["tabs", className].filter(Boolean).join(" ")} data-variant={variant}>
+  // Keep every close button independently reachable, outside the tablist.
+  // A document strip shares one scrollport and aligns the two via a subgrid.
+  const closable = items.some(item => item.onClose);
+  const list = (
       <div
-        class="tabs__strip"
-        ref={stripRef}
+        class={closable ? "tabs__documents" : "tabs__strip"}
+        ref={closable ? undefined : stripRef}
         role="tablist"
         aria-label={label}
-        data-scroll-edges={overflow.edges}
+        data-scroll-edges={closable ? undefined : overflow.edges}
       >
-        {/* The wrapper is presentational so the tablist still owns the tab
-            itself: a closable tab is a tab plus a second control, and only one
-            of them is the tab. */}
         {items.map((item) => (
           <div
             class="tabs__tab"
@@ -381,19 +380,26 @@ export function Tabs({
               {item.hint ? <small class="tabs__hint">{item.hint}</small> : null}
               {item.count !== undefined ? <span class="tabs__count">{item.count}</span> : null}
             </button>
-            {item.onClose ? (
-              <button
-                class="tabs__close"
-                type="button"
-                aria-label={item.closeLabel ?? `Close ${item.detail ?? item.label}`}
-                onClick={item.onClose}
-              >
-                <span aria-hidden="true">×</span>
-              </button>
-            ) : null}
           </div>
         ))}
       </div>
+  );
+  return (
+    <div class={["tabs", className].filter(Boolean).join(" ")} data-variant={variant}>
+      {closable ? <div class="tabs__strip" ref={stripRef} data-scroll-edges={overflow.edges}
+        style={{ gridTemplateColumns: `repeat(${items.length}, max-content)` }}>
+        {list}
+        {items.map((item, index) => item.onClose && <button
+          key={item.id}
+          class="tabs__close"
+          type="button"
+          style={{ gridColumn: String(index + 1) }}
+          aria-label={item.closeLabel ?? `Close ${item.detail ?? item.label}`}
+          onClick={item.onClose}
+        >
+          <span aria-hidden="true">×</span>
+        </button>)}
+      </div> : list}
       {overflow.hidden.length > 0 ? (
         <Popover
           class="tabs__overflow"
@@ -489,13 +495,7 @@ function measureTabOverflow(strip: HTMLElement): TabOverflow {
   if (!tabStripOverflows({ contentWidth: strip.scrollWidth, rowWidth: tabStripRowWidth(strip) })) {
     return NO_OVERFLOW;
   }
-  const boxes: TabBox[] = [];
-  for (let index = 0; index < strip.children.length; index += 1) {
-    const child = strip.children[index];
-    if (!(child instanceof HTMLElement)) continue;
-    if (child.dataset.tabId === undefined) continue;
-    boxes.push(tabBox(strip, child));
-  }
+  const boxes = Array.from(strip.querySelectorAll<HTMLElement>("[data-tab-id]"), child => tabBox(strip, child));
   const viewport = stripViewport(strip);
   return Object.freeze({
     edges: tabStripEdges({
@@ -508,16 +508,12 @@ function measureTabOverflow(strip: HTMLElement): TabOverflow {
 }
 
 /**
- * Finds a tab by id without a selector.
+ * Never interpolate the id into a selector.
  *
  * Document tab ids are file paths, which contain quotes, brackets and slashes;
  * building a selector out of one is a bug waiting for a filename.
  */
 function findTabElement(strip: HTMLElement | null, id: string): HTMLElement | undefined {
   if (!strip) return undefined;
-  for (let index = 0; index < strip.children.length; index += 1) {
-    const child = strip.children[index];
-    if (child instanceof HTMLElement && child.dataset.tabId === id) return child;
-  }
-  return undefined;
+  return Array.from(strip.querySelectorAll<HTMLElement>("[data-tab-id]")).find(child => child.dataset.tabId === id);
 }

@@ -136,13 +136,13 @@ describe("the folder tier's disclosure contract", () => {
      * button's accessible description. Full comparison detail remains optional;
      * it is not an interstitial that turns opening a folder into two gestures.
      */
-    expect(render).toContain("This Profile reads opened folders in place; Airship stores no copy");
+    expect(render).toContain("Files stay in place. No copy.");
     expect(render).toContain('<span class="sr-only">No folder open. </span>');
     expect(render).toContain("writes need approval");
-    expect(render).toContain("Agent reads enter that conversation");
+    expect(render).toContain("Agent reads enter chat");
     expect(render).toContain("aria-describedby={statusId}");
     expect(render).toMatch(/data-local-folder-open\s+onClick=\{pick\}/u);
-    expect(render).toContain('heading="FOLDER TERMS"');
+    expect(render).toContain('heading="FOLDER ACCESS"');
     expect(render).toContain("<LocalFolderDetails note={LOCAL_FOLDER_BOUNDS_NOTE} />");
     expect(render).not.toContain("Choose a folder…");
   });

@@ -113,8 +113,7 @@ export function localFolderPickerAvailable(scope: unknown = globalThis): boolean
 }
 
 export const LOCAL_FOLDER_UNSUPPORTED_NOTICE =
-  "Opening a folder on this device needs the File System Access API, which only Chromium browsers (Chrome, Edge, Brave, Arc) have today. "
-  + "Everything else in Airship works in this browser: import a public GitHub repository, or work in the browser workspace.";
+  "This browser can’t open device folders. Use the browser workspace or import a public GitHub repository.";
 
 /**
  * The permission this tier asks for, in one place.

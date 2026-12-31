@@ -119,13 +119,11 @@
 .source-tools-close:hover { background: var(--surface-raised); }
 
 .editor-route__loading {
-  margin: var(--sp-5) var(--sp-6);
-  min-height: 12rem;
-  padding: var(--sp-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
+  margin: 0;
+  min-height: calc(var(--touch-target) + var(--sp-3));
+  padding: var(--sp-3) var(--route-gutter-inline-start);
   color: var(--ink-muted);
-  background: var(--surface);
+  font-size: var(--fs-caption);
 }
 
 /*
@@ -166,9 +164,7 @@
     border-radius: 0;
   }
 
-  .editor-route__loading {
-    margin: var(--sp-4);
-  }
+  .editor-route__loading { min-height: calc(var(--touch-target) + 3em); }
 }
 
 /*
@@ -247,6 +243,16 @@
 .local-folder__status { color: var(--ink-muted); }
 .local-folder__notice { color: var(--danger); }
 
+/* Keep the direct picker and its privacy terms together. Mounted paths and
+   reconnection warnings retain their own lines. */
+.local-folder:has([data-local-folder-open]) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: var(--sp-3);
+}
+.local-folder:has([data-local-folder-open]) .local-folder__status { flex: 1 1 20rem; }
+
 .local-folder__details {
   display: grid;
   gap: var(--sp-3);
@@ -313,17 +319,19 @@
 }
 
 @media (max-width: 640px) {
-  .local-folder__head {
+  .local-folder__head:not(:has([data-local-folder-open])) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 0 var(--sp-2);
   }
 
   .local-folder__title { align-self: end; }
-  .local-folder__state { align-self: start; }
+  .local-folder__head:not(:has([data-local-folder-open])) .local-folder__state { align-self: start; }
   .local-folder__actions {
     grid-column: 2;
     grid-row: 1 / 3;
+    flex-wrap: wrap;
+    max-width: 100%;
     margin: 0;
   }
 

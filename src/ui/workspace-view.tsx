@@ -57,7 +57,6 @@ import {
   remapWorkbenchDocuments,
   retainWorkbenchDocuments,
   settledWorkbenchNotice,
-  WORKBENCH_DESCRIPTION,
   WORKBENCH_DONE_NOTICE_MS,
   WORKBENCH_RAIL_DEFAULT_PERCENT,
   WORKBENCH_RAIL_MAX_PERCENT,
@@ -998,7 +997,7 @@ function ProfileScopedWorkspaceView({
     : -1;
   const changeCount = worktree?.status.length ?? 0;
   const tabQualifiers = useMemo(() => workbenchTabQualifiers(tabs.filter((id) => parseWorkbenchDocumentId(id)?.kind === "file")), [tabs]);
-  const suggestions = useMemo(() => workbenchSuggestedFiles(files), [files]);
+  const suggestion = useMemo(() => workbenchSuggestedFiles(files, 1)[0], [files]);
   const verdict = buffer
     ? workbenchBufferState({ binary: buffer.binary, truncated: buffer.truncated, dirty })
     : undefined;
@@ -1253,7 +1252,7 @@ function ProfileScopedWorkspaceView({
       return;
     }
     if (!files.some((entry) => entry.path === normalized)) {
-      setNotice(workbenchNotice("error", `${contextLabel} ${normalized.replace("/workspace/", "")} is not present in the current workspace tree. It may be deleted or absent from this loaded snapshot; the open document remains available.`));
+      setNotice(workbenchNotice("error", `${contextLabel} ${normalized.replace("/workspace/", "")} is missing from this workspace. The document stays open.`));
       return;
     }
     // Revealing is navigation, never another open. In particular a diff keeps
@@ -1289,7 +1288,7 @@ function ProfileScopedWorkspaceView({
       if (document.source === "status") {
         const request = { repositoryId: document.repositoryId, worktreeId: document.worktreeId };
         const before = await git.status(request);
-        if (before.version !== document.worktreeVersion) throw new Error("This status diff belongs to an earlier worktree version. Open the path again from Source Control for the current patch.");
+        if (before.version !== document.worktreeVersion) throw new Error("Outdated diff. Reopen this path in Source Control for the latest changes.");
         const result = await git.diff({ ...request, path: document.path, scope: document.scope });
         const after = await git.status(request);
         if (after.version !== document.worktreeVersion) throw new Error("The worktree changed while this patch was being read. Open it again from Source Control.");
@@ -1352,6 +1351,16 @@ function ProfileScopedWorkspaceView({
     if (previousActive === id) {
       if (nextDocuments.activeId) void activateTab(nextDocuments.activeId);
       else setMobilePane("navigation");
+    }
+    // When the focused close control disappears, keep the keyboard in this
+    // workbench. Never override focus that moved during the update.
+    if (discard || shell.current?.querySelector(".editor-tabs :focus")) {
+      requestAnimationFrame(() => {
+        if (globalThis.document.activeElement !== globalThis.document.body) return;
+        shell.current?.querySelector<HTMLElement>(nextDocuments.activeId
+          ? '.editor-tabs [aria-selected="true"]'
+          : '.workspace-tree [tabindex="0"]')?.focus();
+      });
     }
   }
 
@@ -2352,13 +2361,13 @@ function ProfileScopedWorkspaceView({
             toggleWrap={() => setWrap((current) => !current)}
             reveal={(path) => revealGitPath(activeDocument, path)}
           /> : buffer && verdict ? <>
-            {buffer.binary ? <div class="workspace-binary-preview" role="status"><WorkspaceFileIcon path={buffer.path} /><strong>Binary file · read-only</strong><span>Airship preserves the original bytes for Git and browser execution. The internal storage envelope is never exposed as editable text.</span></div> : <>
+            {buffer.binary ? <div class="workspace-binary-preview" role="status"><WorkspaceFileIcon path={buffer.path} /><strong>Binary file · read-only</strong><span>Git and browser tools use the original bytes.</span></div> : <>
               {findMode ? <EditorFind key={findMode} editor={editorArea} layer={highlightLayer} draft={buffer.draft}
                 mode={findMode} close={closeFind} switchMode={setFindMode} /> : null}
               {missingDraft ? <div class="workspace-boundary attention" role="status">File removed outside the editor. Copy your draft before closing.
                 {canCopy ? <button type="button" onClick={() => void copyReference(buffer.draft, "Draft")}>Copy draft</button> : null}
               </div> : null}
-              {buffer.truncated ? <div class="workspace-boundary attention" role="status">{buffer.content ? "Bounded preview only." : "Encrypted file not downloaded."} Files above {formatBytes(WORKSPACE_EDITOR_BYTE_LIMIT)} are read-only; full-object AES-GCM verification is never mislabeled as a range stream.</div> : null}
+              {buffer.truncated ? <div class="workspace-boundary attention" role="status">{buffer.content ? "Bounded preview only." : "Encrypted file not downloaded."} Files above {formatBytes(WORKSPACE_EDITOR_BYTE_LIMIT)} are read-only. Encrypted files need full verification.</div> : null}
               {/* The gutter is presentational and scroll-synced from the
                   textarea, so the editable surface remains one real control. */}
               <div class="code-editor-frame" data-code-theme={codeTheme.codeThemeId} style={codeThemeCssVariables(codeTheme)}>
@@ -2429,7 +2438,7 @@ function ProfileScopedWorkspaceView({
               <span class="editor-strip__path" title={buffer.path}>{buffer.path.replace("/workspace/", "")}</span>
               <span class="editor-strip__meta">
                 <span>{fileDestination(buffer.path)}</span>
-                <span title={`Revision ${buffer.revision} — every save is compare-and-swapped against this exact revision.`}>rev {buffer.revision.slice(0, 7)}</span>
+                <span title={`Revision ${buffer.revision} — saving requires this exact revision.`}>rev {buffer.revision.slice(0, 7)}</span>
                 {/* The file's own bytes, not the storage envelope: a binary
                     buffer's `size` is its base64 encoding and read one third
                     larger here than `read_file` reported for the same path. */}
@@ -2508,26 +2517,16 @@ function ProfileScopedWorkspaceView({
             </div>
           </> : <div class="workbench-empty">
             <Icon name="workspace" size={36} />
-            <strong>{files.length === 0 ? "This workspace is empty" : "Open a file from Explorer"}</strong>
-            <span>{files.length === 0 ? "Create a file, or import a repository snapshot from Source Control." : "Nothing is downloaded until you select it."}</span>
-            {suggestions.length > 0 ? <div class="workbench-empty__files">
-              {suggestions.map((entry) => <button type="button" key={entry.path} onClick={() => void openPreviewTab(entry.path)}>
-                <WorkspaceFileIcon path={entry.path} />
-                <span>{entry.path.replace("/workspace/", "")}</span>
-                <small>{formatBytes(workspaceEntryByteLength(entry))}</small>
-              </button>)}
-            </div> : null}
+            <strong>{suggestion ? "Choose a file in Explorer" : "Start a workspace"}</strong>
+            <span>{suggestion ? "Select a file to preview it. Keep the tab to return to it." : "Create a file or import a repository snapshot."}</span>
+            {suggestion ? <button class="primary" type="button" onClick={() => void openPreviewTab(suggestion.path)}>
+              Open {suggestion.path.replace("/workspace/", "")} · {formatBytes(workspaceEntryByteLength(suggestion))}
+            </button> : null}
             <div class="workbench-empty__actions">
-              <button class="primary" type="button" onClick={() => openDialog("create", "/workspace")}>New file</button>
+              <button class={suggestion ? "" : "primary"} type="button" onClick={() => openDialog("create", "/workspace")}>New file</button>
               <button type="button" onClick={() => openDialog("create-folder", "/workspace")}>New folder</button>
               {onOpenRepositoryManager ? <button type="button" onClick={onOpenRepositoryManager}>Import a repository snapshot</button> : null}
             </div>
-            {/*
-              The route header's paragraph lands here rather than being burned
-              into every populated session's chrome. It also stays verbatim in
-              the route bar's ⓘ.
-            */}
-            <p class="workbench-empty__note">{WORKBENCH_DESCRIPTION} Every write is compare-and-swapped against the revision you opened.</p>
           </div>}
           </div>
         </main>
@@ -2746,7 +2745,7 @@ function DiffDocumentEditor({ document, buffer, preview, wrap, pin, toggleWrap, 
     : <Icon name="source" size={30} />;
   return <>
     {buffer?.error ? <div class="workspace-diff-state" role="alert">{diffIcon}<strong>Diff unavailable</strong><span>{buffer.error}</span></div>
-      : buffer?.loading || !buffer ? <div class="workspace-diff-state" role="status">{diffIcon}<strong>Reading local patch…</strong><span>The editor is reading the browser-owned Git repository.</span></div>
+      : buffer?.loading || !buffer ? <div class="workspace-diff-state" role="status">{diffIcon}<strong>Reading local patch…</strong></div>
       : <div class="code-editor-frame"><UnifiedPatch
           class="workspace-diff"
           patch={buffer.content}
@@ -2770,7 +2769,7 @@ function DiffDocumentEditor({ document, buffer, preview, wrap, pin, toggleWrap, 
           class="editor-strip__reveal"
           type="button"
           aria-label="Reveal in Explorer"
-          title={document.source === "history" ? "Reveal this commit path in the current Explorer tree; the commit diff stays open" : "Reveal this changed path in Explorer; the diff stays open"}
+          title="Show in Explorer and keep this diff open"
           onClick={() => reveal(revealPaths[0]!)}
         ><Icon name="workspace" size={15} /></button> : revealPaths.length > 1 ? <MenuSelect
           className="editor-strip__reveal-menu"

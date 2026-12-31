@@ -153,9 +153,7 @@ describe("terminal profile boundary", () => {
 
 describe("the terminal tab strip", () => {
   it("takes tabs.tsx's rules rather than growing a second copy of them", () => {
-    // The strip cannot adopt `Tabs` itself — a tab being renamed is replaced by
-    // a text input and `TabItem` has no shape for that, while its one secondary
-    // action hard-renders a close `×`. What it must not do is reimplement the
+    // Keep actions outside the strip but reuse its keyboard and scrolling
     // behaviour: movement and active-tab-into-view are one rule each, and they
     // live in `tabs.tsx` where they are measured and tested.
     const source = terminalViewCode();
@@ -722,22 +720,10 @@ describe("the terminal's one Git command surface", () => {
 });
 
 describe("the terminal tab actions on touch surfaces", () => {
-  /*
-   * Rename used to be visible but 34px wide on a coarse pointer. Close then
-   * repeated the defect at 22×44. Paint and both size axes are one question:
-   * whether a finger is doing the pointing. Keep both actions in the same
-   * pointer query and do not duplicate the floor in a phone-width query.
-   */
-  it("floors and paints rename and close on the same coarse-pointer query", () => {
+  it("keeps the active rename control outside the tablist and large enough for touch", () => {
     const css = readFileSync(new URL("./terminal-view.css", import.meta.url), "utf8");
-    const start = css.indexOf("@media(pointer:coarse){\n  .terminal-tab .terminal-tab__rename");
-    expect(start).toBeGreaterThan(-1);
-    const coarse = css.slice(start, css.indexOf("\n}", start) + 2);
-    expect(coarse).toContain(".terminal-tab .terminal-tab__rename");
-    expect(coarse).toContain(".terminal-tab .terminal-tab__close");
-    expect(coarse).toContain("min-width:var(--touch-target);min-height:var(--touch-target);opacity:1");
-    const phone = css.slice(css.indexOf("@media(max-width:760px)"));
-    expect(phone).not.toContain(".terminal-tab .terminal-tab__rename{min-width:var(--touch-target)");
+    expect(css).toContain(".terminal-route .terminal-tab__rename{min-width:var(--touch-target);min-height:var(--touch-target)");
+    expect(css).not.toContain(".terminal-tab .terminal-tab__rename");
   });
 
   /*
@@ -918,9 +904,9 @@ describe("closing a terminal tab", () => {
     const ephemeral = terminalCloseConfirmation(session, { state: "ephemeral" });
     expect(ephemeral.title).toBe("Close shell?");
     expect(ephemeral.consequence).toContain("/workspace/sources/repo");
-    expect(ephemeral.consequence).toContain("bounded lineage remains only for this page and workspace lifetime");
+    expect(ephemeral.consequence).toContain("Recent activity stays in this page until reload");
     expect(terminalCloseConfirmation(session, { state: "local" }).consequence)
-      .toContain("retained by the active encrypted workspace");
+      .toContain("Recent activity stays in the encrypted workspace");
   });
 
   it("does not claim to end a process that already ended", () => {
@@ -933,8 +919,9 @@ describe("closing a terminal tab", () => {
     const source = readFileSync(new URL("./terminal-view.tsx", import.meta.url), "utf8");
     expect(source).toContain('aria-label="Close terminal tab">');
     // The press opens the dialog; only the dialog's confirm reaches the manager.
-    expect(source).toContain("onClick={() => setClosing(true)} aria-label=\"Close terminal tab\"");
-    expect(source).toMatch(/onConfirm=\{\(\) => \{ setClosing\(false\); closeButton\.current\?\.focus\(\); void close\(\); \}\}/u);
+    expect(source).toContain('onClick={close} aria-label="Close terminal tab"');
+    expect(source).toContain("close={() => requestClose(active)}");
+    expect(source).toContain("onConfirm={() => void confirmClose()}");
     expect(source).toContain('import { ConfirmDialog } from "./confirm-dialog";');
   });
 });

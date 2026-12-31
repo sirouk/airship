@@ -198,17 +198,17 @@ export function LocalFolderPanel({ profileId, onFolderChanged }: LocalFolderPane
    */
   const stateLabel = state.kind === "attached"
     ? state.name
-    : state.kind === "blocked" ? "Reconnect needed" : "None open";
+    : state.kind === "blocked" ? "Reconnect needed" : undefined;
   const status = state.kind === "attached"
     ? localFolderAttachedSummary(state.name, state.mountPath)
     : state.kind === "blocked"
       ? state.reason
-      : "This Profile reads opened folders in place; Airship stores no copy. Agent reads enter that conversation; writes need approval; Terminal stays blocked.";
+      : "Files stay in place. No copy. Agent reads enter chat; writes need approval. Terminal stays blocked.";
 
   return <section class="local-folder" aria-labelledby={headingId}>
     <div class="local-folder__head">
-      <h3 class="local-folder__title" id={headingId}>{LOCAL_FOLDER_TIER.title}</h3>
-      <span class="local-folder__state">{stateLabel}</span>
+      <h3 class={state.kind === "absent" ? "sr-only" : "local-folder__title"} id={headingId}>{LOCAL_FOLDER_TIER.title}</h3>
+      {stateLabel && <span class="local-folder__state">{stateLabel}</span>}
       <span class="local-folder__actions">
         {state.kind === "absent" ? <>
           <button
@@ -223,10 +223,10 @@ export function LocalFolderPanel({ profileId, onFolderChanged }: LocalFolderPane
             key="folder-terms"
             class="local-folder__popover"
             triggerClass="local-folder__button"
-            label="Folder terms"
-            heading="FOLDER TERMS"
+            label="Folder access"
+            heading="FOLDER ACCESS"
             width={560}
-            trigger={<span>Terms</span>}
+            trigger={<span>Folder access</span>}
           >
             <LocalFolderDetails note={LOCAL_FOLDER_BOUNDS_NOTE} />
           </Popover>

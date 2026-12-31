@@ -30,7 +30,7 @@ export type WorkbenchIdentity = Readonly<{
  * ⓘ panel's body — one gesture, keyboard-reachable, never deleted.
  */
 export const WORKBENCH_DESCRIPTION =
-  "Files, version-fenced editing, and browser-native source control share one workspace.";
+  "Files, editing, and browser-native source control share one workspace. Saving checks that the file hasn’t changed since you opened it.";
 
 /**
  * Stated on both destinations because it is the fact the shipped UI hid: the

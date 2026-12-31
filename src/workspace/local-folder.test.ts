@@ -389,7 +389,7 @@ describe("opening a folder", () => {
     expect(localFolderPickerAvailable({})).toBe(false);
     expect(localFolderPickerAvailable({ showDirectoryPicker: () => undefined })).toBe(true);
     await expect(openLocalFolder({ profileId: "general", scope: {} })).rejects.toMatchObject({ code: "unsupported" });
-    await expect(openLocalFolder({ profileId: "general", scope: {} })).rejects.toThrow(/only Chromium browsers/u);
+    await expect(openLocalFolder({ profileId: "general", scope: {} })).rejects.toThrow(/can’t open device folders/u);
   });
 
   it("treats a cancelled picker as a decision, not a failure", async () => {

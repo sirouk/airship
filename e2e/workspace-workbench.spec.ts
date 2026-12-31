@@ -145,6 +145,7 @@ test("document tabs preview once, pin on intent, survive activity switches, and 
   await page.getByRole("treeitem", { name: /README\.md/u }).click();
   const readmePreview = page.getByRole("tab", { name: /README\.md, Preview/u });
   await expect(readmePreview).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Open documents" }).getByRole("button")).toHaveCount(0);
   expect(await readmePreview.locator(".tabs__label").evaluate((node) => getComputedStyle(node).fontStyle)).toBe("italic");
 
   // A second single-click replaces the one clean preview rather than growing
@@ -180,8 +181,9 @@ test("document tabs preview once, pin on intent, survive activity switches, and 
   // Middle-click uses the same close contract as the explicit close button.
   await architecture.click({ button: "middle" });
   await expect(architecture).toHaveCount(0);
-  await page.getByRole("button", { name: "Close retrieval.md" }).click();
+  await page.getByRole("button", { name: "Close retrieval.md" }).press("Enter");
   await expect(page.getByRole("tab", { name: /retrieval\.md/u })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: /README\.md/u })).toBeFocused();
 });
 
 test("a 320px commit diff keeps the file picker, pin and wrap actions visible together", async ({ page }, testInfo) => {
@@ -221,7 +223,7 @@ test("short landscape history scrolls metadata and changes together above the fi
   await expect(patch.locator(".git-diff-header code").first()).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("button", { name: /Reveal a changed path/ })).toBeInViewport({ ratio: 1 });
   await page.getByRole("tab", { name: /Explorer/ }).click();
-  await expect(page.getByRole("button", { name: "Folder terms" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Folder access" })).toBeVisible();
 });
 
 test("source status and history open real patch documents with the shared preview lifecycle", async ({ page }, testInfo) => {
@@ -358,6 +360,8 @@ test("a long filename leaves the temporary save destination visible on a narrow 
   await page.getByRole("textbox", { name: `Edit ${filename}` }).fill("Temporary work");
   const destination = page.locator(".editor-strip__meta").getByText("Temporary workspace · Clears on reload", { exact: true });
   await expect(destination).toBeVisible();
+  const metadata = page.locator(".editor-strip__meta");
+  expect(await metadata.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await expect(destination).toBeInViewport({ ratio: 1 });
   await page.getByRole("button", { name: "Save", exact: true }).tap();
   await expect(page.locator(".workbench-notice")).toContainText(`Saved ${filename}`);

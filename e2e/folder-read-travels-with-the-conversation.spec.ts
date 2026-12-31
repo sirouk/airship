@@ -82,8 +82,8 @@ test("says the folder is not copied, and admits that what the agent reads is in 
    * terms are visible before the direct picker; the full comparison remains
    * available without becoming a mandatory interstitial.
    */
-  await expectRenderedText(panel, "This Profile reads opened folders in place; Airship stores no copy");
-  await panel.getByRole("button", { name: "Folder terms" }).click();
+  await expectRenderedText(panel, "Files stay in place. No copy.");
+  await panel.getByRole("button", { name: "Folder access" }).click();
   await expectRenderedText(panel, "stores no copy of the folder");
   await expectRenderedText(panel, "not in the Vault");
   await expectRenderedText(panel, "not off this device");
