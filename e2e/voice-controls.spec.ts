@@ -1,6 +1,18 @@
 import { expect, test } from "@playwright/test";
 import { waitForShellSettled } from "./support/settled";
 
+test("voice setup opens to keyboard navigation and Escape returns to the trigger", async ({ page }) => {
+  await page.goto("/#chat");
+  await waitForShellSettled(page);
+  const opener = page.getByRole("button", { name: "Voice conversation" });
+  await opener.press("Enter");
+  const panel = page.getByRole("region", { name: "Voice conversation" });
+  await expect(panel.getByRole("button", { name: "Connect a model" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(opener).toBeFocused();
+});
+
 test("voice choices are opt-in and leave the message intact", async ({ page }) => {
   const calls: string[] = [];
   page.on("request", req => {

@@ -61,14 +61,14 @@ async function setActiveProfileApproval(page: Page, option: "Ask First" | "Auto 
   await policies.getByRole("option", { name: option, exact: true }).click();
   await page.getByRole("button", { name: "Save new revision" }).click();
   await expect(page.getByText("Revision saved in page memory. Existing sessions remain pinned.")).toBeVisible();
-  await page.getByRole("button", { name: "Switch to this profile" }).click();
+  await page.getByRole("button", { name: "Apply and open chat" }).click();
   await page.getByRole("navigation", { name: "Primary" }).getByRole("button", { name: "Chat", exact: true }).click();
   await expect(page.locator(".composer-tools")).toContainText(option);
 }
 
 test("desktop shell navigates real routes and presents a coherent session header", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "desktop shell contract");
-  // Balanced shows the journal ID as text; Minimal keeps it in the tooltip.
+  // Balanced keeps the journal ID with the other session details.
   await setProfilePresentationDensity(page, "Balanced");
   await openReadyApp(page);
 
@@ -84,8 +84,8 @@ test("desktop shell navigates real routes and presents a coherent session header
   // `Ready` and the session id were two separate 11px strings in a meta row.
   // Both survive: the lifecycle in the session-status popover, the id on the
   // journal chip, which additionally states the step count it used to omit.
-  await expect(page.locator(".journal-chip__id")).toHaveText(/^#[a-z0-9-]{1,8}$/i);
   await page.locator(".session-status-chip").click();
+  await expect(page.locator(".session-record .journal-chip__id")).toHaveText(/^#[a-z0-9-]{1,8}$/i);
   await expect(page.locator(".session-status-popover .popover__panel")).toContainText("Ready");
   await expect(page.locator(".session-status-popover .popover__panel"))
     .toContainText("No turn has started in this session.");

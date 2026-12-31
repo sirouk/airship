@@ -157,22 +157,8 @@ describe("the editor's own labels", () => {
 /**
  * The theme card's captions, un-clamped.
  *
- * The rules are asserted against `routes.css` rather than against a sheet named
- * after this module, and that used to be a finding: `profiles-governance.css`
- * was imported only by `profiles-governance.tsx`, whose `ProfileGovernanceStrip`
- * had no caller — `app.tsx` imports the label module beside it (the `.ts`, which
- * is very much alive) and renders its own strip inline from `routes.css`'s
- * vocabulary. Nothing in that sheet reached the bundle, so a fix written there
- * would have passed every test and shipped nothing.
- *
- * Both files are now deleted, along with the one fragment of them that did
- * ship: `shell.css` carried `profile-governs__cell small` in its shared eyebrow
- * list, which was the sole `profile-governs` selector in `dist/assets/*.css`
- * and matched only the `<small>` inside the component that no longer exists.
- * The name is now pinned in `dead-selector-contract.test.ts` so it cannot
- * return as a rule for an element nothing renders. `routes.css` is therefore
- * not a second-best target here — it is the only sheet this surface has ever
- * been drawn from.
+ * Read the stylesheet loaded by the editor itself. An earlier unmounted
+ * governance component had a stylesheet that was tested but never shipped.
  *
  * A theme card carries a swatch and two `<small>`s: `theme.description`, which
  * is the only place the card says what the theme IS, and the presentation
@@ -196,7 +182,7 @@ describe("the editor's own labels", () => {
  * content at any of the eight device classes.
  */
 describe("the theme card's captions", () => {
-  const routes = readFileSync(new URL("./routes.css", import.meta.url), "utf8");
+  const routes = readFileSync(new URL("./profile-manager-view.css", import.meta.url), "utf8");
 
   it("lets the card be the size of the sentence that tells them apart", () => {
     const bodies = [...routes.matchAll(/\.theme-option small \{([^}]*)\}/gu)].map(([, body]) => body);
@@ -230,13 +216,13 @@ describe("the theme card's captions", () => {
    * of what makes it the second thing.
    */
   it("keeps the prompt preview a summary, with the way to the rest attached", () => {
-    const routes = readFileSync(new URL("./routes.css", import.meta.url), "utf8");
     const previewStart = routes.indexOf(".profile-prompt-preview {");
     expect(previewStart).toBeGreaterThan(-1);
     expect(routes.slice(previewStart, routes.indexOf("}", previewStart))).toContain("-webkit-line-clamp: 2");
     // The withdrawal is what turns the clamp into a summary rather than a cut.
     expect(routes).toContain(".profile-editor-disclosure[open] .profile-prompt-preview { display: none; }");
     const editor = readFileSync(new URL("./profile-manager-view.tsx", import.meta.url), "utf8");
+    expect(editor).toContain('import "./profile-manager-view.css"');
     expect(editor).toContain('<span class="profile-prompt-preview" aria-hidden="true">{draft.systemPrompt.trim() || "No instructions set"}</span>');
     expect(editor).toContain("<textarea rows={7} value={draft.systemPrompt}");
   });

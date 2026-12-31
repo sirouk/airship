@@ -372,16 +372,17 @@ const VERDICT_TOKEN_TEXT_LEDGER = Object.freeze([
   // in words rather than in colour alone.
   "ui/chat/resume-report.css .resume-report--quarantine > svg --v-failed",
   "ui/context-menu.css .context-actions .danger --v-failed",
+  // Destructive profile actions remain under the same contrast check when
+  // the editor's stylesheet is loaded on demand.
+  "ui/profile-manager-view.css .profile-archive-zone .danger --v-failed",
+  "ui/profile-manager-view.css .profile-danger-disclosure[open] > summary --v-failed",
   "ui/provider-connections-view.css .provider-fabric__error --v-failed",
   "ui/provider-connections-view.css .provider-health.expired --v-failed",
   "ui/provider-connections-view.css .provider-health.offline --v-failed",
+  "ui/routes.css .approval-deny --v-failed",
   "ui/routes.css .approval-diff del --v-failed",
-  // Added by the raise, not despite it: this rule carried a hand-written
-  // #e4877e precisely because --v-failed was sub-AA on a raised surface.
-  /* Destructive profile actions use the canonical failed token so they remain
-     inside the same contrast tripwire as every other failed-state label. */
-  "ui/routes.css .profile-archive-zone .danger --v-failed",
-  "ui/routes.css .profile-danger-disclosure[open] > summary --v-failed",
+  "ui/routes.css .risk-execute .approval-glyph --v-failed",
+  "ui/routes.css .risk-identity .approval-glyph --v-failed",
   // Remove, on a card holding a skill someone wrote. Same role as the profile
   // archive action above it: the only destructive verb on the surface.
   "ui/routes.css .skill-authoring .danger --v-failed",

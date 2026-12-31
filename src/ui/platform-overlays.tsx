@@ -97,7 +97,7 @@ export function CommandPalette({ open, entries, onClose, onOpenShortcuts }: Read
         <h2 id="command-palette-title" class="sr-only">Airship command palette</h2>
         <div class="command-palette__search">
           <span aria-hidden="true">⌘</span>
-          <input ref={input} value={query} role="combobox" aria-autocomplete="list" aria-controls="command-palette-results" aria-expanded="true" aria-activedescendant={filtered[active] ? `palette-${safeId(filtered[active]!.id)}` : undefined} placeholder="Go to a view, session, or command…" onInput={(event) => { setQuery(event.currentTarget.value); setActive(0); }} />
+          <input ref={input} value={query} role="combobox" aria-label="Search views, sessions and commands" aria-autocomplete="list" aria-controls="command-palette-results" aria-expanded="true" aria-activedescendant={filtered[active] ? `palette-${safeId(filtered[active]!.id)}` : undefined} placeholder="Search commands…" onInput={(event) => { setQuery(event.currentTarget.value); setActive(0); }} />
           <p class="sr-only" role="status" aria-live="polite" aria-atomic="true">{filtered.length
             ? `${filtered.length} result${filtered.length === 1 ? "" : "s"} available.`
             : "No matching destination or command."}</p>
@@ -106,7 +106,7 @@ export function CommandPalette({ open, entries, onClose, onOpenShortcuts }: Read
             <button type="button" aria-label="Close command palette" onClick={onClose}>Close</button>
           </span>
         </div>
-        <div id="command-palette-results" class="command-palette__results" role="listbox">
+        <div id="command-palette-results" class="command-palette__results" role="listbox" aria-label="Commands">
           {filtered.map((entry, index) => (
             <button id={`palette-${safeId(entry.id)}`} key={entry.id} type="button" role="option" tabIndex={-1} aria-selected={index === active} aria-disabled={entry.disabled || undefined} class={index === active ? "is-active" : ""} onMouseEnter={() => setActive(index)} onClick={() => choose(entry)}>
               <span><strong>{entry.label}</strong><small>{entry.description}</small></span><em>{entry.group}</em>
@@ -212,7 +212,7 @@ export function PreferencesDialog({ open, value, onChange, onClose, profileAppro
         <PreferenceSelect label="Density" value={value.density} options={[['comfortable','Comfortable'],['compact','Compact']]} onChange={(next) => update("density", next as PreferenceOverrides["density"])} />
         <PreferenceSelect label="Corners" value={value.corners} options={[['subtle','Subtle'],['square','Square'],['rounded','Rounded']]} onChange={(next) => update("corners", next as PreferenceOverrides["corners"])} />
         <PreferenceSelect label="Tool steps" value={value.transcriptOperations} options={[['summary','Summary'],['rows','Every step']]} onChange={(next) => update("transcriptOperations", next as PreferenceOverrides["transcriptOperations"])} />
-        <p>A folded run still states how many steps ran, which tools ran them and how they ended. A failed or denied step is never folded.</p>
+        <p>Summaries show tools, step counts and outcomes. Failed and denied steps stay visible.</p>
         <PreferenceSelect label="Body font" value={value.bodyFont} options={[['system-sans','System sans'],['system-serif','System serif']]} onChange={(next) => update("bodyFont", next as PreferenceOverrides["bodyFont"])} />
         {/*
           Under its own divider, so a claim about where a person's data lives is

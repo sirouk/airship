@@ -126,7 +126,7 @@ export function CapabilitiesView({ inspect, inspectBrowser, inspectExtension, su
       {browser ? <BrowserCapabilityPanel report={browser} onReprobe={() => void refresh()} /> : null}
 
       {extension ? <section class="capability-extension-surface" aria-labelledby="extension-capability-title">
-        <div class="capability-section-heading"><span class="eyebrow">Extension-enhanced device</span><h2 id="extension-capability-title">Airship Companion</h2></div>
+        <div class="capability-section-heading"><h2 id="extension-capability-title">Airship Companion</h2></div>
         <DeviceCard
           title={extension.extensionVersion ? `Airship Companion ${extension.extensionVersion}` : "Airship Companion"}
           observation={extension}
@@ -136,17 +136,22 @@ export function CapabilitiesView({ inspect, inspectBrowser, inspectExtension, su
             <div><dt>Provider relay</dt><dd>{extension.providers.length ? extension.providers.join(", ") : "No provider routes"}</dd></div>
             <div><dt>Ciphertext cache</dt><dd>{extension.companion?.storage.state === "available" ? extension.companion.storage.enabled ? "Enabled" : "Available" : "Unavailable"}</dd></div>
             <div><dt>Background compute</dt><dd>{extension.companion?.compute.state === "available" ? extension.companion.compute.operations.join(", ") : "Unavailable"}</dd></div>
-          </dl> : <p>Install or enable the Airship Companion from <code>{`${import.meta.env.BASE_URL}extension/`}</code>, then refresh this probe.</p>}
+          </dl> : <>
+            <p>Install or enable Airship Companion, then select Refresh.</p>
+            <a class="capability-companion-guide" href={`${import.meta.env.BASE_URL}extension/`} target="_blank" rel="noopener noreferrer">
+              Installation instructions (new tab)
+            </a>
+          </>}
         </DeviceCard>
       </section> : null}
 
-      <div class="capability-section-heading"><span class="eyebrow">Executable now or on activation</span><h2>Language runtimes</h2></div>
+      <div class="capability-section-heading"><h2>Language runtimes</h2></div>
       <div class="capability-grid" role="group" aria-label="Browser execution runtimes">
         {runtimes.map((runtime) => <RuntimeCard key={runtime.id} runtime={runtime} onCommand={onCommand} />)}
       </div>
 
       <section class="capability-extension panel">
-        <div><span class="eyebrow">Agent layer</span><h2>Tools and Skills</h2><p>Runtime availability is separate from tool schemas and Skills. Local slash commands remain usable while inference is disconnected.</p></div>
+        <div><h2>Tools and Skills</h2><p>Local slash commands work without a model. Enabling a skill does not activate a runtime.</p></div>
         <div><button type="button" onClick={() => onCommand("/help ")}><Icon name="terminal" /> Browse slash tools</button><button type="button" onClick={onOpenSkills}><Icon name="skills" /> Manage Skills</button></div>
       </section>
     </section>
@@ -166,8 +171,12 @@ function RuntimeLoadPanel({ report }: Readonly<{ report: RuntimeLoadReport }>) {
     <dl class="capability-signal-strip">
       {runtimeLoadFigures(report).map(([label, value]) => <div><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>
-    <p>{runtimeLoadLaneSummary(report)}</p>
-    <p>{RUNTIME_LOAD_BOUNDARY}</p>
+    {report.lanes.length > 0 && <p>{runtimeLoadLaneSummary(report)}</p>}
+    <details>
+      <summary>What these numbers mean</summary>
+      {!report.lanes.length && <p>{runtimeLoadLaneSummary(report)}</p>}
+      <p>{RUNTIME_LOAD_BOUNDARY}</p>
+    </details>
   </section>;
 }
 
@@ -188,7 +197,7 @@ function BrowserCapabilityPanel({ report, onReprobe }: Readonly<{ report: Browse
   const ortThreads = semanticWasmThreadCount(report.scheduling);
   return <section class="capability-device" aria-labelledby="device-capability-title">
     <header>
-      <div><span class="eyebrow">Live page-memory probe</span><h2 id="device-capability-title">Device acceleration</h2><p>Probes select preferences; each workload reports its active backend.</p></div>
+      <div><h2 id="device-capability-title">Device acceleration</h2><p>These checks guide scheduling. Each task reports what it actually uses.</p></div>
       <StatusMark state="asserted" label={`${humanize(report.scheduling.class)} schedule`} detail={report.scheduling.reasons.join(" · ")} compact />
     </header>
 
@@ -211,8 +220,8 @@ function BrowserCapabilityPanel({ report, onReprobe }: Readonly<{ report: Browse
     </div>
 
     <div class="capability-policy-row">
-      <div>
-        <span class="eyebrow">Adaptive policy</span>
+      <details>
+        <summary>Scheduling preferences</summary>
         {/* Each number names the thing it actually sizes: indexing lanes reach
             concurrentMap. The power preference is split on "default" because
             that value is the probe expressing NO preference — browser-runtime's
@@ -232,7 +241,7 @@ function BrowserCapabilityPanel({ report, onReprobe }: Readonly<{ report: Browse
             way keeps the panel from implying a download or storage adapter
             promised something a workload has not reported. */}
         <small class="capability-policy-inert">{humanize(report.scheduling.heavyPackLoading)} heavy-pack posture · {humanize(report.scheduling.preferredWorkspaceStorage)} workspace-storage preference — observations, not activations.</small>
-      </div>
+      </details>
       {/* The two probes that actually report a refusal in practice are in this
           list, not on the cards above: `refusalEvidence` maps NotAllowedError
           and SecurityError, and the paths that raise them are the service

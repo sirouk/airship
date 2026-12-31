@@ -1,0 +1,578 @@
+.management-layout {
+  display: grid;
+  grid-template-columns: minmax(230px, 0.72fr) minmax(0, 1.55fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.profile-catalog,
+.profile-editor {
+  min-width: 0;
+}
+
+.profile-catalog .panel-heading,
+.profile-editor .panel-heading {
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  overflow-wrap: anywhere;
+  font-size: var(--fs-meta);
+  color: var(--ink);
+}
+
+.profile-catalog .small-button { margin-left: auto; }
+.profile-catalog .route-header { padding: 0; }
+.profile-catalog .route-header__about-word { display: none; }
+.profile-editor .panel-heading small {
+  color: var(--ink-muted);
+  font-size: var(--fs-caption);
+}
+
+.profile-card-list {
+  display: grid;
+  gap: var(--sp-1);
+  padding: 7px;
+}
+
+.profile-card {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  gap: 9px;
+  align-items: center;
+  width: 100%;
+  min-height: 58px;
+  padding: 7px var(--sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  color: var(--ink-muted);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+.profile-card:hover,
+.profile-card.active {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.profile-card strong,
+.profile-card small {
+  display: block;
+}
+
+/*
+ * A profile name is whatever its author typed, and nothing upstream clips it.
+ * The middle track is `minmax(0, 1fr)` so the *track* may shrink, but a name
+ * with no break opportunity in it — one 49-character word — has a min-content
+ * width of the whole string, so it simply painted outside its own card: off the
+ * right edge of the viewport at 390, and clean across the panel divider at 1440,
+ * where it ran under the Profile revision panel's NAME and ROLE labels and put
+ * two panels' text on one baseline.
+ *
+ * `anywhere` rather than `break-word` because only `anywhere` also shrinks the
+ * element's min-content contribution, which is the number the grid track is
+ * sized against; `break-word` would still have handed the track the whole word.
+ * Wrapping rather than the one-line ellipsis recipe the posture chip above uses:
+ * a catalog row is how a person tells two profiles apart, and cutting names that
+ * share a prefix to the same string makes the list unpickable.
+ *
+ * Wrapping without a floor only moves the cost, though. Unclamped, the same
+ * name took seven lines at landscape-932 and ten in the phone column, and
+ * because the cards share a flex line there it set the height of every sibling:
+ * the catalog went ragged, and Research and Developer were pushed most of a
+ * screen down by a name. That is the argument for a clamp, and it is an
+ * argument about the narrow band only — it is stated with the override in the
+ * `max-width: 640px` block, next to the `display: flex` that creates the
+ * coupling it is about.
+ *
+ * Here, where the catalog is the stacked one-column grid above, no card can set
+ * another's height; a long name costs only its own card, inside a panel that
+ * scrolls with the page. Five lines is what that reading affords: the
+ * 119-character name this was written against takes four lines at desktop-1440
+ * and five at laptop-1024, so it now renders whole at every width where the
+ * column is wide enough to want it, and the narrowest stacked column —
+ * tablet-768, about thirteen characters to a line — is still bounded, at five
+ * lines instead of the ten it wanted.
+ *
+ * The clamp was three everywhere before this, which is where it cost more than
+ * it bought: measured at laptop-1024 it saved 38px on one card of a panel that
+ * ended 46px above a fold the page scrolls past anyway, and spent the last 27
+ * characters of the name to do it. Past the clamp the name is `title`d on the
+ * element and printed in full in the revision form the click opens, so nothing
+ * is only ever half-known.
+ */
+.profile-card strong {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  line-clamp: 5;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-micro);
+}
+
+.profile-card small {
+  margin-top: var(--sp-1);
+  color: var(--ink-faint);
+  font-size: var(--fs-micro);
+}
+
+.profile-card em {
+  color: var(--v-verified);
+  font: normal var(--fs-micro) var(--font-mono);
+  text-transform: uppercase;
+}
+
+.profile-form {
+  display: grid;
+  gap: var(--sp-4);
+  padding: 15px;
+}
+
+.profile-form-row {
+  display: grid;
+  grid-template-columns: 0.8fr 1.2fr;
+  gap: 10px;
+}
+
+.profile-hub-tabs + .work-view .management-layout { margin-top: var(--sp-3); }
+
+.profile-form textarea {
+  resize: vertical;
+}
+
+.profile-editor-disclosure,
+.profile-danger-disclosure {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-soft);
+}
+
+.profile-editor-disclosure > summary,
+.profile-danger-disclosure > summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--density-control);
+  padding: 0 11px;
+  color: var(--ink);
+  cursor: pointer;
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-strong);
+}
+
+.profile-editor-disclosure > summary small {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-left: auto;
+  color: var(--ink-faint);
+  font: var(--fs-caption) var(--font-body);
+  font-weight: var(--fw-body);
+}
+
+.profile-editor-disclosure > summary .theme-swatch { width: 26px; height: 20px; }
+.profile-editor-disclosure > .revision-strip > span { white-space: normal; overflow-wrap: anywhere; }
+.profile-form input, .profile-form textarea {
+  font: var(--fs-field)/1.4 var(--font-body);
+}
+
+/* The two-line instruction preview the summary carries while the panel is
+   shut: flex-wrapped below the title/count row, clamped with an ellipsis so a
+   reader knows both what the profile is and that there is more behind one
+   click. It withdraws the moment the disclosure opens. */
+.profile-prompt-preview {
+  flex-basis: 100%;
+  order: 3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: calc(var(--sp-1) * -1) 0 var(--sp-2);
+  color: var(--ink-muted);
+  font: var(--fw-body) var(--fs-micro)/1.5 var(--font-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.profile-editor-disclosure[open] .profile-prompt-preview { display: none; }
+
+/* The marker was inherited from nowhere in particular; name the affordance:
+   a disclosure opens, and its summary should look like it. */
+.profile-editor-disclosure > summary::after,
+.profile-danger-disclosure > summary::after {
+  content: "›";
+  flex: none;
+  color: var(--ink-faint);
+  font: var(--fs-meta)/1 var(--font-mono);
+  transition: transform 120ms ease;
+}
+
+.profile-editor-disclosure[open] > summary::after,
+.profile-danger-disclosure[open] > summary::after { transform: rotate(90deg); }
+
+.profile-editor-disclosure > label,
+.profile-editor-disclosure > .theme-manager {
+  margin: 0 11px 11px;
+  padding-top: 11px;
+  border-top: 1px solid var(--line);
+}
+
+.profile-editor-disclosure > .profile-boundary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 0 11px;
+  padding-top: 11px;
+  border-top: 1px solid var(--line);
+}
+
+.profile-boundary-note {
+  margin: 10px 11px var(--sp-3);
+  color: var(--ink-faint);
+  font-size: var(--fs-micro);
+  line-height: 1.45;
+}
+
+.profile-danger-disclosure > summary { color: var(--ink-muted); }
+.profile-danger-disclosure[open] > summary { color: var(--v-failed); }
+
+.theme-manager {
+  display: grid;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.theme-manager > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.theme-manager > div:first-child small {
+  color: var(--ink-faint);
+  font-size: var(--fs-micro);
+}
+
+.theme-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.theme-option {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: var(--sp-2);
+  align-items: center;
+  min-height: 67px;
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  color: var(--ink-muted);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+.theme-option:hover,
+.theme-option.active {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.theme-option strong,
+.theme-option small {
+  display: block;
+}
+
+.theme-option strong {
+  font-size: var(--fs-micro);
+}
+.theme-option small {
+  display: -webkit-box;
+  margin-top: var(--sp-1);
+  overflow: visible;
+  color: var(--ink-faint);
+  font-size: var(--fs-micro);
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: none;
+}
+
+.theme-swatch {
+  width: 32px;
+  height: 43px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+}
+
+/*
+ * Four equal quarters spent the same width on a cell holding one digit and a
+ * cell holding a provider and a model name, so the strip ran short in the only
+ * place it had anything to say. At 768 a quarter was 97px against a 104px
+ * label, and the second cell rendered "MINIMUM PROO" with the F taken by the
+ * divider; at 1920 the runtime cell still held "airship-demo · airship…" while
+ * three cells beside it sat on width their own contents did not use.
+ *
+ * The three cells whose content is a fixed label over a short value take what
+ * they measure; the runtime cell, whose value is an unbounded identifier, takes
+ * the remainder. Nothing is squeezed to pay for this — the quarters were
+ * already narrower than the labels they had to hold, which is what the chopping
+ * was, so every track ends up at least as wide as it was.
+ */
+.revision-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, minmax(0, auto));
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+
+.revision-strip > span {
+  min-width: 0;
+  padding: 9px;
+  overflow: hidden;
+  color: var(--ink-muted);
+  font: var(--fs-micro) var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.revision-strip > span + span {
+  border-left: 1px solid var(--line);
+}
+.revision-strip small {
+  display: block;
+  margin-bottom: 5px;
+  overflow: hidden;
+  color: var(--ink-faint);
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+}
+
+/*
+ * Three named tracks could not say how many actions this row has.
+ *
+ * `auto minmax(190px, 0.55fr) minmax(0, 1fr)` described the two-button rest
+ * state and left the third action holding whatever was left over. Measured at
+ * tablet-768 with a theme preview armed, that leftover was 52.69px: "Save new
+ * revision" took its 130.78px and "Switch to this profile" took its 190px
+ * floor, and "Cancel preview" — the control that abandons the preview, so the
+ * one a reader reaches for when they have changed their mind — stacked into
+ * "Cancel" / "preview" inside a 53px slot. The same template overshot in the
+ * other direction at desktop-1440, where the leftover made that button 385px
+ * wide beside a 131px sibling.
+ *
+ * The row does not fit at 768, and that is a fact about the labels rather than
+ * a thing to argue with: the three buttons want ~131 + ~164 + ~115px plus two
+ * 8px gaps against a 389px row. So the row is told to wrap instead of told how
+ * to divide. `max-content` as each track's maximum is the whole repair — a
+ * track can never be narrower than the label standing in it, at any type scale
+ * or Density, so no button in this row can be crushed again no matter how many
+ * arrive or how long their words are. The 150px minimum decides only how many
+ * columns fit before wrapping, and `auto-fit` collapses the ones nothing lands
+ * in, so the two-button rest state keeps two tracks and does not stretch to
+ * fill the route.
+ *
+ * The phone band below still restates `1fr`, and still means it: at 320px the
+ * answer is one full-width action per row, which is a different statement from
+ * this one rather than a special case of it.
+ */
+.profile-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, max-content));
+  gap: var(--sp-2);
+  align-items: center;
+}
+
+.profile-actions .small-button,
+.profile-actions .primary-link {
+  min-height: 40px;
+  margin: 0;
+  justify-content: center;
+  cursor: pointer;
+}
+
+/* The spans in this row — "Previewing — not saved" and the save status — are
+   claims about the row, not a fourth action in it. Pinned across every track so
+   they cannot be dealt into a button-sized cell as the column count changes. */
+.profile-actions > span {
+  grid-column: 1 / -1;
+  color: var(--ink-muted);
+  font-size: var(--fs-micro);
+  line-height: 1.45;
+}
+
+.profile-archive-zone {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(190px, 0.42fr) auto;
+  gap: var(--sp-3);
+  align-items: end;
+  padding: 13px;
+  border-top: 1px solid color-mix(in srgb, var(--v-failed) 35%, var(--line));
+  border-radius: 0 0 var(--radius-control) var(--radius-control);
+  background: color-mix(in srgb, var(--v-failed) 4%, var(--surface-soft));
+}
+.profile-archive-zone > div { align-self: center; }
+.profile-archive-zone strong { color: var(--ink); font-size: var(--fs-caption); }
+.profile-archive-zone p { max-width: 68ch; margin: var(--sp-1) 0 0; color: var(--ink-muted); font-size: var(--fs-micro); line-height: 1.45; }
+.profile-archive-zone label { display: grid; gap: 5px; color: var(--ink-faint); font-size: var(--fs-micro); }
+.profile-archive-zone .danger { min-height: 40px; color: var(--v-failed); border-color: color-mix(in srgb, var(--v-failed) 45%, var(--line)); }
+/*
+ * The rule above is unconditional, so it reasserted the full-strength failed
+ * hue and border over `button:disabled` in `tokens.css` and Remove profile read
+ * as live while `disabled` was set — in the same frame where Switch to this
+ * profile, disabled for the same preview, was correctly greyed. That is exactly
+ * the failure tokens.css's baseline exists to prevent, so the disabled state is
+ * handed straight back to it. Same shape as `.skill-authoring .danger:disabled`
+ * below, which is the other destructive verb in this sheet.
+ */
+.profile-archive-zone .danger:disabled {
+  color: var(--ink-disabled);
+  border-color: var(--line);
+  background: var(--surface-disabled);
+  cursor: not-allowed;
+}
+
+@media (max-width: 860px) {
+  .management-layout {
+    grid-template-columns: 210px minmax(0, 1fr);
+  }
+
+  /* The editor's remaining tablet column is too narrow for warning copy,
+     replacement selection, and a destructive verb side by side. Preserve all
+     three in reading order instead of reducing the warning to one word per
+     line. */
+  .profile-archive-zone {
+    grid-template-columns: 1fr;
+    align-items: stretch;
+  }
+
+  /* One column, which is the whole reason the clamp that used to stand under
+     this rule had to go. It dropped the theme caption to a single line at
+     exactly the breakpoint where the card stops being 123px of a three-column
+     grid and becomes the full width of the route — so the caption was cut
+     hardest ("Curated · warm cocoa surfaces with a", 16px of 32 at 768) on the
+     widest card the library ever draws. The base rule carries the reasoning. */
+  .theme-options { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 640px), (max-width: 950px) and (max-height: 500px) {
+  .management-layout,
+  .profile-form-row,
+  .profile-boundary-grid,
+  .profile-actions,
+  .profile-archive-zone {
+    grid-template-columns: 1fr;
+  }
+
+  /*
+   * The same collapse, at the specificity it actually needs.
+   *
+   * The rule above names `.profile-boundary-grid` at 0,1,0, while the grid a
+   * person actually opens is templated by `.profile-editor-disclosure >
+   * .profile-boundary-grid` at 0,2,1 — so the single column this block declares
+   * never reached it, and order did not help, because specificity is settled
+   * before it. At 430 the base `auto-fit` therefore still made two columns of
+   * 169px and held "Current workspa…", a boundary whose whole job is to say
+   * which workspace the profile is bound to. The type ramp in `tokens.css`
+   * makes this a 430-only defect: 320 and 390 are narrow enough that `auto-fit`
+   * already resolves to one column, and reads in full today.
+   *
+   * Nested at width alone, because the landscape arm of the query above is a
+   * 932px-wide viewport. There the six fields have room for four legible
+   * columns, and stacking them would spend most of a 430px-tall screen on a
+   * disclosure the reader opened to glance at.
+   */
+  @media (max-width: 640px) {
+    .profile-editor-disclosure > .profile-boundary-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .profile-editor {
+    margin-top: 10px;
+  }
+
+  /*
+   * Wrapped, not scrolled. As a snap strip with a hidden scrollbar the third
+   * managed profile sat at x=568..838 on a 390px screen — fully off it, with
+   * nothing on screen saying the strip moved: a whole agent profile was a
+   * capability the phone user could not know about. A CDP pan reached it, so it
+   * was never unreachable, only invisible, which is the worse of the two.
+   * Wrapping makes every card land in the page's own vertical scroll, where a
+   * phone user already knows to look, and needs no affordance because nothing
+   * is clipped.
+   */
+  .profile-card-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+
+  .profile-card {
+    flex: 1 1 min(78vw, 270px);
+    min-height: 68px;
+  }
+
+  /*
+   * Three lines, because here the cards share a flex line.
+   *
+   * A flex line stretches every item to its tallest, so in this band — and only
+   * in this band — one long name sets the height of Research and Developer as
+   * well as its own. At landscape-932, where three cards fit one line, the
+   * unclamped name took seven of them and spent most of a 430px-tall card on a
+   * single string, in the layout with the least height to spend. Three lines is
+   * about 120 characters in a card this wide, far more prefix than any real pair
+   * of profiles needs to be told apart.
+   *
+   * The base sheet clamps at five, which is the reading for the stacked column
+   * where a card's height is nobody's business but its own.
+   */
+  .profile-card strong {
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+  }
+
+  .theme-manager > div:first-child {
+    display: grid;
+  }
+
+  .theme-options {
+    grid-template-columns: 1fr;
+  }
+
+  .revision-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .revision-strip > span + span {
+    border-left: 1px solid var(--line);
+  }
+
+  .revision-strip > span:nth-child(3) {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+
+  .revision-strip > span:nth-child(4) { border-top: 1px solid var(--line); }
+
+}
+
+@media (max-width: 640px), (max-width: 950px) and (max-height: 500px), (pointer: coarse) {
+  /* `.profile-archive-zone .danger` sets a 40px design height at 0,2,0, which
+     outranks the `.small-button` floor in `tokens.css` — so the one irreversible
+     control on this route, "Remove profile", rendered 300×40 at 390×844 while
+     the Save button beside it took 44. Listed here for the same reason the
+     others are: the floor is a token, and the fine-pointer height is not. */
+  .profile-actions .small-button,
+  .profile-actions .primary-link,
+  .profile-archive-zone .danger {
+    min-height: var(--touch-target);
+  }
+}

@@ -190,12 +190,12 @@ export type SessionsViewProps = Readonly<{
 export function journalAdapterSentence(state: DurabilityState): string {
   if (state === "ephemeral") return "Page-memory journal; remote availability is not inferred.";
   if (state === "local") return "Encrypted browser-managed storage on this device; no cloud sync is implied.";
-  if (state === "synced") return "Client-encrypted cloud journal; writes commit directly from this browser.";
+  if (state === "synced") return "Client-encrypted cloud journal; this browser writes directly.";
   // Adopted but unreachable is still the encrypted cloud adapter. Calling it a
   // page-memory journal would understate what this session writes and where, in
   // the one state where a reader most needs to know which store holds it.
-  if (state === "sync-paused") return "Client-encrypted cloud journal; this browser cannot reach it right now, so commits are not landing.";
-  return "Client-encrypted cloud journal; encrypted state is synchronizing from this browser.";
+  if (state === "sync-paused") return "Client-encrypted cloud journal unreachable. Writes paused.";
+  return "Client-encrypted cloud journal; syncing from this browser.";
 }
 
 /** Stable identity, so a conversation with no branches re-renders unchanged. */
@@ -788,7 +788,7 @@ export function SessionsView({
             class="session-journal-chip"
             label={`Current journal adapter. ${durabilityLabel(durability.state)}. View storage details.`}
             heading="Current journal adapter"
-            trigger={<StatusMark state={durabilityStatusMark(durability.state)} label={durabilityLabel(durability.state)} density="chip" />}
+            trigger={<StatusMark state={durabilityStatusMark(durability.state)} label={durability.state === "ephemeral" ? "Tab only · not saved" : durabilityLabel(durability.state)} density="chip" />}
           >
             <p class="session-journal-chip__body">{journalAdapterSentence(durability.state)}</p>
             <DurabilityIndicator state={durability.state} detail={durability.detail} />
@@ -1021,7 +1021,7 @@ export function SessionsView({
                      * the fork and the rename all depend on, so it is stated
                      * too rather than left to be discovered by pressing.
                      */
-                    title={checked ? (chosen ? "Deselect conversation" : "Select conversation") : `${item.title}\n${item.providerId} · ${item.model}\nUpdated ${formatDateTime(item.updatedAt)}\n${active ? "Active conversation · press to inspect it" : "Press to select · Open on this row, or double-click, to open it"}`}
+                    title={checked ? (chosen ? "Deselect conversation" : "Select conversation") : `${item.title}\n${item.providerId} · ${item.model}\nUpdated ${formatDateTime(item.updatedAt)}\n${active ? "Active · press to inspect" : "Press to select · Open on this row, or double-click, to open it"}`}
                     onClick={event => {
                       if (checked || event.metaKey || event.ctrlKey || event.shiftKey) toggleChecked(item.id, event.shiftKey);
                       else setSelectedId(item.id);
@@ -1333,18 +1333,14 @@ function SessionDetail({
   // The read-only disclosures and transcript stay live because the facts on
   // this pane are real and the reader may still want them.
   const mutationBlocked = busy || outOfResults;
-  const resumeDisabled = mutationBlocked || active || !runtimeAvailable || Boolean(quarantine) || compatibility?.action !== "resume";
+  const resumeDisabled = mutationBlocked || !runtimeAvailable || Boolean(quarantine) || compatibility?.action !== "resume";
   const requirement = forkRequirement(compatibility, history);
-  const resumeLabel = active
-    ? "Active conversation"
-    : !runtimeAvailable
-      ? "No active runtime"
-      // Not "Cannot resume", and emphatically not "Session damaged": the audit
-      // verified this chain. Only the replay failed, and only the replay is
-      // named here.
-      : quarantine
-        ? "Transcript cannot be replayed"
-        : compatibility?.action === "resume" ? "Resume conversation" : compatibility?.label ?? "Cannot resume";
+  const resumeLabel = !runtimeAvailable
+    ? "No active runtime"
+    // A replay failure does not imply a damaged journal.
+    : quarantine
+      ? "Transcript cannot be replayed"
+      : compatibility?.action === "resume" ? "Resume conversation" : compatibility?.label ?? "Cannot resume";
   /*
    * The refusal that has a remedy other than forking.
    *
@@ -1375,6 +1371,7 @@ function SessionDetail({
     ...(quarantine ? { transcriptReplayFailed: true } : {}),
   });
   const [structure, , receiptAssessment] = integrity.pills;
+  const emptyConversation = integrity.empty && !lineage && !transcript.truncated;
   const receiptsNewestFirst = [...receipts].reverse();
   const bodyId = useId();
   const receiptHeadingId = useId();
@@ -1408,7 +1405,6 @@ function SessionDetail({
       ) : null}
       <header class="session-library-detail-heading">
         <div>
-          <span class="session-library-eyebrow">Conversation {shortSessionId(session.id)}</span>
           <h2>{session.title}</h2>
           {/* Rename used to open a form *above* the title it renames. It is now
               the title's own adjacent verb, and its field opens beneath the
@@ -1486,7 +1482,10 @@ function SessionDetail({
               </ul>
             </div>
           ) : null}
-          <p>Created <time dateTime={session.createdAt}>{formatDateTime(session.createdAt)}</time> · updated <time dateTime={session.updatedAt}>{formatDateTime(session.updatedAt)}</time></p>
+          <p>{active ? <strong>Active · </strong> : null}Created <time dateTime={session.createdAt}>{formatDateTime(session.createdAt)}</time>
+            {formatDateTime(session.createdAt) !== formatDateTime(session.updatedAt)
+              ? <> · updated <time dateTime={session.updatedAt}>{formatDateTime(session.updatedAt)}</time></> : null}
+          </p>
         </div>
         <div class="session-library-actions">
           <button type="button" onClick={onStartRename} disabled={mutationBlocked || renaming} aria-expanded={renaming}>Rename</button>
@@ -1494,7 +1493,7 @@ function SessionDetail({
           {/* Emphasis follows what can actually be pressed. Keyed on the
               requirement rather than on which control is gold, so demoting the
               fork for the reconnect card does not promote a disabled Resume. */}
-          <button class={!forkRequired ? "primary" : ""} type="button" onClick={onResume} disabled={resumeDisabled}>{resumeLabel}</button>
+          {!active && <button class={!forkRequired ? "primary" : ""} type="button" onClick={onResume} disabled={resumeDisabled}>{resumeLabel}</button>}
           {/* Last in the row and styled as the danger it is. The product's spec
               has always promised "Export, migrate, delete", and this is the
               first build in which the verb exists — before it, a conversation
@@ -1523,11 +1522,13 @@ function SessionDetail({
           aria-label={integrity.label}
           onClick={() => setExpanded((value) => !value)}
         >
-          {integrity.pills.map((pill) => <StatusMark key={pill.key} state={pill.state} label={pill.label} density="chip" />)}
+          {emptyConversation ? <span>No messages yet · Conversation details</span>
+            : integrity.pills.map((pill) => <StatusMark key={pill.key} state={pill.state} label={pill.label} density="chip" />)}
           <span class="session-integrity__caret" aria-hidden="true">{expanded ? "⌃" : "⌄"}</span>
         </button>
         <div class="session-integrity__body" id={bodyId} hidden={!expanded}>
           <div class="session-integrity__scope">
+            <span class="session-library-eyebrow">Conversation {shortSessionId(session.id)}</span>
             <strong>{history.status === "consistent" ? "Journal structure passed" : history.label}</strong>
             {/* "Unfinished" beside "8 of 8 events inspected" reads as a
                 contradiction until the verdict names what produced it. The
@@ -1596,7 +1597,7 @@ function SessionDetail({
               <p>{quarantine.reason}</p>
               <p>{quarantine.historyVerified
                 ? "The local digest check passed and every event is intact. This runtime could not rebuild the transcript from them, so this conversation was not resumed and the rest of the vault was adopted without it."
-                : "Stored events could not be checked. This chat was not resumed; the rest of the Vault opened."}</p>
+                : "Events could not be checked. The Vault opened without this chat."}</p>
             </section>
           ) : null}
 
@@ -1657,7 +1658,7 @@ function SessionDetail({
               <Icon name="warning" />
               <span>
                 <strong>The fork was refused.</strong> {forkError}{" "}
-                This conversation stays readable below, and Rename, Fork and Delete still work on it.
+                This conversation stays readable. Rename, Fork and Delete still work.
               </span>
             </div>
           ) : null}
@@ -1668,7 +1669,7 @@ function SessionDetail({
       {/* The transcript is inside this disclosure and nowhere else, so the
           summary states its size: "Manifest pins and transcript" alone gave a
           returning reader no reason to believe their messages were in there. */}
-      <details class="session-library-technical">
+      <details class="session-library-technical" hidden={emptyConversation && !expanded}>
         <summary><span>Runtime record</span><strong>{sessionTranscriptSummary(transcript)}</strong></summary>
         <div class="session-library-detail-grid">
         <section class="session-library-panel transcript" aria-labelledby="session-transcript-title">
@@ -1793,7 +1794,7 @@ function SessionReconnectCard({ plan, reasons, disabled, onFork }: {
           against reintroducing that older, blanker claim. What a person asking
           "will forking bring my conversation" needs to know is the middle
           clause. */}
-      <small>Continue starts a chat on the active model with bounded context and its digest. This transcript stays here.</small>
+      <small>A fork uses the active model, bounded context and its digest. This transcript stays here.</small>
       <details class="session-library-reconnect__delta">
         <summary>{plan.disclosureLabel}</summary>
         {plan.deltas.length ? (

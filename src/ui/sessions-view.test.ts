@@ -114,7 +114,10 @@ describe("conversation library scope", () => {
     expect(source).toContain("const mutationBlocked = busy || outOfResults;");
     expect(source).toContain("disabled={mutationBlocked || renaming}");
     expect(source).toContain('onClick={onPrepareFork} disabled={mutationBlocked}');
-    expect(source).toContain("const resumeDisabled = mutationBlocked || active");
+    // An active thread offers Return in the list; the detail pane must not
+    // offer Resume. For other threads the busy/filter guard still applies.
+    expect(source).toMatch(/\{!active && <button [^>]*onClick=\{onResume\} disabled=\{resumeDisabled\}/u);
+    expect(source).toContain("const resumeDisabled = mutationBlocked || !runtimeAvailable || Boolean(quarantine) || compatibility?.action !== \"resume\";");
     expect(source).toContain('>Rename</button>');
     expect(source).toContain('Icon name="branch" size={16} />{forkPrimary ? "Fork to continue" : "Fork"}');
     expect(source).toContain('Icon name="warning" size={16} />Delete');

@@ -169,6 +169,9 @@ describe("sessionIntegrityRow", () => {
     expect(row.pills.map((pill) => pill.label)).not.toContain("Ready to resume");
     expect(row.pills[0]).toMatchObject({ state: "none", label: "Nothing recorded yet" });
     expect(row.pills[1]).toMatchObject({ state: "none", label: "Empty conversation" });
+    expect(row.empty).toBe(true);
+    expect(row.label).toContain("No messages yet");
+    expect(row.label).not.toMatch(/0 receipts|Nothing recorded yet/);
     // Collapse may only ever hide agreement, and there is nothing here to
     // disagree about — an empty record must not force its own expansion.
     expect(row.autoExpanded).toBe(false);
@@ -180,6 +183,9 @@ describe("sessionIntegrityRow", () => {
       history: { status: "consistent", label: "Journal structure passed", checkedEvents: 5, totalEvents: 5, turnCount: 0 },
     });
     expect(sessionIntegrityRow(input).pills.map((pill) => pill.label)).toEqual(["Structure passed", "Ready to resume", "Local activity only"]);
+    expect(sessionIntegrityRow(input).empty).toBe(false);
+    expect(sessionIntegrityRow({ ...input, hasLocalActivity: false, receiptCount: 1 }).empty).toBe(false);
+    expect(sessionIntegrityRow({ ...input, hasLocalActivity: false, transcriptReplayFailed: true }).empty).toBe(false);
     expect(sessionIntegrityRow({ ...input, transcriptReplayFailed: true }).autoExpanded).toBe(true);
   });
 

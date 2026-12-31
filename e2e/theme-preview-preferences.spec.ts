@@ -66,8 +66,9 @@ async function openThemeLibrary(page: Page, mode: "dark" | "light"): Promise<voi
   }, { ...PINNED, mode });
   await page.goto("/#profiles");
   await expect(page.getByRole("heading", { name: "Profiles", level: 1 })).toBeVisible();
-  // The Interface theme disclosure opens by default: the library was the one
-  // section nobody could preview without a click, which is exactly backward.
+  const theme = page.locator("summary").filter({ hasText: "Interface theme" });
+  await expect(theme.locator(".theme-swatch")).toBeVisible();
+  await theme.click();
   await expect(page.locator(".theme-options")).toBeVisible();
 }
 

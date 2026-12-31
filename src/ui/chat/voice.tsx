@@ -50,6 +50,8 @@ export function VoicePanel(props: VoiceProps) {
   const capture = useRef<AbortController>();
   const finish = useRef<() => void>();
   const playback = useRef<AbortController>();
+  const panel = useRef<HTMLElement>(null);
+  const opener = useRef<HTMLElement>();
   const latest = useRef(props);
   latest.current = props;
 
@@ -81,6 +83,15 @@ export function VoicePanel(props: VoiceProps) {
     synth?.addEventListener("voiceschanged", refresh);
     refresh();
     return () => { synth?.removeEventListener("voiceschanged", refresh); };
+  }, []);
+
+  // The panel loads asynchronously. Enter it only if the opener still owns focus.
+  useLayoutEffect(() => {
+    const trigger = document.activeElement;
+    if (trigger instanceof HTMLElement && trigger.matches(".voice-toggle")) {
+      opener.current = trigger;
+      panel.current?.querySelector("button")?.focus({ preventScroll: true });
+    }
   }, []);
 
   // Do not let an old recognition callback dispatch into a newly selected route.
@@ -266,15 +277,17 @@ export function VoicePanel(props: VoiceProps) {
   }[phase];
   const needsConnection = !device && !whisper && !input;
   const packNeeded = device && pack === "downloadable" && Speech?.install;
-  const close = () => { end(); onClose(); };
-  return <section class="voice-panel" aria-label={call ? "Voice conversation" : "Dictation"} onKeyDown={(event) => {
+  const close = () => { end(); onClose(); if (call) opener.current?.focus({ preventScroll: true }); };
+  return <section ref={panel} class="voice-panel" aria-label={call ? "Voice conversation" : "Dictation"} onKeyDown={(event) => {
     if (event.key === "Escape") { event.stopPropagation(); close(); }
   }}>
-    {call && !pin ? <div class="voice-actions">
+    {call && !pin ? <>
       <span role="status">Voice needs a chat model.</span>
-      <button type="button" class="primary" onClick={onConnect}>Connect a model</button>
-      <button type="button" class="quiet" onClick={close}>Close</button>
-    </div> : live ? <>
+      <div class="voice-actions">
+        <button type="button" class="primary" onClick={onConnect}>Connect a model</button>
+        <button type="button" class="quiet" onClick={close}>Close</button>
+      </div>
+    </> : live ? <>
       <div class="voice-actions voice-live">
         <span role="status"><Icon name={call ? "waveform" : "mic"} size={18} /> {status}</span>
         {phase === "playing" ? <button type="button" class="quiet" onClick={() => playback.current?.abort()}>Interrupt</button> : null}

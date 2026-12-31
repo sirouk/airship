@@ -7,7 +7,7 @@ import { setProfilePresentationDensity } from "./support/density";
  *
  * Driven in a browser on the build before this spec existed: send one turn,
  * open Profiles, choose a different interface theme, "Save new revision",
- * "Switch to this profile". The theme reaches nothing a turn is run by — not
+ * "Apply and open chat". The theme reaches nothing a turn is run by — not
  * the instructions, not the skills, not the workspace, memory, approval or
  * provider boundaries — and yet:
  *
@@ -84,10 +84,11 @@ async function expectVaultAdopted(page: Page): Promise<void> {
 async function saveANewThemeRevision(page: Page, namespace: string): Promise<void> {
   await page.goto(`/?airshipLabNamespace=${namespace}#profiles`);
   await expect(page.getByRole("heading", { name: "Profiles", level: 1 })).toBeVisible({ timeout: 20_000 });
+  await page.locator("summary").filter({ hasText: "Interface theme" }).click();
   await page.locator('.theme-options button:has(strong:text-is("Verdigris"))').click();
   await page.getByRole("button", { name: "Save new revision" }).click();
-  await expect(page.getByRole("button", { name: "Switch to this profile" })).toBeEnabled({ timeout: 20_000 });
-  await page.getByRole("button", { name: "Switch to this profile" }).click();
+  await expect(page.getByRole("button", { name: "Apply and open chat" })).toBeEnabled({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Apply and open chat" }).click();
   await expect(page.getByRole(COMPOSER.role, { name: COMPOSER.name })).toBeVisible({ timeout: 30_000 });
 }
 
@@ -185,8 +186,8 @@ test.describe("a conversation you finished yesterday", () => {
     await page.getByRole("button", { name: "Profile approval policy" }).click();
     await page.getByRole("option", { name: "Full Access" }).click();
     await page.getByRole("button", { name: "Save new revision" }).click();
-    await expect(page.getByRole("button", { name: "Switch to this profile" })).toBeEnabled({ timeout: 20_000 });
-    await page.getByRole("button", { name: "Switch to this profile" }).click();
+    await expect(page.getByRole("button", { name: "Apply and open chat" })).toBeEnabled({ timeout: 20_000 });
+    await page.getByRole("button", { name: "Apply and open chat" }).click();
     await expect(page.getByRole(COMPOSER.role, { name: COMPOSER.name })).toBeVisible({ timeout: 30_000 });
 
     await openLibrary(page, namespace);

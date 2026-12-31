@@ -49,7 +49,7 @@ export function relativeSessionTime(value: string, now: Date = new Date()): stri
   if (elapsed < HOUR_MS) return `${Math.max(1, Math.floor(elapsed / MINUTE_MS))}m`;
   if (elapsed < DAY_MS && date.getDate() === now.getDate()) return `${Math.floor(elapsed / HOUR_MS)}h`;
   const yesterday = new Date(now.getTime() - DAY_MS);
-  if (date.getDate() === yesterday.getDate() && date.getMonth() === yesterday.getMonth() && date.getFullYear() === yesterday.getFullYear()) {
+  if (date.toDateString() === yesterday.toDateString()) {
     return `Yesterday ${clockOf(date)}`;
   }
   if (elapsed < WEEK_MS) {
@@ -96,6 +96,8 @@ export type SessionIntegrityPill = Readonly<{
 }>;
 
 export type SessionIntegrityRow = Readonly<{
+  /** Only a complete inspection without activity can use the compact disclosure. */
+  empty: boolean;
   pills: readonly [SessionIntegrityPill, SessionIntegrityPill, SessionIntegrityPill];
   /** Worst of the two verdict pills; the receipt count is a figure, not a verdict. */
   state: StatusMarkState;
@@ -244,7 +246,10 @@ export function sessionIntegrityRow(input: SessionIntegrityInput): SessionIntegr
   });
 
   const state = INTEGRITY_SEVERITY[structureState] >= INTEGRITY_SEVERITY[resumeState] ? structureState : resumeState;
+  const empty = unused && !input.receiptCount && !input.transcriptReplayFailed
+    && (!input.compatibility || input.compatibility.action === "resume");
   return Object.freeze({
+    empty,
     pills: Object.freeze([structure, resume, receipts] as const),
     state,
     /*
@@ -270,7 +275,8 @@ export function sessionIntegrityRow(input: SessionIntegrityInput): SessionIntegr
       || input.history.checkedEvents < input.history.totalEvents
       || (input.compatibility !== undefined && input.compatibility.action !== "resume")
     ),
-    label: `Session integrity. ${structure.label}. ${resume.label}. ${receipts.label}. Opens local inspection details: event counts, runtime decision, reasons and receipts. Receipt assessment: ${receipts.detail}.`,
+    label: empty ? "Session integrity. No messages yet. Open conversation details."
+      : `Session integrity. ${structure.label}. ${resume.label}. ${receipts.label}. Opens local inspection details: event counts, runtime decision, reasons and receipts. Receipt assessment: ${receipts.detail}.`,
   });
 }
 
@@ -534,8 +540,8 @@ export function historyIncompleteMessage(history: Readonly<{
  * was rendering; only its mutating verbs are withdrawn, and the reason is said
  * where the buttons are.
  */
-export const SESSION_OUT_OF_RESULTS_NOTICE = "Not in the current results. Showing the last conversation you opened.";
-export const SESSION_OUT_OF_RESULTS_CAPTION = "Clear the filter to act on this conversation.";
+export const SESSION_OUT_OF_RESULTS_NOTICE = "Last opened conversation, outside these results.";
+export const SESSION_OUT_OF_RESULTS_CAPTION = "Clear filters to make changes.";
 
 /**
  * The reasons that are cured by reconnecting a provider, and nothing else.
@@ -708,7 +714,7 @@ export function sessionReconnectPlan(input: Readonly<{
       ? `THIS TAB IS ON ${activeRoute} — this conversation is pinned to ${pinnedRoute}.`
         + " Continuing re-pins it here and journals that. Check the pinned connection to put it back."
       : `CANNOT CONTINUE HERE — this tab is on ${activeRoute}; this conversation is pinned to ${pinnedRoute}.`
-        + " Check whether this page still holds that exact connection; a replacement cannot continue it.",
+        + " Check the exact pinned connection. A replacement cannot resume this chat.",
     primaryLabel: `Check exact ${pinnedRoute} connection`,
     href,
     // Say "continue" at the point of choice; the disclosure immediately below

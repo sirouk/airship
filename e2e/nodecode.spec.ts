@@ -9,7 +9,14 @@ test("fresh demo asks to execute but auto-approves the resulting workspace write
   await page.getByRole("combobox", { name: "Message Airship" })
     .fill('/eval (write-file "/workspace/auto.txt" "requested")');
   await page.getByRole("button", { name: "Send message" }).click();
-  await page.getByRole("dialog", { name: "Allow eval once?" }).getByRole("button", { name: "Allow once" }).click();
+  const dialog = page.getByRole("dialog", { name: "Allow eval once?" });
+  const preview = dialog.locator("#approval-description pre");
+  await expect(preview).toBeInViewport();
+  expect(JSON.parse(await preview.innerText()).form).toBe('(write-file "/workspace/auto.txt" "requested")');
+  await expect(dialog.locator(".approval-assurance")).toBeVisible();
+  await expect(dialog.getByText(/Try \(help\)/u)).toBeHidden();
+  await expect(dialog.locator(".approval-escape-hint")).toBeInViewport();
+  await dialog.getByRole("button", { name: "Allow once" }).click();
   await expect(page.locator(".transcript")).toContainText("Nodecode result: Wrote", { timeout: 20_000 });
 });
 

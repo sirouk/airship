@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
-const routes = await readFile(new URL("./routes.css", import.meta.url), "utf8");
+const routes = (await Promise.all(["./routes.css", "./profile-manager-view.css"].map(
+  file => readFile(new URL(file, import.meta.url), "utf8"),
+))).join("\n");
 const app = await readFile(new URL("./profile-manager-view.tsx", import.meta.url), "utf8");
 
 function rule(selector: string): string {

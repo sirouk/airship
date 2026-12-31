@@ -413,9 +413,10 @@ test("desktop treats Chat as the conversation disclosure and preserves the full 
   await expect(page.getByRole("heading", { name: "All conversations", level: 1 })).toBeVisible();
 
   await navigation.getByRole("button", { name: "Chat", exact: true }).click();
-  // `.session-id` and its "20 recorded steps" sibling are one journal chip
-  // now: same target, same destination, and the count is no longer a
-  // separate string beside the id.
+  // The compact header keeps the journal in the session disclosure.
+  if (!await page.locator(".journal-chip__record").isVisible()) {
+    await page.locator(".session-status-chip").click();
+  }
   await page.locator(".journal-chip__record").click();
   await expect(page).toHaveURL(/#sessions$/);
 });

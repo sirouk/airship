@@ -13,18 +13,12 @@ import { Icon } from "../icons";
  * a topbar action pill — three renderings of two sentences, ~119px of chrome,
  * and a Retry button with no referent.
  *
- * This is the one rendering. Both guidance sentences survive verbatim; the
- * welcome body's only claim they did not already make — that none of it needs
- * an account — survives as the runtime line; the capability tier keeps its
- * chip, its click target and its tooltip. `Initial` is the only string that
- * stops rendering, because it is definitionally true of the first item in an
- * empty transcript.
+ * Keep demo and storage disclosures in the empty transcript. Local tools
+ * are actions here; the model popover explains what works without a model.
  */
 
-/** Verbatim from `.chat-live-guidance`, line 1. */
 export const TRANSCRIPT_INTRO_CAPABILITY_LINE = "Use the editor and Git without a model.";
-/** Verbatim from `.chat-live-guidance`, line 2. Rendered only while it is true. */
-export const TRANSCRIPT_INTRO_DEMO_LINE = "Demo replies · Connect a model for live chat.";
+export const TRANSCRIPT_INTRO_DEMO_LINE = "Demo replies only. Connect a model for live chat.";
 
 /**
  * What Airship is, before a person types anything.
@@ -36,14 +30,11 @@ export const TRANSCRIPT_INTRO_DEMO_LINE = "Demo replies · Connect a model for l
  * been sent. Somebody who opens the link and reads was told what would not be
  * saved and that the composer is a demo, and never told what they had opened.
  *
- * Three plain facts, in the words a newcomer already has, and each one is what
- * the code does: the client is static and runs in the page, no Airship service
- * is behind it, and nothing asks for an account. It renders in every density,
- * beside the two sentences that already survive one, because "what is this" is
- * the same class of answer as "what will persist".
+ * Only make claims about the workbench. Local previews can use sign-in
+ * helpers and a model provider or a storage destination may need an account.
  */
 export const TRANSCRIPT_INTRO_WHAT_LINE =
-  "Airship runs in your browser. No Airship server, no account required.";
+  "Airship runs in your browser. No Airship account required.";
 
 /**
  * The seed message's body, which the three lines above now say between them.
@@ -145,16 +136,11 @@ export function TranscriptIntro({
             that asserts what the lead mounts stays unambiguous. */}
         {unsaved || demo ? <p class="transcript-intro__what">{TRANSCRIPT_INTRO_WHAT_LINE}</p> : null}
         {note ? <p class="transcript-intro__note">{note}</p> : null}
-        {full ? (
-          <p class="transcript-intro__lead">
-            <strong>{TRANSCRIPT_INTRO_CAPABILITY_LINE}</strong>
-            {demo ? ` ${TRANSCRIPT_INTRO_DEMO_LINE}` : null}
-          </p>
-        ) : demo ? (
+        {demo ? (
           <p class="transcript-intro__lead">{TRANSCRIPT_INTRO_DEMO_LINE}</p>
-        ) : null}
+        ) : full ? <p class="transcript-intro__lead">{TRANSCRIPT_INTRO_CAPABILITY_LINE}</p> : null}
         <div class="launch-tools">
-          <button type="button" onClick={onWorkspace}><Icon name="workspace" />Open workspace</button>
+          <button type="button" class="primary" title={TRANSCRIPT_INTRO_CAPABILITY_LINE} onClick={onWorkspace}><Icon name="workspace" />Open workspace</button>
           <button type="button" onClick={onTerminal}><Icon name="terminal" />Terminal</button>
         </div>
         {unsaved ? (

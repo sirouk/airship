@@ -25,6 +25,7 @@
  * to stop. The two tracks that may never move are therefore pinned below.
  */
 .chat-stage {
+  container: conversation / inline-size;
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr) auto;
   min-width: 0;
@@ -195,8 +196,8 @@
 /* The retired `ACTIVE SESSION · GENERAL` eyebrow now lives in this mark's
    accessible name, so it shrinks to a glyph without becoming a mystery. */
 .session-bar .profile-monogram {
-  width: 18px;
-  height: 18px;
+  width: max(24px, 1.85em);
+  height: max(24px, 1.85em);
   flex: 0 0 auto;
 }
 
@@ -204,7 +205,8 @@
   min-width: 0;
   overflow: hidden;
   color: var(--ink);
-  font: var(--fw-body) var(--fs-body)/1.2 var(--font-display);
+  font: var(--fw-strong) var(--fs-body)/1.2 var(--font-display);
+  letter-spacing: -.02em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -224,6 +226,20 @@
   align-items: center;
   min-width: 0;
 }
+
+/* Session status owns the reading, with the journal one click deeper
+   where a count or id would otherwise displace the title. */
+.session-record {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+  justify-content: space-between;
+  padding-top: var(--sp-2);
+  font-size: var(--fs-meta);
+}
+
+.session-bar .session-status-chip__count { display: none; }
 
 /*
  * The one chip recipe the whole right cluster is an instance of.
@@ -355,8 +371,16 @@
   flex: 0 0 auto;
   padding: 0;
   place-items: center;
+  border-color: transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
   color: var(--accent-bright);
   cursor: pointer;
+}
+
+.session-bar__new:hover:not(:disabled),
+.session-bar__new:focus-visible {
+  background: var(--surface-raised);
 }
 
 .session-bar__new:disabled {
@@ -606,6 +630,8 @@
   justify-items: center;
   gap: var(--sp-2);
   max-width: 62ch;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .transcript-intro h2 {
@@ -618,7 +644,7 @@
 .launch-mark {
   display: grid;
   place-items: center;
-  width: 72px;
+  width: 60px;
   aspect-ratio: 1;
   color: var(--accent-bright);
 }
@@ -638,15 +664,22 @@
   padding: 0 var(--sp-3);
   min-height: var(--touch-target);
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--ink);
   font-size: var(--fs-meta);
   cursor: pointer;
 }
 
-.launch-tools svg { color: var(--accent-bright); }
-.launch-tools button:hover { border-color: var(--accent); background: var(--surface-raised); }
+.launch-tools button:not(.primary) svg { color: var(--accent-bright); }
+.launch-tools button:not(.primary):hover { border-color: var(--accent); background: var(--surface-raised); }
+.launch-tools button.primary {
+  background: var(--accent-bright);
+  border-color: var(--accent-bright);
+  color: var(--ground);
+  font-weight: var(--fw-strong);
+}
+.launch-tools button.primary:hover { background: var(--accent); }
 @media (max-height: 610px) {
   .launch-mark { display: none; }
   .launch-tools { margin-top: 0; }
@@ -668,11 +701,7 @@
   color: var(--ink-muted);
   font-size: var(--fs-body);
   line-height: 1.5;
-}
-
-.transcript-intro__lead strong {
-  color: var(--ink);
-  font-weight: var(--fw-strong);
+  text-wrap: balance;
 }
 
 .transcript-intro__note {
@@ -709,9 +738,24 @@
 
 .transcript-intro__keep:hover { text-decoration-thickness: 2px; }
 
+/* Leave room above the voice dock for the storage action and its focus ring. */
+@media (max-height: 760px) {
+  .chat-stage:has(.voice-panel) .launch-mark { display: none; }
+  .chat-stage:has(.voice-panel) .transcript-intro__copy { gap: var(--sp-1); }
+  .transcript-intro__keep { scroll-margin-block: var(--sp-2); }
+}
+
 /* The pill's own rule pushes it left inside a message label row; here it is
    the right-hand cell and has nothing to push against. */
-.transcript-intro .transcript-intro__tier { margin-inline: auto; }
+.transcript-intro .transcript-intro__tier {
+  margin-inline: auto;
+  min-height: 28px;
+  border-color: transparent;
+  background: transparent;
+  font-family: var(--font-body);
+  font-size: var(--fs-caption);
+}
+.transcript-intro .transcript-intro__tier:hover { background: var(--surface-soft); }
 
 /*
  * The tier pill is a target only where it is a button.
@@ -725,7 +769,8 @@
  * `touch-target-floor.spec.ts` measures the element's own border box.
  */
 @media (pointer: coarse) {
-  button.message-capability-tier {
+  button.message-capability-tier,
+  .transcript-intro .transcript-intro__tier {
     min-width: var(--touch-target);
     min-height: var(--touch-target);
     padding-inline: var(--sp-3);
@@ -1969,6 +2014,27 @@ button.runtime-posture {
      welcome padding so the launcher keeps its full touch targets. */
   .transcript.no-turns { padding-block: clamp(0px, 100dvh - 360px, var(--sp-5)); }
   .transcript-intro h2 { font-size: var(--fs-title); line-height: 1; margin: 0; }
+  /* Short landscape: put the local shortcuts next to the introduction.
+     Zoom and long translations can still scroll the transcript normally. */
+  @media (min-width: 641px) {
+    .transcript-intro__copy {
+      grid-template-columns: minmax(0, 1fr) auto;
+      column-gap: var(--sp-3);
+      max-width: 100%;
+      justify-items: start;
+      align-items: center;
+      text-align: left;
+    }
+    .transcript-intro__copy > :not(.launch-tools) { grid-column: 1; }
+    .transcript-intro__copy .launch-tools {
+      grid-column: 2;
+      grid-row: 1 / 5;
+      display: grid;
+      align-self: center;
+      max-width: 33vw;
+    }
+    .transcript-intro__unsaved { justify-content: flex-start; }
+  }
   @media (max-width: 640px), (max-height: 355px) {
     .launch-tools { order: -1; }
   }
@@ -2333,6 +2399,19 @@ button.runtime-posture {
 .composer-approval-select.policy-auto-approve .menu-select-value::before { background: var(--v-caution); }
 .composer-approval-select.policy-full-access .menu-select-value::before { background: var(--signal-red); }
 .composer-approval-select .menu-select-value small { display: none; }
+
+/* Four fixed hit targets leave too little room for the policy at large
+   type sizes. Keep the complete setting on screen, before voice and send. */
+@container (max-width: 16em) {
+  .composer-footer {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0;
+  }
+  .composer-footer .composer-tools { flex: 1 0 100%; }
+  .composer-footer .composer-approval-select { min-width: 0; flex: 1; }
+  .composer-footer .composer-approval-select .menu-select-value strong { white-space: normal; }
+}
 
 /* The agent-approval policy is a safety-critical state, not a passive caption:
    give it a color-coded dot that escalates with how much autonomy is granted. */

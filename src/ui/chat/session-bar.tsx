@@ -122,7 +122,12 @@ export function SessionBar({
   const renameInput = useRef<HTMLInputElement>(null);
   const renameInFlight = useRef(false);
   const coarsePointer = usePrimaryPointerIsCoarse();
-  const compactJournal = useNarrowComposer("(max-width: 600px)") && statusFacts.length > 0;
+  // A hash shouldn't compete with the conversation it identifies. Keep
+  // one-click lineage navigation and the full instrumented desktop layout.
+  const narrow = useNarrowComposer("(max-width: 1180px)");
+  const density = usePresentationDensity();
+  const compactJournal = statusFacts.length > 0
+    && (narrow || (density !== "instrumented" && !journal.lineage));
   const record = <JournalChip journal={journal} durabilityLabel={durabilityLabel} onOpenSession={onOpenSession} />;
 
   useEffect(() => {

@@ -57,23 +57,14 @@ button.status-mark:hover { border-color: var(--line-strong); background: var(--s
   border-bottom: 1px solid var(--line);
 }
 
-/*
- * The other half of the borderless-input-in-a-bordered-shell pattern.
- *
- * The field below suppresses its own outline so the header reads as one
- * control, and nothing put the ring back. The global `input:focus-visible`
- * ring in tokens.css cannot cover for it: both selectors weigh (0,1,1) and
- * this file loads after the token sheet, so the suppression wins on source
- * order. The palette autofocuses on open, which hid the loss — it only shows
- * when a keyboard reader walks back up from the results list or the footer.
- */
-.command-palette__search:focus-within {
+/* One ring for the borderless search, not another around its Close button. */
+.command-palette__search:has(input:focus) {
   border-bottom-color: var(--accent-bright);
   outline: 2px solid var(--accent-bright);
   outline-offset: -2px;
 }
 
-.command-palette input {
+.command-palette .command-palette__search input {
   width: 100%;
   border: 0;
   outline: 0;
@@ -81,6 +72,7 @@ button.status-mark:hover { border-color: var(--line-strong); background: var(--s
   color: var(--ink);
   font-size: var(--fs-field);
 }
+input::placeholder { color: var(--ink-muted); opacity: 1; }
 
 .command-palette kbd { padding: .15rem .35rem; border: 1px solid var(--line-strong); border-radius: 3px; background: var(--surface-soft); color: var(--ink-muted); font-size: var(--fs-micro); }
 .command-palette__dismiss { display: flex; gap: .375rem; align-items: center; }
@@ -335,7 +327,7 @@ button.status-mark:hover { border-color: var(--line-strong); background: var(--s
 .profile-approval-preference > div span { color: var(--ink-muted); font-size: var(--fs-caption); }
 .profile-approval-preference > div strong { font-size: var(--fs-body); }
 .profile-approval-preference > button { padding-inline: .75rem; color: var(--accent-bright); }
-.profile-approval-preference > p { grid-column: 1 / -1; margin: 0; color: var(--ink-muted); font-size: var(--fs-caption); line-height: 1.45; }
+.profile-approval-preference > p, .preference-row + p:not([class]) { grid-column: 1 / -1; margin: 0; color: var(--ink-muted); font-size: var(--fs-caption); line-height: 1.45; }
 .preferences-dialog__reset { width: 100%; margin-top: 1rem; }
 
 .pwa-update { position: fixed; z-index: 90; right: max(1rem, env(safe-area-inset-right)); bottom: calc(var(--pwa-update-floor, 0px) + max(1rem, env(safe-area-inset-bottom))); display: flex; gap: 1rem; align-items: center; max-width: min(30rem, calc(100vw - 2rem)); padding: .75rem; border: 1px solid var(--v-caution); border-radius: var(--radius-panel); background: var(--surface-raised); box-shadow: var(--shadow); transition: opacity 120ms ease, transform 120ms ease; }

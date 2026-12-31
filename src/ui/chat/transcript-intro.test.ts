@@ -69,8 +69,8 @@ describe("what the first screen says this is", () => {
    */
   it("answers what this is in the words a newcomer already has", () => {
     expect(TRANSCRIPT_INTRO_WHAT_LINE).toContain("runs in your browser");
-    expect(TRANSCRIPT_INTRO_WHAT_LINE).toMatch(/no Airship server/i);
-    expect(TRANSCRIPT_INTRO_WHAT_LINE).toContain("no account");
+    expect(TRANSCRIPT_INTRO_WHAT_LINE).toMatch(/no Airship account required/i);
+    expect(TRANSCRIPT_INTRO_WHAT_LINE).not.toMatch(/no (?:Airship )?server/i);
     // It says what is true of the artifact, and claims nothing beyond it: the
     // Terminal fetches its runtime from a third party and a cloud provider is
     // a remote service, so no sentence here may promise that nothing leaves
@@ -91,7 +91,7 @@ describe("what the first screen says this is", () => {
       .toContain('{unsaved || demo ? <p class="transcript-intro__what">{TRANSCRIPT_INTRO_WHAT_LINE}</p> : null}');
     const copy = transcriptIntroSource.slice(
       transcriptIntroSource.indexOf('<div class="transcript-intro__copy">'),
-      transcriptIntroSource.indexOf("{full ? ("),
+      transcriptIntroSource.indexOf("{demo ? ("),
     );
     expect(copy).toContain("TRANSCRIPT_INTRO_WHAT_LINE");
   });

@@ -876,3 +876,57 @@ test("profile approval picker exposes all three policies at a constrained viewpo
     await expect(picker).toContainText(option);
   }
 });
+
+test("double-size text preserves conversation controls, skill choices and installation instructions", async ({ page, isMobile }) => {
+  await page.setViewportSize(isMobile ? { width: 320, height: 650 } : { width: 1440, height: 900 });
+  await page.goto("/#chat");
+  await waitForShellSettled(page);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  const assertFit = async (selectors: string) => {
+    await expect.poll(() => page.evaluate((targets) => {
+      return [...document.querySelectorAll(`main.main, ${targets}`)]
+        .filter((el) => el.clientWidth && el.scrollWidth - el.clientWidth > 1)
+        .map((el) => [el.className, el.scrollWidth - el.clientWidth]);
+    }, selectors)).toEqual([]);
+  };
+
+  const approval = page.getByRole("button", { name: "Conversation approval policy" });
+  const send = page.getByRole("button", { name: "Send message" });
+  await expect(approval).toBeVisible();
+  await expect(send).toBeVisible();
+  const [a, b] = await Promise.all([approval.boundingBox(), send.boundingBox()]);
+  expect(a!.x + a!.width <= b!.x + 1 || a!.y + a!.height <= b!.y + 1).toBe(true);
+  await assertFit(".session-bar, .session-bar__instruments, .composer");
+  if (isMobile) {
+    const nav = page.getByRole("navigation", { name: "Mobile navigation" });
+    await expect(nav.getByRole("button", { name: "Chat", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("button", { name: "Providers", exact: true })).toBeVisible();
+  }
+
+  await page.goto("/#sessions");
+  await expect(page.locator(".session-library-detail-heading")).toContainText("Active");
+  await expect(page.locator(".session-library-actions").getByRole("button", { name: "Resume conversation" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Rename", exact: true })).toBeVisible();
+  await assertFit(".session-library-actions, .session-library-toolbar");
+
+  await page.goto("/#skills");
+  const defaultSwitch = page.getByRole("switch", { name: /^Global default for .+/u }).first();
+  await expect(defaultSwitch).toBeVisible();
+  await expect(defaultSwitch).toHaveAttribute("aria-checked", /^(?:true|false)$/u);
+  await expect(page.getByRole("button", { name: "New skill", exact: true })).toBeVisible();
+  // The sticky strip deliberately paints across the gutter with ::before;
+  // measure its actual buttons and the scrolling main rather than that paint.
+  await assertFit(".profile-hub-tabs > button, .skills-toolbar, .skill-card");
+
+  await page.goto("/#capabilities");
+  const guide = page.getByRole("link", { name: "Installation instructions (new tab)" });
+  await expect(guide).toHaveAttribute("href", "/extension/");
+  await expect(guide).toHaveAttribute("target", "_blank");
+  await expect(guide).toHaveAttribute("rel", "noopener noreferrer");
+  const panels = ".profile-hub-tabs > button, .capability-signal-strip, .capability-device-card, .capability-extension";
+  await assertFit(panels);
+  if (isMobile) {
+    await page.setViewportSize({ width: 812, height: 375 });
+    await assertFit(panels);
+  }
+});

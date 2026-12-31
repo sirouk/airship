@@ -49,7 +49,7 @@
 .compact-profile-menu { display:none; }
 /* `.menu-select.compact` above is (0,3,0); a `.compact-profile-menu` prefix
    alone loses to it and the disc and the badge both survived the removal. */
-.menu-select.compact.compact-profile-menu .menu-select-trigger { background:transparent; }
+.menu-select.compact.compact-profile-menu .menu-select-trigger { background:transparent; border-color:transparent; border-radius:var(--radius-control); }
 .menu-select.compact.compact-profile-menu .menu-select-trigger:hover, .menu-select.compact.compact-profile-menu .menu-select-trigger[aria-expanded="true"] { background:color-mix(in srgb,var(--accent) 10%,transparent); }
 .menu-select.compact.compact-profile-menu .menu-select-caret { display:none; }
 .profile-switcher .profile-menu { margin:0; }

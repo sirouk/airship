@@ -400,27 +400,28 @@ export function SkillsManagerView({
    * this surface reports what the attempt actually returned.
    */
   return (
-    <section class="work-view">
+    <section class="work-view skills-view">
       <RouteHeader
         routeId="skills"
+        density="tool"
         title="Skills"
-        eyebrow="Resolved instruction modules"
-        description={scope === "global" ? "Set global skill defaults. Enabled instructions are pinned into the next conversation manifest." : `Set inherit/on/off overrides for ${profile.name}. Existing conversations remain pinned.`}
+        eyebrow="Skills for new conversations"
+        description={scope === "global" ? "Set defaults for all profiles. A profile can override each default. Existing chats keep their skills." : `Choose which skills ${profile.name} uses in new chats. Existing chats keep their skills.`}
+        actions={<button class="small-button" type="button" onClick={() => setEditorTarget({ mode: "new" })}>New skill</button>}
       />
       <div class="skills-toolbar panel">
-        {scope === "global" ? <div class="skill-select-field"><span>Preview resolution for</span><MenuSelect placement="down" ariaLabel="Preview profile resolution" value={profile.profileId} options={profiles.map((candidate) => ({ value: candidate.profileId, label: candidate.name }))} onChange={setSelectedProfileId} /></div> : <div><span class="eyebrow">Profile scope</span><strong>{profile.name}</strong></div>}
-        <div><span class="eyebrow">Effective set</span><strong>{resolvedCount} of {catalog.skills.length}</strong></div>
+        {scope === "global" ? <div class="skill-select-field"><span>Preview profile</span><MenuSelect placement="down" ariaLabel="Preview profile resolution" value={profile.profileId} options={profiles.map((candidate) => ({ value: candidate.profileId, label: candidate.name }))} onChange={setSelectedProfileId} /></div> : <div><span>Profile</span><strong>{profile.name}</strong></div>}
+        <div><span>Enabled</span><strong>{resolvedCount} of {catalog.skills.length}</strong></div>
         {/* This is the one action that makes the resolved set live. */}
         {profile.profileId === activeProfileId
           ? <button
               class="small-button"
               type="button"
-              title={`Pins the ${resolvedCount} resolved skills into a new conversation's prompt.`}
+              title={`Start a new chat with ${resolvedCount} skills enabled.`}
               aria-describedby={conversationStartFailure ? "skill-conversation-start-status" : undefined}
               onClick={() => void startConversation()}
             >New conversation with this set</button>
           : <button class="small-button" type="button" aria-describedby={profileSwitchFailure ? "skill-profile-switch-failure" : undefined} onClick={() => void applyProfile()}>Switch to {profile.name}</button>}
-        <button class="small-button" type="button" onClick={() => setEditorTarget({ mode: "new" })}>New skill</button>
         {conversationStartFailure ? <p
           id="skill-conversation-start-status"
           class="skills-toolbar-status failure"
@@ -447,7 +448,10 @@ export function SkillsManagerView({
           const referencing = authored ? skillReferences(catalog, skill.skillId) : [];
           return (
             <article class={enabled ? "skill-card panel enabled" : "skill-card panel"} key={skill.skillId}>
-              <header><span class="skill-glyph"><Icon name="skills" /></span><div><h2>{skill.name}</h2><code>{skill.skillId}</code></div><span class={enabled ? "skill-state on" : "skill-state"}>{enabled ? "resolved on" : "resolved off"}</span></header>
+              <header>
+                <h2>{skill.name}</h2>
+                <span class={enabled ? "skill-state on" : "skill-state"}>{enabled ? "On" : "Off"} for {profile.name}</span>
+              </header>
               <p>{skill.description}</p>
               <div class="skill-controls">
                 {scope === "global" ? <button class={globalEnabled ? "toggle-control on" : "toggle-control"} role="switch" aria-label={`Global default for ${skill.name}`} aria-checked={globalEnabled} type="button" onClick={() => void updateGlobal(skill.skillId, !globalEnabled)}><span /> Global default</button> : <div class="skill-select-field"><span>{profile.name}</span><MenuSelect placement="down" ariaLabel={`${profile.name} mode for ${skill.name}`} value={mode} options={[{ value: "inherit", label: "Inherit global" }, { value: "on", label: "Always on" }, { value: "off", label: "Always off" }]} onChange={(next) => void updateProfileSkill(skill.skillId, next as SkillMode)} /></div>}
@@ -460,7 +464,13 @@ export function SkillsManagerView({
                   {referencing.length > 0 ? <span class="skill-authoring-note">{referencing.join(", ")} set this skill explicitly. Return each to Inherit global first.</span> : null}
                 </div>
               ) : null}
-              <details class="skill-details"><summary>Instruction boundary</summary><footer><span>{skill.requiredTools.length ? `References ${skill.requiredTools.join(" · ")}` : "Instruction-only"}<br />Tools remain approval-gated.</span><code>{skill.digest.slice(-9)}</code></footer></details>
+              <details class="skill-details">
+                <summary>Tools and skill ID</summary>
+                <footer>
+                  <span>{skill.requiredTools.length ? `References ${skill.requiredTools.join(" · ")}` : "Instructions only"}<br />Your tool approval policy still applies.</span>
+                  <code>{skill.skillId} · {skill.digest.slice(-9)}</code>
+                </footer>
+              </details>
             </article>
           );
         })}
@@ -475,7 +485,7 @@ export function SkillsManagerView({
           still the thing that catches the eye, and this is what remains after
           it has gone. */}
       {status ? <p class="skills-action-status" role="status" aria-live="polite"><Icon name="trash" />{status}</p> : null}
-      <details class="callout compact-callout"><summary><Icon name="lock" /><strong>Conversation boundary</strong></summary><p>Changes affect future resolution only. Running conversations keep their pinned prompt and skill-set digests.</p></details>
+      <details class="callout compact-callout"><summary><Icon name="lock" /><strong>When changes apply</strong></summary><p>Changes apply only to new chats. Existing chats keep their original instructions and skill versions.</p></details>
     </section>
   );
 }

@@ -1,5 +1,6 @@
 .session-library-view {
   display: flex;
+  container: conversations / inline-size;
   flex-direction: column;
   gap: 16px;
   min-width: 0;
@@ -941,6 +942,8 @@
 
 .session-library-inspector {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 14px;
   padding: 18px;
 }
@@ -954,6 +957,18 @@
 
 .session-library-detail-heading h2 {
   font-size: var(--fs-title);
+  font-weight: var(--fw-strong);
+}
+
+.session-library-detail-heading > div { min-width: 0; }
+.session-library-detail-heading p:has(time) { text-wrap: balance; }
+
+/* Flex wrapping follows actual available text width, including text zoom
+   where a wide viewport still has room for only two filters per row. */
+@container conversations (max-width: 58em) {
+  .session-library-toolbar { display: flex; flex-wrap: wrap; }
+  .session-library-search { flex: 1 1 min(100%, 18rem); }
+  .session-library-toolbar .session-filter-menu { flex: 1 1 9rem; }
 }
 
 .session-library-actions,
@@ -1824,6 +1839,8 @@
 
   .session-library-detail-heading {
     display: grid;
+    justify-content: stretch;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .session-library-actions {
@@ -1944,6 +1961,18 @@
   .session-library-view .route-title { font-size: var(--fs-title); }
 }
 
+/* Let About share the action row if larger text needs the whole heading row. */
+@container conversations (max-width: 17em) {
+  .session-library-view .route-header__title-line { display: contents; }
+  .session-library-view .route-title {
+    width: 100%;
+    white-space: normal;
+    letter-spacing: -.05em;
+    hyphens: auto;
+    overflow-wrap: anywhere;
+  }
+}
+
 @media (max-width: 560px) {
   .session-library-view {
     gap: 12px;
@@ -2000,7 +2029,7 @@
    */
   .session-library-actions {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
     width: 100%;
   }
 

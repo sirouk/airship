@@ -167,6 +167,7 @@ export function MobileNavigation({
                 key={control.id}
                 class={navClass(current, open)}
                 type="button"
+                title={control.label}
                 aria-current={current ? "page" : undefined}
                 aria-controls="airship-mobile-more"
                 aria-expanded={moreOpen}
@@ -186,6 +187,7 @@ export function MobileNavigation({
               key={control.id}
               class={navClass(current, false)}
               type="button"
+              title={control.label}
               aria-current={current ? "page" : undefined}
               aria-describedby={current && currentDestination ? destinationHintId : undefined}
               onClick={() => onNavigate(control.view)}

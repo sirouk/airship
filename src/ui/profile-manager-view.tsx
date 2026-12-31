@@ -15,6 +15,7 @@ import { PROFILE_BOUNDARY_NOTE, PROFILE_DRAFT_DISCARD_PROMPT, PROFILE_MEMORY_SCO
 import { profileBadgeStyle, profileMonogram, profileThemeFor, ProfileThemeSwatch, themePresentationSummary } from "./profile-theme-swatch";
 import { RouteHeader } from "./route-header";
 import type { ProfileSwitchFailure } from "./skills-manager-view";
+import "./profile-manager-view.css";
 
 export type ProfileEditorDraft = {
   profileId: string;
@@ -75,6 +76,7 @@ export function ProfileManagerView({
   const [selectedId, setSelectedId] = useState(selectedProfileId ?? activeProfileId);
   const selected = profiles.find((profile) => profile.profileId === selectedId) ?? profiles[0]!;
   const [draft, setDraft] = useState<ProfileEditorDraft>(() => profileDraftForEditor(selected));
+  const themeChoice = catalog.themes.find((theme) => theme.themeId === draft.themeId);
   const [status, setStatus] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [previewThemeId, setPreviewThemeId] = useState<string>();
@@ -216,13 +218,17 @@ export function ProfileManagerView({
 
   return (
     <section class="work-view">
-      <RouteHeader routeId="profiles" title="Profiles" eyebrow="Agents" density="tool" description="Each profile has its own conversations, instructions, and theme. Fork one to create a new agent." />
       <div class="management-layout">
         <div class="profile-catalog panel">
-          <div class="panel-heading"><span>Choose an agent</span><button class="small-button" type="button" onClick={() => void fork()} disabled={busy}><Icon name="plus" size={14} /> Fork</button></div>
+          <div class="panel-heading">
+            <strong>Choose an agent</strong>
+            <RouteHeader routeId="profiles" title="Profiles" titleVisible={false} eyebrow="Agents" density="tool" description="Each profile has its own conversations, instructions, and theme. Fork one to create a new agent." />
+            <button class="small-button" type="button" onClick={() => void fork()} disabled={busy}><Icon name="plus" size={14} /> Fork</button>
+          </div>
           <div class="profile-card-list">
             {profiles.map((profile) => (
               <button key={profile.profileId} class={profile.profileId === selected.profileId ? "profile-card active" : "profile-card"} type="button"
+                aria-pressed={profile.profileId === selected.profileId}
                 onClick={() => editProfile(profile.profileId)}
                 {...contextActions(() => [
                   { label: "Edit profile", run: () => editProfile(profile.profileId), disabled: busy },
@@ -240,7 +246,7 @@ export function ProfileManagerView({
           </div>
         </div>
         <div class="profile-editor panel">
-          <div class="panel-heading"><span>Profile revision</span><span>{selected.revision.slice(-10)}</span></div>
+          <div class="panel-heading"><strong>Editing {selected.name}</strong><small>{dirty ? "Unsaved changes" : catalogDurability === "encrypted-vault" ? "Encrypted Vault" : "Page memory"}</small></div>
           <div class="profile-form">
             <div class="profile-form-row">
               <label><span>Name</span><input value={draft.name} maxLength={120} onInput={(event) => setDraft({ ...draft, name: event.currentTarget.value })} /></label>
@@ -267,15 +273,10 @@ export function ProfileManagerView({
               </summary>
               <label><span>Prompt</span><textarea rows={7} value={draft.systemPrompt} onInput={(event) => setDraft({ ...draft, systemPrompt: event.currentTarget.value })} /></label>
             </details>
-            {/* Interface theme and Profile boundaries open by default: a theme
-                is a picture and a boundary is four words, both legible at a
-                glance, and a collapsed section that only repeats its own title
-                earns nothing. The summary smalls keep carrying the state for a
-                reader who has already skimmed past it. */}
-            <details class="profile-editor-disclosure" open>
-              <summary><span>Interface theme</span><small>{catalog.themes.find((theme) => theme.themeId === draft.themeId)?.name ?? "Selected theme"}</small></summary>
+            <details class="profile-editor-disclosure">
+              <summary><span>Interface theme</span><small>{themeChoice ? <><ProfileThemeSwatch theme={themeChoice} />{themeChoice.name}</> : "Selected theme"}</small></summary>
               <div class="theme-manager">
-                <div><span class="field-label">Theme library</span><small>Semantic tokens only</small></div>
+                <div><span class="field-label">Theme library</span><small>Choose a theme to preview it.</small></div>
                 <div class="theme-options">
                 {catalog.themes.map((theme) => (
                   <button
@@ -363,19 +364,19 @@ export function ProfileManagerView({
               </div>
               <p class="profile-boundary-note">{PROFILE_BOUNDARY_NOTE}</p>
             </details>
-            <div class="revision-strip">
-              {/* Every cell in this strip is `nowrap` with an ellipsis, and a
-                  quarter of the strip is not enough for a provider and a model
-                  name: "airship-demo · airship…" truncated at 1920px, with no
-                  hover recovery anywhere. The `title` is the same recovery the
-                  terminal's shell path already uses for the same reason. */}
-              <span title={`${selected.providerId} · ${selected.model}`}><small>Runtime</small>{selected.providerId} · {selected.model}</span>
-              <span><small>Skills resolved</small>{effectiveSkillIds(selected, catalog).length}</span>
-              <span><small>Parent</small>{selected.parentRevision?.slice(-8) ?? "origin"}</span>
-            </div>
+            <details class="profile-editor-disclosure">
+              <summary><span>Saved revision</span><small>{selected.revision.slice(-10)}</small></summary>
+              <div class="revision-strip">
+                <span title={`${selected.providerId} · ${selected.model}`}><small>Runtime</small>{selected.providerId} · {selected.model}</span>
+                <span><small>Skills</small>{effectiveSkillIds(selected, catalog).length}</span>
+                <span><small>Parent</small>{selected.parentRevision?.slice(-8) ?? "origin"}</span>
+              </div>
+            </details>
             <div class="profile-actions">
               <button class="small-button" type="button" onClick={() => void save()} disabled={busy}>Save new revision</button>
-              <button class="primary-link button-link" type="button" onClick={() => void activate()} disabled={busy || dirty} title={dirty ? "Save this revision before applying it." : undefined}>Switch to this profile</button>
+              <button class="primary-link button-link" type="button" onClick={() => void activate()} disabled={busy || dirty} aria-describedby="profile-apply-note" title={dirty ? "Save this revision before applying it." : undefined}>
+                {selected.profileId === activeProfileId ? "Apply and open chat" : "Switch to this profile"}
+              </button>
               {/*
                 * Cancelling a preview undoes the preview — nothing else. The
                 * button used to replace the whole draft with the saved
@@ -394,6 +395,7 @@ export function ProfileManagerView({
                 * just kept.
                 */}
               {previewThemeId ? <span>{previewThemeId === selected.theme.themeId ? "Previewing this profile's saved theme" : "Previewing — not saved"}</span> : null}
+              <span id="profile-apply-note">Applying or switching profiles stops all running turns.</span>
               {status ? <span role="status" aria-live="polite">{status}</span> : null}
             </div>
             <details class="profile-danger-disclosure">

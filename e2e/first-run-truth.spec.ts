@@ -142,7 +142,7 @@ test("the first screen says what Airship is, in words a newcomer already has", a
   await waitForShellSettled(page, { timeout: 30_000 });
 
   const about = page.getByRole("region", { name: "About this conversation" });
-  await expect(about).toContainText(/runs in your browser.*no Airship server.*no account/i);
+  await expect(about).toContainText(/runs in your browser.*no Airship account required/i);
   // Not at the cost of either sentence that was already true.
   await expect(about).toContainText("clears on reload");
   await expect(about).toContainText(/demo.*connect a model/i);

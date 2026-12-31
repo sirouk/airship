@@ -322,6 +322,7 @@ export function ApprovalDock(props: ApprovalDockProps) {
   const openedAt = useMemo(() => Date.now(), [current?.id]);
 
   const facts = current ? factsFor(current) : undefined;
+  const evaluating = current?.toolName === "eval" && current.effect === "execute";
   // A write with no mapped consequence still renders the grid: an unrecognised
   // write must be visible as unrecognised, never as a missing section. Every
   // other effect renders it only when there is something derived to say —
@@ -439,9 +440,15 @@ export function ApprovalDock(props: ApprovalDockProps) {
                 deadline is spoken by #approval-deadline on open and by the
                 assertive region above as it runs out; this is the sighted
                 reading of the same fact. */}
-            <p class="approval-expiry">Expires in <strong>{remainingApprovalTime(current.expiresAt, clock)}</strong></p>
+            <p class="approval-expiry">
+              <span class="approval-escape-hint">Esc defers this request.</span>
+              <span>Expires in <strong>{remainingApprovalTime(current.expiresAt, clock)}</strong></span>
+            </p>
 
-            <p id="approval-description" class="approval-description">{current.description}</p>
+            {evaluating ? <div id="approval-description">
+              <div class="approval-arguments"><pre>{JSON.stringify(current.displayArguments)}</pre></div>
+              <p class="approval-description">Bounded Nodecode Lisp. No OS access or background jobs. Effects follow this chat’s approval policy.</p>
+            </div> : <p id="approval-description" class="approval-description">{current.description}</p>}
 
             {showFacts && facts ? <section class="approval-write-facts" aria-label="Write consequence">
               <div><small>Target</small><strong>{facts.targets.length ? facts.targets.join(", ") : "Adapter-selected target"}</strong></div>
@@ -476,19 +483,22 @@ export function ApprovalDock(props: ApprovalDockProps) {
             {showFacts && facts ? <span id="approval-consequence" class="sr-only">{approvalConsequenceSummary(facts)}</span> : null}
             <span id="approval-deadline" class="sr-only">{approvalDeadlineSentence(current, openedAt)}</span>
 
+            {evaluating && <ArgumentNotice />}
             <details class="approval-arguments" key={"details-" + current.id}>
-              <summary>Request details &amp; arguments</summary>
+              <summary>{evaluating ? "Tool guide & request details" : "Request details & arguments"}</summary>
+              {evaluating && <p class="approval-description">{current.description}</p>}
               <div class="approval-facts" role="group" aria-label="Approval identity">
                 <span><small>Effect</small><strong>{current.effect}</strong></span>
                 <span title={current.operationId}><small>Operation</small><strong>{compactId(current.operationId)}</strong></span>
                 <span title={current.turnId}><small>Turn</small><strong>{compactId(current.turnId)}</strong></span>
                 <span><small>Requested</small><strong>{formatApprovalTime(current.requestedAt)}</strong></span>
               </div>
-              <pre>{JSON.stringify(current.displayArguments, null, 2)}</pre>
-              <p class="approval-assurance"><Icon name="lock" size={15} /> Arguments are bounded. Secret-like values are hidden.</p>
+              {!evaluating && <>
+                <pre>{JSON.stringify(current.displayArguments, null, 2)}</pre>
+                <ArgumentNotice />
+              </>}
             </details>
             <DecisionActions key={current.id} {...props} request={current} />
-            <p class="approval-escape-hint">Escape decides nothing and keeps this request waiting.</p>
           </div>
         </div>
       ) : null}
@@ -503,6 +513,10 @@ export function ApprovalDock(props: ApprovalDockProps) {
 function factsFor(request: PendingApproval): WriteApprovalFacts {
   const input = approvalDerivationInput(request.toolName, request.displayArguments);
   return writeApprovalFacts(input.toolName, input.argumentsValue);
+}
+
+function ArgumentNotice() {
+  return <p class="approval-assurance"><Icon name="lock" size={15} /> Arguments are bounded. Secret-like values are hidden.</p>;
 }
 
 const choices = [
