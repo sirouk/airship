@@ -122,7 +122,7 @@ test("real browser UI adopts and recovers the encrypted Google Drive vault throu
   await page.goto("/#chat");
   await page.getByRole("combobox", { name: "Message Airship" }).fill(marker);
   await page.getByRole("button", { name: "Send message" }).click();
-  await expect(page.locator(".message.assistant").filter({ hasText: "deterministic demo provider" }).last())
+  await expect(page.locator(".message.assistant").filter({ hasText: "This demo can’t answer questions" }).last())
     .toBeVisible({ timeout: 60_000 });
   await expect(page.locator(".message.user").filter({ hasText: marker })).toBeVisible();
   const address = page.url();

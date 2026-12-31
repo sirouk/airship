@@ -15,7 +15,10 @@ import {
   OpenAiCompatibleBrowserTransport,
   ResponsesBrowserTransport,
   type BrowserCloudTransportOptions,
+  type EncryptionEvidence,
+  type PhalaAuditCheck,
 } from "./providers/browser-cloud";
+import type { PhalaEvidence } from "./providers/phala-e2ee";
 import { InferenceConnectionRegistry, type ConnectOAuthInput } from "./providers/connection-registry";
 import {
   type InferenceAvailabilitySnapshot,
@@ -32,16 +35,13 @@ import { CHUTES_PROVIDER, OFFICIAL_CLOUD_PROVIDERS } from "./providers/official-
 import { LOOPBACK_PROXY } from "./providers/loopback-proxy";
 import { InferenceProviderCatalog, normalizeProvider } from "./providers/provider-catalog";
 import { boundedText, credential } from "./providers/validation";
-import type { VeniceEvidence } from "./providers/venice-e2ee";
-import type { ChutesEvidence } from "./providers/chutes-e2ee";
-type EncryptionEvidence = VeniceEvidence | ChutesEvidence;
 import {
   createInferenceAvailabilitySnapshot,
   pinInferenceRoute,
   resolvePinnedInferenceRoute,
 } from "./providers/session-route";
 
-export type BrowserCloudProviderId = "openai" | "anthropic" | "xai" | "chutes" | "venice";
+export type BrowserCloudProviderId = "openai" | "anthropic" | "xai" | "chutes" | "venice" | "phala";
 export type BrowserFabricProviderId = string;
 
 export type BrowserInferenceConnection = Readonly<{
@@ -57,7 +57,12 @@ export type ActivatedInferenceRoute = Readonly<{
   models: readonly InferenceModelDescriptor[];
 }>;
 
-export type BrowserCloudCatalogTransport = InferenceTransport & Readonly<{
+type EndpointPreparation = Readonly<{
+  prepareEndpoint?(model: string, signal: AbortSignal): Promise<void>;
+  disposeChecks?(): void;
+}>;
+
+export type BrowserCloudCatalogTransport = InferenceTransport & EndpointPreparation & Readonly<{
   listModels(signal?: AbortSignal): Promise<readonly InferenceModelDescriptor[]>;
 }>;
 
@@ -101,7 +106,11 @@ export class BrowserInferenceFabric {
   readonly #catalogReaders = new Map<string, BrowserCloudCatalogTransport["listModels"]>();
   readonly #pendingChuteRoutes = new WeakMap<readonly InferenceModelDescriptor[], () => void>();
   readonly #refreshing = new Map<string, AbortController>();
-  readonly #encryptionEvidence = new Map<string, EncryptionEvidence>();
+  readonly #encryptionEvidence = new Map<string, {
+    evidence: EncryptionEvidence;
+    audit?: PhalaAuditCheck;
+    revoke?: AbortController;
+  }>();
   readonly #listeners = new Set<Listener>();
   readonly #reservedConnectionIds = new Set<string>();
   readonly #cloudTransportFactory: NonNullable<BrowserInferenceFabricOptions["cloudTransportFactory"]>;
@@ -131,7 +140,7 @@ export class BrowserInferenceFabric {
         provider: this.providers.require(connection.providerId).provider,
         models: this.models.forConnection(connection.id, connection.generation),
         ...(this.#encryptionEvidence.has(connection.id)
-          ? { lastEncryptionEvidence: this.#encryptionEvidence.get(connection.id) } : {}),
+          ? { lastEncryptionEvidence: this.#encryptionEvidence.get(connection.id)!.evidence } : {}),
       })
     ));
   }
@@ -262,11 +271,13 @@ export class BrowserInferenceFabric {
     let providerRegistration: Readonly<{ created: boolean; revision: number }> | undefined;
     try {
       /*
-       * Discovery borrows the proposed key from isolated page-memory catalogs.
+       * Discovery can borrow the proposed key from an isolated page-memory
+       * catalog; Phala's public directory does not require or check it.
        * The live provider, connection, and model authorities stay untouched
        * until the endpoint returns a valid non-empty model roster.
        */
       const stagedConnection = connect(stagingConnections);
+      const phala = provider.contentEncryption === "phala-ohttp-v3" ? {} : undefined;
       // The exact discovery result is the transaction key. A rejected or
       // cancelled refresh never replaces the routes behind a live model pin.
       const chuteCatalog: BrowserCloudTransportOptions["chuteCatalog"] = provider.contentEncryption === "chutes-e2ee-v1"
@@ -274,6 +285,7 @@ export class BrowserInferenceFabric {
         : undefined;
       const stagedTransport = this.#cloudTransportFactory(provider, {
         connectionId,
+        phala,
         gatewayTextOnly,
         chuteCatalog,
         connectionGeneration: stagedConnection.generation,
@@ -281,7 +293,8 @@ export class BrowserInferenceFabric {
       });
       const discovered = await stagedTransport.listModels(signal);
       if (discovered.length === 0) {
-        throw new Error(`${provider.label} returned no models to this credential.`);
+        throw new Error(provider.contentEncryption === "phala-ohttp-v3"
+          ? "Phala returned no TEE chat models." : `${provider.label} returned no models to this credential.`);
       }
       signal?.throwIfAborted();
       const checkedAt = this.#nowIso();
@@ -303,6 +316,7 @@ export class BrowserInferenceFabric {
       this.#pendingChuteRoutes.get(discovered)?.();
       const committedTransport = this.#cloudTransportFactory(provider, {
         connectionId,
+        phala,
         gatewayTextOnly,
         chuteCatalog,
         connectionGeneration: promotedGeneration,
@@ -310,9 +324,10 @@ export class BrowserInferenceFabric {
         maxOutputTokensForModel: (modelId) =>
           this.models.get(connectionId, promotedGeneration, modelId)?.maxOutputTokens,
         ...(provider.contentEncryption ? {
-          onEncryptionEvidence: (evidence: EncryptionEvidence) => {
+          onEncryptionEvidence: (evidence: EncryptionEvidence, audit?: PhalaAuditCheck) => {
             if (this.connections.get(connectionId)?.generation !== promotedGeneration) return;
-            this.#encryptionEvidence.set(connectionId, evidence);
+            this.#encryptionEvidence.get(connectionId)?.revoke?.abort();
+            this.#encryptionEvidence.set(connectionId, { evidence, audit });
             this.#emit();
           },
         } : {}),
@@ -731,6 +746,23 @@ export class BrowserInferenceFabric {
     });
   }
 
+  /** Explicit user choice only. Preparation is advisory; the turn is authoritative. */
+  prepareEndpoint(pin: SessionInferenceRoutePin): void {
+    if (pin.provider.id !== CHUTES_PROVIDER.id || this.resolve(pin).state !== "ready") return;
+    this.#transports.get(pin.connection.id)?.prepareEndpoint(pin.model.id);
+  }
+
+  /** Explicit only. The audit callback stays in this page, outside the evidence and journal. */
+  async auditPhala(connectionId: string, evidence: PhalaEvidence, signal: AbortSignal) {
+    const latest = this.#encryptionEvidence.get(connectionId);
+    if (!latest?.audit || latest.evidence !== evidence) throw new Error("The Phala reply changed.");
+    latest.revoke ??= new AbortController();
+    const operation = AbortSignal.any([signal, latest.revoke.signal, AbortSignal.timeout(60_000)]);
+    const result = await latest.audit(operation);
+    operation.throwIfAborted();
+    return result;
+  }
+
   disconnect(connectionId: string): boolean {
     if (!this.connections.get(connectionId)) return false;
     this.#releaseCatalog(connectionId);
@@ -804,6 +836,7 @@ export class BrowserInferenceFabric {
     this.#refreshing.get(connectionId)?.abort();
     this.#refreshing.delete(connectionId);
     this.#catalogReaders.delete(connectionId);
+    this.#encryptionEvidence.get(connectionId)?.revoke?.abort();
     this.#encryptionEvidence.delete(connectionId);
   }
 
@@ -843,7 +876,7 @@ export class BrowserInferenceFabric {
 }
 
 type AuthorityBoundTransportOptions = Readonly<{
-  delegate: InferenceTransport;
+  delegate: InferenceTransport & EndpointPreparation;
   providers: InferenceProviderCatalog;
   connections: InferenceConnectionRegistry;
   connectionId: string;
@@ -873,6 +906,12 @@ class AuthorityBoundInferenceTransport implements InferenceTransport {
 
   revoke(reason: unknown): void {
     if (!this.#revocation.signal.aborted) this.#revocation.abort(reason);
+    this.options.delegate.disposeChecks?.();
+  }
+
+  prepareEndpoint(model: string) {
+    void this.options.delegate.prepareEndpoint?.(model, this.#revocation.signal)
+      .catch(() => { /* Never turn a speculative check into a failed model selection. */ });
   }
 
   async *stream(

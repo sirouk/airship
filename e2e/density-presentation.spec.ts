@@ -54,9 +54,10 @@ test("minimal, balanced and instrumented re-render the same recorded turn", asyn
   await expect(balancedAnswer.locator(".reasoning-aside__body")).toBeHidden();
   await expect(balancedAnswer.locator(".message-capability-tier")).toHaveCount(1);
   await expect(balancedAnswer.locator(".message-part.part-footer")).toHaveCount(0);
-  const run = balancedAnswer.getByRole("button", { name: /^Run details\./u });
+  const run = balancedAnswer.getByRole("button", { name: /^Demo run details\./u });
   await expect(run).toBeVisible();
-  await expect(run).toHaveText(/^Run · airship-demo · [0-9a-f]{8}$/u);
+  await expect(run).toHaveText("Demo run details");
+  await expect(run).toHaveAttribute("aria-label", /Provider airship-demo\. Run urn:receipt:/u);
   if (testInfo.project.name === "mobile-chromium") {
     expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
     const runTarget = await run.boundingBox();
@@ -96,7 +97,7 @@ test("minimal, balanced and instrumented re-render the same recorded turn", asyn
   const instrumentedAnswer = page.locator(`[data-transcript-card][data-turn-id="${turnId!}"]`);
   await expect(instrumentedAnswer.locator(".message-part.part-footer")).toContainText(/Turn completed/u);
   await expect(instrumentedAnswer.locator(".reasoning-aside__body")).toBeHidden();
-  const instrumentedRun = instrumentedAnswer.getByRole("button", { name: /^Run details\./u });
+  const instrumentedRun = instrumentedAnswer.getByRole("button", { name: /^Demo run details\./u });
   await expect(instrumentedRun).toHaveAttribute("aria-label", runName!);
   await instrumentedRun.click();
   const instrumentedPanel = instrumentedAnswer.getByRole("group", { name: "Run details" });

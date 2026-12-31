@@ -231,15 +231,10 @@ export function MobileNavigation({
             role="dialog"
             aria-modal="true"
             aria-labelledby="airship-mobile-more-title"
-            aria-describedby="airship-mobile-more-description"
             tabIndex={-1}
           >
             <header class="mobile-sheet__header">
-              <div>
-                <span class="eyebrow">Navigate</span>
-                <h2 id="airship-mobile-more-title">More</h2>
-                <p id="airship-mobile-more-description">Additional Airship destinations and settings.</p>
-              </div>
+              <h2 id="airship-mobile-more-title">More</h2>
               <button class="mobile-sheet__close" type="button" onClick={closeMore}>Close</button>
             </header>
 
@@ -249,7 +244,7 @@ export function MobileNavigation({
               onClick={() => { onCloseMore(); onOpenCommandPalette(); }}
             >
               <span aria-hidden="true">⌘</span>
-              <span><strong>Command Center</strong><small>Search every route, recent session, and slash command</small></span>
+              <span><strong>Command Center</strong><small>Find chats, tools and commands</small></span>
               <span aria-hidden="true">→</span>
             </button>
 

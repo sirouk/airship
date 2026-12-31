@@ -724,7 +724,7 @@ const pyodidePayloads = new Map(PYODIDE_DISTRIBUTION_PINS.map((pin) => {
   it("classifies on-demand engines, providers and vaults without permitting HTML preloads", () => {
     const families = [
       [isOptionalAgentRuntimePath, ["inference-retry", "nodecode-browser", "tool-surface"]],
-      [isOptionalInferenceProviderPath, ["abortable", "chutes-e2ee", "venice-e2ee", "chatgpt-plan", "intel-tdx"]],
+      [isOptionalInferenceProviderPath, ["abortable", "chutes-e2ee", "provider-hash-utils", "phala-e2ee", "venice-e2ee", "chatgpt-plan", "intel-tdx"]],
       [isOptionalLocalDeviceVaultPath, ["vault-passkey", "passkey", "google-drive-workspace"]],
       [isDeferredCapabilityPackPath, ["voice", "profile-manager-view", "context-menu"]],
     ];

@@ -220,8 +220,11 @@ describe("notice lifetime", () => {
 });
 
 describe("file strip verdict", () => {
-  it("keeps the shipped words for the editable cases", () => {
-    expect(workbenchBufferState({ binary: false, truncated: false, dirty: false }).word).toBe("Saved");
+  it("describes edits without implying the loaded file was persisted", () => {
+    expect(workbenchBufferState({ binary: false, truncated: false, dirty: false })).toMatchObject({
+      word: "Unchanged",
+      detail: "No edits since the last read or write.",
+    });
     expect(workbenchBufferState({ binary: false, truncated: false, dirty: true }).word).toBe("Modified");
   });
 

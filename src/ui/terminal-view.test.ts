@@ -7,6 +7,7 @@ import { MemoryWorkspace } from "../workspace/memory";
 import {
   TERMINAL_CONTAINER_SCOPE_NOTICE,
   TERMINAL_GIT_BOUNDARY_NOTICE,
+  TERMINAL_JOB_CONTROL_NOTICE,
   TERMINAL_SETUP_STORAGE_KEY,
   inferredTerminalDurability,
   readTerminalSetupOpen,
@@ -457,7 +458,7 @@ describe("the terminal panel's directory chip on a tablet row", () => {
 describe("the terminal route on a short viewport", () => {
   const shortBlock = () => {
     const css = readFileSync(new URL("./terminal-view.css", import.meta.url), "utf8");
-    return css.slice(css.indexOf("@media(max-height:500px)"));
+    return css.slice(css.indexOf("@media(max-height:500px)")).split("\n}")[0]!;
   };
 
   /*
@@ -967,6 +968,11 @@ describe("one workspace, one identity, two spellings", () => {
     expect(TERMINAL_GIT_BOUNDARY_NOTICE).toContain("jsh has no git binary");
     expect(TERMINAL_GIT_BOUNDARY_NOTICE).toContain("BrowserGitClient");
     expect(source).toContain("{TERMINAL_GIT_BOUNDARY_NOTICE}");
+  });
+
+  it("distinguishes terminal tabs from background jobs without assuming a tab position", () => {
+    expect(TERMINAL_JOB_CONTROL_NOTICE).toContain("not background jobs");
+    expect(TERMINAL_JOB_CONTROL_NOTICE).not.toMatch(/above|below|left|right/u);
   });
 });
 

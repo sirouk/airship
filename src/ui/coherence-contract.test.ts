@@ -59,14 +59,14 @@ ${profileDomain}`).toContain(field);
     );
     expect(runDetails).toContain("<Popover");
     expect(runDetails).toContain('triggerClass="receipt-chip"');
-    expect(runDetails).toContain("Run details. Provider");
+    expect(runDetails).toContain("label={runDetailsLabel(receipt)}");
     expect(runDetails).toContain("receipt.receiptId");
     expect(runDetails).toContain("receipt.responseDigest");
     expect(runDetails).toContain("Authenticity not proven");
     expect(runDetails).not.toContain('role="note"');
     expect(runDetails).not.toContain("title={");
     expect(runDetails).toContain("Not a signed conversation");
-    expect(runDetails).toContain("receipt.endpointCheck?.gpuSignatures");
+    expect(runDetails).toContain("chutes?.gpuSignatures");
     expect(runDetails).not.toMatch(/conversation verified|attestation passed|proof of payment/iu);
   });
 

@@ -196,9 +196,9 @@ export function PreferencesDialog({ open, value, onChange, onClose, profileAppro
         {profileApproval ? <div class="profile-approval-preference">
           <div><span>Active profile approvals</span><strong>{approvalModeLabel(profileApproval.mode)}</strong></div>
           <button type="button" onClick={profileApproval.onManage}>Manage in Profiles</button>
-          <p>{approvalModeDescription(profileApproval.mode)} A saved change creates a new profile revision and takes effect in a new pinned conversation.</p>
+          <p>{approvalModeDescription(profileApproval.mode)} This default applies to new chats. Change the current chat in its composer.</p>
         </div> : <>
-          <PreferenceSelect label="Legacy session approvals" value={value.approvalMode} options={[["ask-first","Ask First · prompt before effects"],["auto-approve","Auto Approve · writes only; stronger effects ask"],["full-access","Full Access · no prompts, any HTTPS origin"]]} onChange={(next) => update("approvalMode", next as PreferenceOverrides["approvalMode"])} />
+          <PreferenceSelect label="Legacy session approvals" value={value.approvalMode} options={[["ask-first","Ask First"],["auto-approve","Auto Approve"],["full-access","Full Access"]]} onChange={(next) => update("approvalMode", next as PreferenceOverrides["approvalMode"])} />
           <p><strong>{approvalModeLabel(value.approvalMode)}.</strong> {approvalModeDescription(value.approvalMode)}</p>
         </>}
         <PreferenceSelect

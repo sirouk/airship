@@ -131,16 +131,19 @@ and ChatGPT Plan. The Local Device Vault row includes shared passkey and
 Drive workspace code. Voice, the profile
 editor and context menus load independently on demand. Each must appear
 once, count against deferred capabilities and stay out of HTML preloads.
-Moving the profile editor off startup allowed tighter entry and baseline
-JavaScript limits. Expanded NodeCode, workspace actions, endpoint checks
-and deferred controls use the minimum permitted Class 2 reserve wherever
-the previous ceiling no longer supplied it. Conversation actions, recovery
+The raw startup limits fell from 381 to 380 KiB for entry JavaScript
+and from 500 to 499 KiB for the baseline. Their gzip limits stayed at
+120 and 165 KiB respectively. Conversation actions, recovery
 controls and the mobile terminal added 8 KiB to the first-party and 12 KiB
 to the installed raw script ceilings to preserve both 32 KiB reserves.
-Deferred controls required 1 KiB more gzip allowance. Provider sign-in,
-agent identity and approval changes required only the minimum Class 2
-increases for the two script totals and the optional agent runtime.
-Startup limits did not change.
+Deferred controls required 1 KiB more gzip allowance. Chutes verification
+and the new Phala gateway and serving-receipt checks count against the
+optional provider budget and both script totals. The shared hash utility
+for Venice and Phala counts once. All three Class 2 ceilings use the
+largest raw and gzip readings from six builds plus one reserve each,
+rounded up to whole KiB. Both script totals retain 32 KiB of reserve
+per measure. The provider reserve is 32 KiB raw and 15% gzip.
+
 The shared browser model provider used by Voice and retrieval counts once
 against the agent tool bundle, including in builds without the optional model
 assets. Workspace's budget combines
@@ -152,12 +155,12 @@ These families must remain absent from the HTML's module preloads.
 
 | Class | Tier | Raw ceiling | Gzip ceiling |
 | --- | ---: | ---: | ---: |
-| HTML-referenced entry JavaScript | 1 | 381 KiB | 120 KiB |
-| Baseline JavaScript/workers, including pre-render chunks | 1 | 500 KiB | 165 KiB |
+| HTML-referenced entry JavaScript | 1 | 380 KiB | 120 KiB |
+| Baseline JavaScript/workers, including pre-render chunks | 1 | 499 KiB | 165 KiB |
 | Deferred advanced capability bundle | 2 | 292 KiB | 92 KiB |
-| First-party and other non-vendor JS/workers | 2 | 2280 KiB | 756 KiB |
+| First-party and other non-vendor JS/workers | 2 | 2438 KiB | 808 KiB |
 | Browser Git + Terminal vendor runtime aggregate | 2 | 749 KiB | 248 KiB |
-| Absolute installed JavaScript/worker backstop | 2 | 2972 KiB | 949 KiB |
+| Absolute installed JavaScript/worker backstop | 2 | 3129 KiB | 1001 KiB |
 | Service worker | 1 | 12 KiB | 5 KiB |
 | Companion install-hub script | 2 | 8 KiB | 6 KiB |
 | Optional execution broker | 2 | 6 KiB | 5 KiB |
@@ -203,7 +206,7 @@ These families must remain absent from the HTML's module preloads.
 | Optional approval dock | 2 | 17 KiB | 9 KiB |
 | Optional Terminal | 2 | 488 KiB | 145 KiB |
 | Optional semantic worker | 2 | 13 KiB | 8 KiB |
-| Optional inference/provider + Companion protocol packs | 2 | 295 KiB | 96 KiB |
+| Optional inference/provider + Companion protocol packs | 2 | 445 KiB | 154 KiB |
 | Optional prime runtime pack | 2 | 290 KiB | 86 KiB |
 | Optional Companion observation | 2 | 7 KiB | 6 KiB |
 | Optional Local Device Vault | 2 | 99 KiB | 31 KiB |

@@ -345,7 +345,7 @@ describe("provider connection component contract", () => {
   it("keeps a failed return check beside and associated with its continuation control", () => {
     expect(source).toContain('reconnects ? "connection" : "surface"');
     expect(source).toContain('error?.placement === "connection"');
-    expect(source).toContain('aria-describedby={activationError ? activationErrorId : undefined}');
+    expect(source).toContain('aria-describedby={activationError ? activationErrorId : checksOnActivation ? checkNoticeId : undefined}');
     expect(source).toContain('class="provider-fabric__error provider-connection__activation-error" role="alert"');
     expect(source).toContain('error?.placement === "surface"');
   });

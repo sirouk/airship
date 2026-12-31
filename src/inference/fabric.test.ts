@@ -121,6 +121,40 @@ describe("browser inference fabric transactions", () => {
     },
   );
 
+  it("prepares only a committed Chutes choice, never sends a prompt, and revokes pending work", async () => {
+    const paths: string[] = [];
+    let announce!: (signal: AbortSignal) => void;
+    const started = new Promise<AbortSignal>(resolve => { announce = resolve; });
+    const fabric = new BrowserInferenceFabric({
+      cloudTransportFactory: (provider, options) => new OpenAiCompatibleBrowserTransport(provider, {
+        ...options,
+        fetch: async (url, init) => {
+          const path = new URL(String(url)).pathname;
+          paths.push(path);
+          if (path === "/v1/models") return Response.json({ data: [{ id: "model", chute_id: "deployment" }] });
+          const signal = init!.signal!;
+          announce(signal);
+          return new Promise<Response>((_, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          });
+        },
+      }),
+    });
+    const { connection } = await fabric.connectCloud(cloudInput("chutes", "test-secret"));
+    const { pin } = await fabric.activate(connection.id, "model");
+    fabric.preflight(pin);
+    expect(paths).toEqual(["/v1/models"]);
+    fabric.prepareEndpoint(pin);
+    fabric.prepareEndpoint(pin);
+    const signal = await started;
+    expect(signal.aborted).toBe(false);
+    expect(fabric.list()[0]?.lastEncryptionEvidence).toBeUndefined();
+    fabric.disconnect(connection.id);
+    expect(signal.aborted).toBe(true);
+    fabric.prepareEndpoint(pin);
+    expect(paths).toEqual(["/v1/models", "/e2e/instances/deployment"]);
+  });
+
   it("promotes Chutes routes without another model lookup and replaces only valid refreshes", async () => {
     const paths: string[] = [];
     const id = "org/tee-model";

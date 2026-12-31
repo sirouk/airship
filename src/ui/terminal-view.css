@@ -333,7 +333,13 @@
   .terminal-route__setup[open]>summary>small{white-space:normal}
   .terminal-assurance{flex-wrap:wrap;gap:6px}
   .terminal-assurance>span{flex:0 1 auto;min-height:26px;padding:2px 8px;border:1px solid var(--line);border-radius:999px;white-space:normal}
-  .terminal-panel{grid-template-rows:auto minmax(9rem,1fr) auto}
+  /* The touch key strip adds a fourth row. Keep the toolbar and metadata
+     at their actual wrapped heights, and let the route scroll as one unit. */
+  .terminal-route:not(.terminal-route--dock) .terminal-panel {
+    grid-template-rows: max-content minmax(9rem,1fr) max-content;
+    grid-auto-rows: max-content;
+    min-block-size: min-content;
+  }
   /* The controls stop being the thing that gets clipped. Measured on a 390px
      screen the action group collapsed to 110px for four 44px controls:
      "Restart" sat at 352..396 and "Close terminal tab" at 400..444 — ending a
@@ -835,6 +841,19 @@
   .terminal-route:not(.terminal-route--dock){grid-template-rows:auto auto auto minmax(16rem,1fr) auto;gap:4px;height:100%;min-height:0;overflow:auto}
   .terminal-route:not(.terminal-route--dock)>.terminal-route__header{margin-bottom:0}
   .terminal-emulator{padding:6px}
+}
+
+@media (max-width: 760px) {
+  .terminal-route:not(.terminal-route--dock) {
+    grid-template-rows: auto auto auto minmax(min-content, 1fr) auto;
+  }
+}
+@media (min-width: 560px) and (max-width: 760px) {
+  .terminal-route:not(.terminal-route--dock) .terminal-panel__bar > div:last-child {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
 }
 
 /* A mask is a paint the high-contrast user asked us not to make. Same escape

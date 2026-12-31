@@ -13,6 +13,7 @@ import {
   CHUTES_PROVIDER,
   OFFICIAL_CLOUD_PROVIDERS,
   OPENAI_PROVIDER,
+  PHALA_PROVIDER,
   VENICE_PROVIDER,
   XAI_PROVIDER,
 } from "./official-providers";
@@ -62,9 +63,25 @@ describe("provider-neutral inference catalog", () => {
     expect(OFFICIAL_CLOUD_PROVIDERS.flatMap((provider) =>
       provider.authMethods.flatMap((method) => method.kind === "api-key" ? [method.warning] : [])
     )).toEqual(Array.from(
-      { length: 5 },
+      { length: 6 },
       () => "This screen uses a browser-direct API key. It remains in this tab and is sent to the configured provider endpoint.",
     ));
+  });
+
+  it("reserves the Phala host for its encrypted preset, including public discovery", () => {
+    expect(new InferenceProviderCatalog([PHALA_PROVIDER]).require("phala").provider.contentEncryption)
+      .toBe("phala-ohttp-v3");
+    for (const update of [
+      { contentEncryption: undefined },
+      { id: "alias", contentEncryption: undefined },
+      { baseUrl: "https://other.example/" },
+      { modelsUrl: "https://other.example/models" },
+      { ...OPENAI_PROVIDER, modelsUrl: "https://inference.phala.com/v1/models" },
+      { ...OPENAI_PROVIDER, baseUrl: "https://inference.phala.com./v1/" },
+    ]) {
+      expect(() => new InferenceProviderCatalog([{ ...PHALA_PROVIDER, ...update }]))
+        .toThrow("exact encrypted provider contract");
+    }
   });
 
   it("refuses an unencrypted or retargeted Venice descriptor", () => {

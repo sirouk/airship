@@ -54,12 +54,13 @@ async function sendOneTurn(page: import("@playwright/test").Page, prompt: string
    */
   const run = latestRunDetails(page);
   await expect(run).toBeVisible({ timeout: 40_000 });
-  await expect(run).toHaveText(/^Run · .+ · [0-9a-f]{8}$/u);
+  await expect(run).toHaveText("Demo run details");
+  await expect(run).toHaveAttribute("aria-label", /Provider airship-demo\. Run urn:receipt:/u);
 }
 
 function latestRunDetails(page: import("@playwright/test").Page) {
   return page.locator('[data-transcript-card][data-message-role="assistant"]').last()
-    .getByRole("button", { name: /^Run details\./u });
+    .getByRole("button", { name: /^Demo run details\./u });
 }
 
 function latestRunDetailsPanel(page: import("@playwright/test").Page) {
@@ -209,7 +210,7 @@ test.describe("a person whose Vault held the conversation", () => {
     expect(answer.length).toBeGreaterThan(0);
     const title = (await page.locator(".session-bar__title").innerText()).trim();
     const runName = await latestRunDetails(page).getAttribute("aria-label");
-    expect(runName).toMatch(/^Run details\. Provider .+\. Run urn:receipt:/u);
+    expect(runName).toMatch(/^Demo run details\. Provider airship-demo\. Run urn:receipt:/u);
     await latestRunDetails(page).click();
     const runPanel = latestRunDetailsPanel(page);
     await expect(runPanel.locator('[data-field="origin"]')).toContainText("Local run record");

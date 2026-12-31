@@ -16,6 +16,7 @@ const STOCK_CLOUD_PROVIDERS = Object.freeze([
   ["xai", "xAI"],
   ["chutes", "Chutes"],
   ["venice", "Venice E2EE"],
+  ["phala", "Phala"],
 ] as const);
 
 test.beforeEach(async ({ page }) => {
@@ -36,7 +37,7 @@ function customProviderForm(page: Page) {
   return page.locator("form.provider-setup-card--custom");
 }
 
-test("Providers exposes five API-key presets and a separate local ChatGPT plan option", async ({ page }) => {
+test("Providers exposes six API-key presets and a separate local ChatGPT plan option", async ({ page }) => {
   await openProviders(page);
 
   const main = page.getByRole("main");
@@ -46,7 +47,7 @@ test("Providers exposes five API-key presets and a separate local ChatGPT plan o
 
   const localPlan = new URL(page.url()).origin === "http://127.0.0.1:4173";
   await expect(main.getByRole("button", { name: "Continue with ChatGPT" })).toHaveCount(localPlan ? 1 : 0);
-  await expect(page.locator(".provider-fabric__cloud-grid > .provider-setup-card")).toHaveCount(5);
+  await expect(page.locator(".provider-fabric__cloud-grid > .provider-setup-card")).toHaveCount(STOCK_CLOUD_PROVIDERS.length);
   for (const [id, label] of STOCK_CLOUD_PROVIDERS) {
     const card = page.locator(`#provider-setup-${id}`);
     await expect(card.getByRole("heading", { name: label, level: 4, exact: true })).toBeVisible();
@@ -57,12 +58,89 @@ test("Providers exposes five API-key presets and a separate local ChatGPT plan o
     await expect(card.getByText("API key · page memory", { exact: true })).toBeVisible();
   }
 
+  const phala = page.locator("#provider-setup-phala");
+  await expect(phala.getByText(/Phala recommends server-side keys.*own key.*build you trust/u)).toBeVisible();
+  await expect(phala.getByText(/Intel TDX gateway release, not the upstream model, GPU or NVLink/u)).toBeVisible();
+  await phala.locator("summary").click();
+  await expect(phala.getByText(/catalog is public.*OHTTP v3.*No plaintext fallback/u)).toBeVisible();
   await expect(customProviderForm(page)).toBeHidden();
   await page.locator(".provider-custom-disclosure > summary").click();
   await expect(customProviderForm(page).getByRole("heading", {
     name: "OpenAI-compatible endpoint",
     level: 4,
   })).toBeVisible();
+});
+
+test("Phala keeps optional serving claims separate from gateway verification", async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 500 });
+  // Replace only the encrypted channel. Keep the real fabric, transport, run record and UI.
+  await page.route("https://inference.phala.com/**", route => route.abort());
+  await page.route(/\/(?:src\/inference\/providers\/phala-e2ee\.ts|assets\/phala-e2ee-[\w-]+\.js)(?:\?.*)?$/u,
+    route => route.fulfill({ contentType: "application/javascript", body: `
+      export function createPhalaChannel() {
+        const model = "test/tee";
+        let checks = 0;
+        return {
+          async fetch(url, init) {
+            if (init.method === "GET") return Response.json({ data: [
+              { id: model, is_tee: true, supported_endpoints: ["/v1/chat/completions"] }
+            ] });
+            const frame = { choices: [{ delta: { content: "Synthetic reply" }, finish_reason: "stop" }] };
+            return new Response("data: " + JSON.stringify(frame) + "\\n\\ndata: [DONE]\\n\\n",
+              { headers: { "content-type": "text/event-stream" } });
+          },
+          evidence(response, model, decryptedChunks) {
+            return { model, checkedAt: new Date().toISOString(), decryptedChunks,
+              mrTd: "1".repeat(96), composeHash: "2".repeat(64) };
+          },
+          async audit() {
+            if (++checks === 1) return { gpuArch: "BLACKWELL", gpuCount: 8, switchCount: 0,
+              acceleratorStatus: "asserted", acceleratorSource: "provider_asserted", upstreamRequestDiffers: true };
+            if (checks === 2) return { acceleratorStatus: "refuted", acceleratorSource: "verifier_derived" };
+            if (checks === 3) return { acceleratorStatus: "unknown" };
+            throw new Error("private diagnostic");
+          }
+        };
+      }` }));
+  await openProviders(page);
+  const form = page.locator("#provider-setup-phala");
+  await form.getByLabel(/Phala API key/u).fill("test-only");
+  await form.getByRole("checkbox").check();
+  await form.getByRole("button", { name: "Connect Phala" }).click();
+  const connection = page.getByRole("article", { name: "Phala", exact: true });
+  const check = connection.getByRole("button", { name: "Check serving receipt" });
+  await expect(connection).toContainText("Catalog only");
+  await expect(connection).toContainText("First message checks access");
+  await connection.getByText("Public catalog · no encrypted reply yet").click();
+  await expect(check).toHaveCount(0);
+  await connection.getByRole("button", { name: "Phala model for a new pinned conversation" }).click();
+  await page.getByRole("option", { name: "test/tee", exact: true }).click();
+  await connection.getByRole("button", { name: "Use in new conversation" }).click();
+  await page.getByRole("combobox", { name: "Message Airship" }).fill("Synthetic request");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect(page.getByRole("button", { name: /^Intel TDX gateway\. Provider phala/u })).toBeVisible();
+  await page.evaluate(() => { window.location.hash = "#connection"; });
+  await connection.getByText("Last reply · TDX gateway details").click();
+  const status = connection.locator("details [role=status]");
+  await expect(status).toBeEmpty();
+  await check.click();
+  await expect(status).toContainText("Phala reports:");
+  await expect(status).toContainText("BLACKWELL");
+  await expect(status.locator("dl div", { hasText: "NVSwitches" }).locator("dd")).toHaveText("0");
+  await expect(status).toContainText("Reported complete");
+  await expect(status).toContainText("Provider assertion");
+  await expect(status).toContainText("Gateway forwarded a different request body");
+  await expect(status).toContainText("does not independently verify GPUs or NVLink");
+  expect(await connection.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  await check.click();
+  await expect(status).toContainText("Reported incomplete");
+  await expect(status).toContainText("Verifier assessment");
+  await expect(status).not.toContainText("BLACKWELL");
+  await check.click();
+  await expect(status).toContainText("Unconfirmed");
+  await check.click();
+  await expect(status).toHaveText("Serving receipt not verified. Encrypted reply unchanged.");
+  await expect(connection).not.toContainText("private diagnostic");
 });
 
 test("a local callback clears its query and returns only to the waiting page", async ({ page, context, baseURL }) => {

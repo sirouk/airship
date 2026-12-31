@@ -481,11 +481,11 @@ export function VaultView({
               : localDevice
               ? localDeviceStatus
                 ? "To restore elsewhere, keep both the encrypted backup and your recovery key."
-                : "Save one recovery key, then confirm. Cancelling changes nothing."
+                : "Your recovery key reopens this Vault. If it’s cleared, you also need an encrypted backup."
               : driveSetup
               ? "Google sign-in finds your folder. Your key unlocks it."
               : ephemeral
-                ? <>No cloud or device Vault is attached. {usage?.notes?.[0] ?? "Closing or reloading clears this workspace."}</>
+                ? "No cloud or device Vault is attached. Closing or reloading clears this workspace."
               : runtimeAdopted
               ? adoptedDrive
                 ? "Files and chats save to Drive. Cross-device sync is not evaluated by this probe."

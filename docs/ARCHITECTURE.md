@@ -48,12 +48,19 @@ catalogs, and transport adapters. It supports:
 - OpenAI
 - Anthropic
 - xAI
-- Chutes as an ordinary OpenAI-compatible provider
+- Chutes and Venice through their encrypted-only presets
+- Phala via OHTTP v3 to a verified Intel TDX gateway
 - custom OpenAI-compatible endpoints
 - local Ollama and LM Studio providers
 
 The fabric records the provider, connection generation, selected model, and
 transport boundary used for each turn.
+
+Phala’s public model catalog needs no key. The first inference request sends
+the key inside the encrypted request to a pinned gateway release. That check
+does not cover upstream execution. A separate, user-initiated serving receipt
+check is scoped to the connection’s latest encrypted reply. It reports the
+linked session’s accelerator claims without adding them to the turn journal.
 
 ### Storage and vault
 

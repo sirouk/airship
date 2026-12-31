@@ -45,9 +45,10 @@ async function sendOneTurn(page: Page, prompt: string): Promise<void> {
   // not when the composer clears or the first token lands. The raw completion
   // footer is instrumented-only; Balanced exposes this neutral trace row.
   const answer = page.locator('[data-transcript-card][data-message-role="assistant"]').last();
-  const run = answer.getByRole("button", { name: /^Run details\./u });
+  const run = answer.getByRole("button", { name: /^Demo run details\./u });
   await expect(run).toBeVisible({ timeout: 40_000 });
-  await expect(run).toHaveText(/^Run · .+ · [0-9a-f]{8}$/u);
+  await expect(run).toHaveText("Demo run details");
+  await expect(run).toHaveAttribute("aria-label", /Provider airship-demo\. Run urn:receipt:/u);
 }
 
 /**

@@ -8,7 +8,7 @@ import { airshipPyodideAssets } from "./scripts/pyodide-assets";
 import { airshipSemanticPackAssets, readVerifiedSemanticPack } from "./scripts/semantic-pack-assets";
 import speechManifest from "./src/indexing/speech-artifact-manifest.json";
 
-const DEFERRED_HTML_PRELOAD = /(?:^|\/)(?:prime|prime-runtime|prime-kernel|prime-harness|prime-subagents|prime-tools|prime-ai|prime-agent|transport-adapter|deferred-capabilities|load-deferred-capabilities|execution-runtime-pack|execution-engine|runtime-registry|execution-tools|wasi-preview1-worker|node-webcontainer-pack|dist|index|agent|multimodal|context-policy|tool-bundle|client-context-runtime|context-selection|repository-admission|editor-view|workspace-binding|content-codec|sources-view|source-selection|workspace-adapter|sessions-route|session-manifest|session-pins|session-fork|fork-context|capabilities-view|browser-runtime|memory-view|skills-manager-view|skill-editor|kind-visual|client|request-state|terminal-view|terminal-dock-state|semantic\.worker|fabric|openai|provider-connections-view|providers|session-route|inference-bridge-pack|extension-bridge|local-device-vault-setup|local-device-keyring|encrypted-envelope|local-lab|local-folder|local-folder-panel|work-bundle)-[A-Za-z0-9_-]+\.(?:js|css)$/u;
+const DEFERRED_HTML_PRELOAD = /(?:^|\/)(?:prime|prime-runtime|prime-kernel|prime-harness|prime-subagents|prime-tools|prime-ai|prime-agent|transport-adapter|deferred-capabilities|load-deferred-capabilities|execution-runtime-pack|execution-engine|runtime-registry|execution-tools|wasi-preview1-worker|node-webcontainer-pack|dist|index|agent|multimodal|context-policy|tool-bundle|client-context-runtime|context-selection|repository-admission|editor-view|workspace-binding|content-codec|sources-view|source-selection|workspace-adapter|sessions-route|session-manifest|session-pins|session-fork|fork-context|capabilities-view|browser-runtime|memory-view|skills-manager-view|skill-editor|kind-visual|client|request-state|terminal-view|terminal-dock-state|semantic\.worker|fabric|phala-e2ee|provider-hash-utils|openai|provider-connections-view|providers|session-route|inference-bridge-pack|extension-bridge|local-device-vault-setup|local-device-keyring|encrypted-envelope|local-lab|local-folder|local-folder-panel|work-bundle)-[A-Za-z0-9_-]+\.(?:js|css)$/u;
 /**
  * Vite may otherwise promote dependencies of dynamic imports into index.html.
  * Preserve its just-in-time JS-host preloads, but keep optional Airship packs
@@ -511,6 +511,11 @@ export default defineConfig({
           // A shared shell chunk has no facade module, so ownership is decided
           // by every module it carries rather than by its entry alone.
           const modules = chunk.moduleIds ?? [];
+          // Shared only by Phala and Venice. A bare "utils" stem cannot
+          // establish which feature owns the bytes.
+          if (modules.length === 1 && modules[0]!.endsWith("/node_modules/@noble/hashes/utils.js")) {
+            return "assets/provider-hash-utils-[hash].js";
+          }
           const ownedByShell = modules.length > 0
             && modules.every((id) => id.includes("/execution/shell/"));
           if (ownedByShell) return "assets/airship-shell-pack-[hash].js";

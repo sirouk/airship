@@ -222,8 +222,9 @@ describe("platform shell contracts", () => {
     // Auto Approve is a deterministic middle tier, not a circular model
     // authorization or a hidden paid inference.
     const autoApprove = approvalModeDescription("auto-approve");
-    expect(autoApprove).toContain("write effects run automatically");
-    expect(autoApprove).toContain("Execute, network, and identity effects still ask");
+    expect(autoApprove).toMatch(/edit a workspace file without asking/i);
+    expect(autoApprove).toMatch(/device folder.*running code.*network.*account actions need your approval/i);
+    expect(fullAccess).toMatch(/device folder writes still need approval/i);
     expect(autoApprove).toContain("no separate inference request");
     expect(autoApprove).not.toContain("active provider");
   });
@@ -697,14 +698,11 @@ describe("modal focus and key ownership", () => {
     expect(dialog()).toContain('if (event.key === "Escape") { if (!event.defaultPrevented) onClose(); }');
   });
 
-  it("names Full Access by what it actually permits, not by a sandbox it does not have", () => {
-    // The option claimed a "bounded browser sandbox" while the mode's own
-    // description states network and identity effects may contact any HTTPS
-    // origin. The one-line summary cannot borrow a confinement the full
-    // sentence disclaims.
+  it("uses only mode names in the legacy picker, with the scoped description below", () => {
     const source = dialog();
-    expect(source).toContain('"full-access","Full Access · no prompts, any HTTPS origin"');
-    expect(source).not.toContain("bounded browser sandbox");
+    expect(source).toContain('[["ask-first","Ask First"],["auto-approve","Auto Approve"],["full-access","Full Access"]]');
+    expect(source).toContain("{approvalModeDescription(value.approvalMode)}");
+    expect(source).not.toMatch(/bounded browser sandbox|no prompts|writes only/iu);
   });
 });
 

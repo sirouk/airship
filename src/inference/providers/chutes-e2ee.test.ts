@@ -31,9 +31,13 @@ const request: InferenceRequest = {
 
 function endpoint(mode: string, options: {
   hosts?: string[];
+  models?: string[];
   keys?: ReturnType<typeof ml_kem768.keygen>;
   connections?: InferenceConnectionRegistry;
-  beforeReport?: (number: number) => Promise<void>;
+  beforeDirectory?: (number: number) => Promise<void>;
+  beforeReport?: (number: number, signal: AbortSignal) => Promise<void>;
+  beforeRenewal?: () => Promise<void>;
+  beforeResponse?: (number: number) => Promise<void>;
 } = {}) {
   const keys = options.keys ?? ml_kem768.keygen();
   const key = Buffer.from(keys.publicKey).toString("base64");
@@ -52,6 +56,7 @@ function endpoint(mode: string, options: {
     fetch: async (url, init) => {
       const { pathname, searchParams } = new URL(String(url));
       routes.push(pathname);
+      if (pathname.endsWith("/evidence")) expect(searchParams.get("include_amd")).toBe("false");
       if (mode === "retry-setup" && pathname === "/e2e/instances/demo" && routes.length === 2) {
         throw new TypeError("Lost the connection before requesting an instance.");
       }
@@ -59,28 +64,47 @@ function endpoint(mode: string, options: {
       if (options.connections && !pathname.startsWith("/chutes/") && !pathname.startsWith("/servers/")) {
         expect(headers.get("authorization")).toBe("Bearer synthetic-oauth-grant");
       }
-      if (pathname === "/v1/models") return Response.json({ data: [{ id: request.model, chute_id: "demo" }] });
+      if (pathname === "/v1/models") return Response.json({ data: [
+        { id: request.model, chute_id: "demo" },
+        ...(options.models ?? []).map(id => ({ id, chute_id: id })),
+      ] });
+      if (options.models?.some(id => pathname === "/e2e/instances/" + id)) {
+        return Response.json({ nonce_expires_at: Math.floor(Date.now() / 1000) + 60,
+          instances: [{ instance_id: pathname.split("/")[3], config_id: "config", version: "version",
+            e2e_pubkey: key, nonces: ["background"] }] });
+      }
+      if (options.models?.some(id => pathname === "/chutes/" + id)) return Response.json({});
       const privateMeta = pathname === "/chutes/demo" && mode === "private" && routes.filter((route) => route === pathname).length === 2;
       expect(headers.has("authorization")).toBe(privateMeta || (!pathname.startsWith("/chutes/") && pathname !== "/servers/tdx/measurements"));
       if (pathname === "/e2e/instances/demo") {
         if (mode === "discovery-unreachable") throw new TypeError("private-network-diagnostic");
         if (mode === "limit-discovery") return new Response(null, { status: 429 });
         const next = ++directoryReads > 1;
+        if (directoryReads === 3 && options.beforeRenewal) await options.beforeRenewal();
         const renewal = routes.filter((path) => path === pathname).length === 2 && mode.startsWith("slow");
-        const ttl = mode === "expired" ? -1 : mode.startsWith("slow") && (!renewal || mode === "slow-again") ? 3 : 60;
-        return Response.json({
+        const short = mode.startsWith("slow") && (!renewal || mode === "slow-again")
+          || (["stale-renewal", "public-converge-renew"].includes(mode) && directoryReads === 2);
+        const ttl = mode === "expired" ? -1 : short ? 3 : 60;
+        const directory = Response.json({
           nonce_expires_at: mode === "no-expiry" ? undefined : Math.floor(Date.now() / 1000) + ttl,
-          instances: [...(mode === "public-partial" || mode === "public-contradiction" || mode === "public-rotated"
+          instances: [...(["public-partial", "public-contradiction", "public-rotated", "public-omitted", "public-excluded",
+            "public-conflict", "public-conflict-included", "public-invalid-first", "public-excluded-overlap", "ambiguous-lease"].includes(mode)
+            || (!next && mode.startsWith("public-converge"))
             || (next && mode.startsWith("public-warm")))
-            ? [{ instance_id: "other", config_id: "config", version: "version", e2e_pubkey: key, nonces: ["other"] }] : [], {
+            ? [{ instance_id: mode === "ambiguous-lease" ? "instance" : "other",
+              config_id: "config", version: "version", e2e_pubkey: key, nonces: ["other"] }] : [], {
             instance_id: next && (mode === "slow-instance" || mode === "rotate-instance") ? "different" : host(),
             config_id: mode === "public-rotated" || (next && (mode === "slow-config" || mode === "rotate-config")) ? "changed" : "config",
             version: (next && (mode === "slow-version" || mode === "rotate-version"))
-              || (mode === "rollback-version" && directoryReads === 2) ? "changed" : "version",
+              || (mode === "rollback-version" && directoryReads === 2)
+              || (mode === "public-converge-renew" && directoryReads >= 4)
+              || (mode === "rotate-during-refresh" && directoryReads === 3) ? "changed" : "version",
             e2e_pubkey: next && (mode === "slow-key" || mode === "rotate-key") ? "different" : key,
             nonces: [next && mode !== "slow-repeat" ? "fresh" + directoryReads : "nonce"],
           }],
         });
+        await options.beforeDirectory?.(directoryReads);
+        return directory;
       }
       if (pathname === "/chutes/demo" && mode === "private" && !privateMeta) return new Response(null, { status: 404 });
       if (pathname === "/chutes/demo") return Response.json({
@@ -96,6 +120,7 @@ function endpoint(mode: string, options: {
         return Response.json(mode === "ambiguous" ? [row, { ...row, version: "1.5.0" }] : [row]);
       }
       if (pathname.startsWith("/instances/") && (mode.startsWith("public") || mode === "private-refusal")) {
+        if (mode.startsWith("public-conflict")) return new Response(null, { status: 409 });
         return new Response(null, { status: mode === "public-forbidden" ? 403 : 401 });
       }
       if (pathname === "/instances/other/evidence" || pathname === "/instances/different/evidence") {
@@ -105,8 +130,10 @@ function endpoint(mode: string, options: {
         if (mode === "public-interrupted") return new Response("not for display", { status: 502 });
         const instance = pathname.startsWith("/instances/") ? pathname.split("/")[2] : host();
         reports++;
-        await options.beforeReport?.(reports);
-        if ((mode === "public-wait" && reports === 1) || mode === "public-limit") {
+        await options.beforeReport?.(reports, init!.signal!);
+        if (mode === "public-refresh-unavailable" && reports === 2) return new Response(null, { status: 502 });
+        if ((mode === "public-wait" && reports === 1) || (mode === "public-early-limit" && reports === 2)
+          || mode === "public-limit") {
           return new Response(null, { status: 429, headers: { "retry-after": "43" } });
         }
         if (mode === "public-hidden" && reports === 1) return new Response(null, { status: 429 });
@@ -124,7 +151,7 @@ function endpoint(mode: string, options: {
           sha(workload.chute_id), sha(workload.config_id), sha(gpuText), sha("[]"),
         ]));
         if (mode !== "stale" && mode !== "public-stale" && !(mode === "public-warm-stale" && reports > 1)
-          && !(mode === "stale-second" && reports === 2)) quote.set(digest, 568);
+          && !((mode === "stale-second" || mode === "stale-renewal") && reports === 2)) quote.set(digest, 568);
         if (mode !== "wrong-cert") quote.set(sha(spki), 600);
         if (mode === "debug") quote[168] = 1;
         if (mode === "unknown") quote[184] = 1;
@@ -141,12 +168,21 @@ function endpoint(mode: string, options: {
         };
         if (pathname.startsWith("/instances/")) return Response.json(report);
         if (mode === "public-malformed") return Response.json(report);
+        if (mode === "public-omitted" || mode.startsWith("public-converge")) return Response.json({ evidence: [report], failed_instance_ids: [] });
+        if (mode === "public-conflict-included") return Response.json({
+          evidence: [{ ...report, instance_id: "other" }, report], failed_instance_ids: [],
+        });
+        if (["public-excluded", "public-excluded-overlap", "public-conflict"].includes(mode)) {
+          return Response.json({ evidence: [report], excluded_instance_ids: mode === "public-excluded-overlap"
+            ? ["instance"] : ["other"] });
+        }
         if (mode === "public-partial" || mode === "public-rotated" || mode === "public-contradiction") {
           return Response.json({ evidence: [report], failed_instance_ids: mode === "public-contradiction"
             ? ["other", "instance"] : ["other"] });
         }
         return Response.json({ evidence: [{ instance_id: "other" },
-          ...mode === "public-missing" ? [] : mode === "public-duplicate" ? [report, report] : [report]] });
+          ...mode === "public-missing" || (mode === "public-missing-once" && reports === 1)
+            ? [] : mode === "public-duplicate" ? [report, report] : [report]] });
       }
       expect(pathname).toBe("/e2e/invoke");
       if (mode === "limit-invoke") return new Response(null, { status: 429 });
@@ -181,6 +217,7 @@ function endpoint(mode: string, options: {
         : (mode === "partial" ? "" : last) + (["outer-only", "missing-done"].includes(mode) ? "" : finish);
       const rest = mode === "repeated" ? first : encrypt(delta.slice(-3) + inner);
       const outer = ["inner-only", "missing-done"].includes(mode) ? "" : finish;
+      await options.beforeResponse?.(sent.length);
       return new Response(start + first + rest + outer, { headers: { "content-type": "text/event-stream" } });
     },
   });
@@ -189,10 +226,202 @@ function endpoint(mode: string, options: {
     for await (const event of resilient.stream(request, signal, setup)) events.push(event);
     return events;
   }
-  return { routes, read, events, evidence, sent, setup };
+  return { routes, read, events, evidence, sent, setup, transport };
+}
+
+function gate() {
+  let open!: () => void;
+  const wait = new Promise<void>(resolve => { open = resolve; });
+  return { wait, open };
 }
 
 describe("Chutes WebAssembly transport", () => {
+  it("admits a verified send when all 16 slots are occupied by background checks", async () => {
+    const models = Array.from({ length: 16 }, (_, n) => "background-" + n);
+    const held = gate();
+    const background: AbortSignal[] = [];
+    const { transport, read, sent, evidence, routes } = endpoint("valid", {
+      models,
+      beforeReport: async (n, signal) => {
+        if (n <= models.length) { background.push(signal); await held.wait; }
+      },
+    });
+    await transport.listModels();
+    const hints = Promise.allSettled(models.map(model => transport.prepareEndpoint(model, new AbortController().signal)));
+    try {
+      await vi.waitFor(() => expect(background).toHaveLength(16));
+      await read();
+      expect(background.filter(s => !s.aborted)).toHaveLength(15);
+      expect(routes.filter(path => path === "/instances/instance/evidence")).toHaveLength(1);
+      expect(evidence.mock.calls[0]![0]).toMatchObject({ verification: "fresh" });
+      expect(sent).toEqual(["nonce"]);
+    } finally {
+      transport.disposeChecks();
+      held.open();
+      await hints;
+    }
+  });
+  it("evicts an unjoined refresh, never the one a sender needs at expiry", async () => {
+    const hosts = Array.from({ length: 16 }, (_, n) => "host-" + n);
+    const held = gate();
+    const refreshing: AbortSignal[] = [];
+    const { read, sent, setup, evidence } = endpoint("valid", {
+      hosts: [...hosts, ...hosts, hosts[0]!, "new"],
+      beforeReport: async (n, signal) => {
+        if (n > 16 && n <= 32) { refreshing.push(signal); await held.wait; }
+      },
+    });
+    vi.useFakeTimers();
+    try {
+      for (const _ of hosts) await read();
+      await vi.advanceTimersByTimeAsync(90_000);
+      for (const _ of hosts) await read();
+      expect(refreshing).toHaveLength(16);
+      await vi.advanceTimersByTimeAsync(30_000);
+      const joined = read();
+      await vi.waitFor(() => expect(setup).toHaveBeenCalledWith("Waiting for endpoint verification"));
+      await read();
+      expect(sent.at(-1)).toBe("fresh34");
+      expect(refreshing[0]!.aborted).toBe(false);
+      expect(refreshing.filter(signal => signal.aborted)).toHaveLength(1);
+      held.open();
+      await joined;
+      expect(sent.at(-1)).toBe("fresh33");
+      expect(evidence.mock.calls.at(-1)![0]).toMatchObject({ instanceId: hosts[0], verification: "shared" });
+    } finally { held.open(); vi.useRealTimers(); }
+  });
+  it("can cancel a queued send without aborting any of 16 required checks", async () => {
+    const hosts = Array.from({ length: 17 }, (_, n) => "host-" + n);
+    const held = gate();
+    const pending: AbortSignal[] = [];
+    const { transport, read, setup, sent } = endpoint("valid", {
+      hosts, beforeReport: async (_, signal) => { pending.push(signal); await held.wait; },
+    });
+    await transport.listModels();
+    const required = Promise.all(hosts.slice(0, 16).map(() => read()));
+    try {
+      await vi.waitFor(() => expect(pending).toHaveLength(16));
+      const controller = new AbortController();
+      setup.mockImplementation(status => { if (status === "Waiting for endpoint verification") controller.abort(); });
+      await expect(read(controller.signal)).rejects.toMatchObject({ code: "cancelled" });
+      expect(pending.some(signal => signal.aborted)).toBe(false);
+      expect(sent).toHaveLength(0);
+    } finally { held.open(); await required; }
+    expect(sent).toHaveLength(16);
+  });
+  it.each(["complete", "cancel older"])("does not let a late older directory cancel a newer check: %s", async mode => {
+    const older = new AbortController();
+    const directory = gate(), report = gate();
+    const beforeDirectory = vi.fn(async n => { if (n === 1) await directory.wait; });
+    const beforeReport = vi.fn(async () => report.wait);
+    const { transport, read, setup, sent, evidence } = endpoint("rotate-version", { beforeDirectory, beforeReport });
+    await transport.listModels();
+    const first = read(older.signal);
+    await vi.waitFor(() => expect(beforeDirectory).toHaveBeenCalledOnce());
+    const second = read();
+    const results = Promise.allSettled([first, second]);
+    try {
+      await vi.waitFor(() => expect(beforeReport).toHaveBeenCalledOnce());
+      directory.open();
+      await vi.waitFor(() => expect(setup).toHaveBeenCalledWith("Waiting for endpoint verification"));
+      if (mode === "cancel older") older.abort();
+      expect(sent).toHaveLength(0);
+      report.open();
+      const [a, b] = await results;
+      expect(b.status).toBe("fulfilled");
+      expect(a).toMatchObject(mode === "cancel older" ? { status: "rejected", reason: { code: "cancelled" } } : { status: "fulfilled" });
+      expect(beforeReport).toHaveBeenCalledOnce();
+      expect(sent.sort()).toEqual(mode === "cancel older" ? ["fresh2"] : ["fresh2", "fresh3"]);
+      expect(evidence).toHaveBeenCalledTimes(sent.length);
+    } finally { directory.open(); report.open(); await results; }
+  });
+  it.each([1, 2])("keeps one refresh owner after two checks converge on B, first completion %i", async first => {
+    const reports = [gate(), gate()];
+    const replies = gate();
+    const beforeReport = vi.fn(async (n: number) => { await reports[n - 1]?.wait; });
+    const { read, sent, evidence } = endpoint("public-converge", {
+      beforeReport, beforeResponse: async () => replies.wait,
+    });
+    vi.useFakeTimers();
+    try {
+      const a = read();
+      await vi.waitFor(() => expect(beforeReport).toHaveBeenCalledOnce());
+      const b = read();
+      await vi.waitFor(() => expect(beforeReport).toHaveBeenCalledTimes(2));
+      reports[first - 1]!.open();
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      reports[2 - first]!.open();
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      await vi.advanceTimersByTimeAsync(90_000);
+      replies.open();
+      await Promise.all([a, b]);
+      expect(evidence.mock.calls.map(([v]) => v.instanceId)).toEqual(["instance", "instance"]);
+      expect(evidence.mock.calls[0]![0].quoteDigest).not.toBe(evidence.mock.calls[1]![0].quoteDigest);
+      expect(beforeReport).toHaveBeenCalledTimes(3);
+    } finally {
+      for (const report of reports) report.open();
+      replies.open();
+      vi.useRealTimers();
+    }
+  });
+  it("retires a converged proof while that sender is renewing its own nonce", async () => {
+    const reports = [gate(), gate()];
+    const renewal = gate();
+    const beforeReport = vi.fn(async (n: number) => { await reports[n - 1]?.wait; });
+    const beforeDirectory = vi.fn(async (n: number) => { if (n === 3) await renewal.wait; });
+    const { read, sent } = endpoint("public-converge-renew", { beforeReport, beforeDirectory });
+    try {
+      const first = read();
+      await vi.waitFor(() => expect(beforeReport).toHaveBeenCalledOnce());
+      const second = read();
+      await vi.waitFor(() => expect(beforeReport).toHaveBeenCalledTimes(2));
+      reports[0]!.open();
+      await first;
+      reports[1]!.open();
+      await vi.waitFor(() => expect(beforeDirectory).toHaveBeenCalledTimes(3));
+      await read(); // New version arrives before the older replacement nonce.
+      renewal.open();
+      await expect(second).rejects.toMatchObject({ code: "encryption-failed" });
+      expect(sent).toEqual(["nonce", "fresh4"]);
+    } finally {
+      for (const report of reports) report.open();
+      renewal.open();
+    }
+  });
+  it("prepares without a prompt or receipt, then uses a new invocation lease", async () => {
+    const { read, transport, routes, evidence, sent, events } = endpoint("public");
+    await transport.listModels();
+    const signal = new AbortController().signal;
+    await transport.prepareEndpoint(request.model, signal);
+    await transport.prepareEndpoint(request.model, signal);
+    expect(routes.filter(path => path === "/e2e/instances/demo")).toHaveLength(1);
+    expect(routes).not.toContain("/e2e/invoke");
+    expect(evidence).not.toHaveBeenCalled();
+    expect(events).toHaveLength(0);
+    await read();
+    expect(evidence.mock.calls[0]![0]).toMatchObject({ verification: "cached" });
+    expect(sent).toEqual(["fresh2"]);
+    expect(routes.filter(path => path === "/chutes/demo/evidence")).toHaveLength(1);
+  });
+  it.each(["public", "public-missing-once"])("joins preparation and retries only a transient miss: %s", async mode => {
+    let release!: () => void;
+    const pause = new Promise<void>(resolve => { release = resolve; });
+    const beforeReport = vi.fn(async () => pause);
+    const { read, transport, setup, evidence, sent } = endpoint(mode, { beforeReport });
+    await transport.listModels();
+    const preparing = transport.prepareEndpoint(request.model, new AbortController().signal);
+    await vi.waitFor(() => expect(beforeReport).toHaveBeenCalledOnce());
+    const turn = read();
+    await vi.waitFor(() => expect(setup).toHaveBeenCalledWith("Waiting for endpoint verification"));
+    expect(sent).toHaveLength(0);
+    release();
+    if (mode === "public") await preparing;
+    else await expect(preparing).rejects.toMatchObject({ stage: "missing report" });
+    await turn;
+    expect(sent).toEqual([mode === "public" ? "fresh2" : "fresh3"]);
+    expect(beforeReport).toHaveBeenCalledTimes(mode === "public" ? 1 : 2);
+    expect(evidence.mock.calls[0]![0].verification).toBe(mode === "public" ? "shared" : "fresh");
+  });
   it.each(["valid", "public"])("reuses the exact A proof after A → B → A on %s, with three fresh leases", async mode => {
     const { read, evidence, sent, routes, setup } = endpoint(mode, { hosts: ["A", "B", "A"] });
     for (let i = 0; i < 3; i++) await read();
@@ -265,7 +494,7 @@ describe("Chutes WebAssembly transport", () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(start);
     try {
       await read();
-      now.mockReturnValue(start + 119_000);
+      now.mockReturnValue(start + 89_999);
       await read();
       expect(routes.filter(path => path === "/chutes/demo/evidence")).toHaveLength(1);
       expect(sent).toEqual(["nonce", "fresh2"]);
@@ -294,17 +523,196 @@ describe("Chutes WebAssembly transport", () => {
       expect(sent).toEqual(["nonce"]);
     } finally { now.mockRestore(); }
   });
-  it("uses a new verified lease from a partial public batch without repeating the quote request", async () => {
-    const { read, sent, routes, evidence } = endpoint("public-partial");
+  it("keeps the original receipt while refreshing once, then waits at expiry for the new proof", async () => {
+    let release!: () => void;
+    const pause = new Promise<void>(resolve => { release = resolve; });
+    const beforeReport = vi.fn(async (n: number) => { if (n === 2) await pause; });
+    const { read, routes, sent, evidence, setup, transport } = endpoint("public-warm", { beforeReport });
+    const start = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      await read();
+      const original = evidence.mock.calls[0]![0];
+      const prepare = () => transport.prepareEndpoint(request.model, new AbortController().signal);
+      now.mockReturnValue(start + 89_999);
+      await prepare();
+      expect(routes.filter(path => path === "/e2e/instances/demo")).toHaveLength(1);
+      now.mockReturnValue(start + 90_000);
+      await read();
+      await vi.waitFor(() => expect(beforeReport).toHaveBeenCalledTimes(2));
+      now.mockReturnValue(start + 119_999);
+      await prepare();
+      await read();
+      expect(sent).toEqual(["nonce", "fresh2", "fresh3"]);
+      for (const call of evidence.mock.calls.slice(1)) expect(call).toEqual([{ ...original, verification: "cached" }]);
+      expect(setup).not.toHaveBeenCalledWith("Waiting for endpoint verification");
+      now.mockReturnValue(start + 120_000);
+      const waiting = read();
+      await vi.waitFor(() => expect(setup).toHaveBeenCalledWith("Waiting for endpoint verification"));
+      expect(sent).toHaveLength(3);
+      release();
+      await waiting;
+      expect(evidence.mock.calls[3]![0]).toMatchObject({ verification: "shared", instanceId: "instance" });
+      expect(evidence.mock.calls[3]![0].quoteDigest).not.toBe(original.quoteDigest);
+      await read();
+      expect(evidence.mock.calls[4]).toEqual([{ ...evidence.mock.calls[3]![0], verification: "cached" }]);
+      expect(sent).toEqual(["nonce", "fresh2", "fresh3", "fresh4", "fresh5"]);
+      expect(beforeReport).toHaveBeenCalledTimes(2);
+      expect(routes).not.toContain("/instances/other/evidence");
+    } finally { release(); now.mockRestore(); }
+  });
+  it.each(["public-refresh-unavailable", "stale-second"])(
+    "does not extend a previous proof after %s and retires it on invalid evidence", async mode => {
+      let refresh!: AbortSignal;
+      const beforeReport = vi.fn(async (n: number, signal: AbortSignal) => { if (n === 2) refresh = signal; });
+      const { read, evidence, sent } = endpoint(mode, { beforeReport });
+      const start = Date.now();
+      const now = vi.spyOn(Date, "now").mockReturnValue(start);
+      try {
+        await read();
+        now.mockReturnValue(start + 90_000);
+        await read();
+        await vi.waitFor(() => expect(refresh?.aborted).toBe(true));
+        now.mockReturnValue(start + 119_999);
+        await read();
+        now.mockReturnValue(start + 120_000);
+        await read();
+        expect(evidence.mock.calls.map(([value]) => value.verification)).toEqual(mode === "stale-second"
+          ? ["fresh", "cached", "fresh", "cached"] : ["fresh", "cached", "cached", "fresh"]);
+        expect(beforeReport).toHaveBeenCalledTimes(3);
+        expect(sent).toEqual(["nonce", "fresh2", "fresh3", "fresh4"]);
+      } finally { now.mockRestore(); }
+    });
+  it("refreshes once during a long request, preserving its original receipt through a 502", async () => {
+    let release!: () => void;
+    let posted!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const inFlight = new Promise<void>(resolve => { posted = resolve; });
+    const beforeReport = vi.fn(async () => {});
+    const { read, routes, sent, evidence } = endpoint("public-refresh-unavailable", {
+      beforeReport,
+      beforeResponse: async n => { if (n === 2) { posted(); await hold; } },
+    });
+    vi.useFakeTimers();
+    try {
+      await read();
+      await vi.advanceTimersByTimeAsync(89_000);
+      const ongoing = read();
+      await inFlight;
+      await vi.advanceTimersByTimeAsync(999);
+      expect(beforeReport).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(beforeReport).toHaveBeenCalledTimes(2);
+      expect(evidence).toHaveBeenCalledOnce();
+      expect(sent).toEqual(["nonce", "fresh2"]);
+      release();
+      expect((await ongoing).at(-1)).toMatchObject({ type: "completed", finishReason: "stop" });
+      expect(evidence.mock.calls[1]).toEqual([{ ...evidence.mock.calls[0]![0], verification: "cached" }]);
+      const requests = routes.length;
+      await vi.advanceTimersByTimeAsync(180_000);
+      expect(routes).toHaveLength(requests);
+    } finally { release(); vi.useRealTimers(); }
+  });
+  it("will not spend a replacement nonce if refresh invalidated the proof during renewal", async () => {
+    let release!: () => void;
+    const pause = new Promise<void>(resolve => { release = resolve; });
+    const { read, sent, routes } = endpoint("stale-renewal", {
+      beforeReport: async (n, signal) => { if (n === 2) signal.addEventListener("abort", release); },
+      beforeRenewal: () => pause,
+    });
+    vi.useFakeTimers();
+    try {
+      await read();
+      await vi.advanceTimersByTimeAsync(90_000);
+      await expect(read()).rejects.toMatchObject({ code: "encryption-failed" });
+      expect(routes.filter(path => path === "/e2e/instances/demo")).toHaveLength(3);
+      expect(sent).toEqual(["nonce"]);
+    } finally { release(); vi.useRealTimers(); }
+  });
+  it("allows an unexpired proof through a refresh cooldown but never spends a new check early", async () => {
+    const { read, sent, setup, routes, transport } = endpoint("public-early-limit");
+    vi.useFakeTimers();
+    try {
+      await read();
+      await vi.advanceTimersByTimeAsync(90_000);
+      await read();
+      await vi.advanceTimersByTimeAsync(29_999);
+      await read();
+      expect(sent).toEqual(["nonce", "fresh2", "fresh3"]);
+      await vi.advanceTimersByTimeAsync(1);
+      await transport.prepareEndpoint(request.model, new AbortController().signal);
+      expect(routes.filter(path => path === "/e2e/instances/demo")).toHaveLength(3);
+      const pending = read();
+      await vi.advanceTimersByTimeAsync(13_249);
+      expect(setup.mock.calls.flat().join(" ")).toContain("Retrying verification");
+      expect(routes.filter(path => path === "/chutes/demo/evidence")).toHaveLength(2);
+      expect(sent).toHaveLength(3);
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(sent).toEqual(["nonce", "fresh2", "fresh3", "fresh4"]);
+    } finally { vi.useRealTimers(); }
+  });
+  it.each(["dispose", "rotate-during-refresh", "timeout"])("cancels pending verification on %s", async mode => {
+    let refresh!: AbortSignal;
+    let release!: () => void;
+    const pause = new Promise<void>(resolve => { release = resolve; });
+    const beforeReport = vi.fn(async (n: number, signal: AbortSignal) => {
+      if (n === 2) { refresh = signal; await pause; }
+    });
+    const { read, transport, sent, evidence } = endpoint(mode, { beforeReport });
+    vi.useFakeTimers();
+    try {
+      await read();
+      await vi.advanceTimersByTimeAsync(90_000);
+      await read();
+      expect(refresh.aborted).toBe(false);
+      if (mode === "dispose") {
+        transport.disposeChecks();
+        await expect(read()).rejects.toThrow();
+        expect(sent).toEqual(["nonce", "fresh2"]);
+      } else {
+        if (mode === "timeout") await vi.advanceTimersByTimeAsync(45_000);
+        await read();
+        expect(evidence.mock.calls[2]![0].verification).toBe("fresh");
+      }
+      expect(refresh.aborted).toBe(true);
+      release();
+      if (mode === "rotate-during-refresh") {
+        await read();
+        expect(evidence.mock.calls[3]![0].verification).toBe("fresh");
+        expect(beforeReport).toHaveBeenCalledTimes(4);
+      }
+    } finally { release(); vi.useRealTimers(); }
+  });
+  it.each(["public-partial", "public-omitted", "public-excluded", "public-conflict"])(
+    "uses a verified lease from %s without repeating the quote request", async mode => {
+    const { read, sent, routes, evidence } = endpoint(mode);
     await read();
     await read();
     expect(routes.filter(path => path === "/chutes/demo/evidence")).toHaveLength(1);
     expect(evidence.mock.calls[1]![0]).toMatchObject({ verification: "cached", instanceId: "instance" });
     expect(sent).toEqual(["nonce", "fresh2"]);
   });
-  it.each(["public-rotated", "public-contradiction"])("rejects a mismatched alternative %s", async mode => {
-    const { read, sent } = endpoint(mode);
+  // A 409 only permits substitution when the unavailable instance is absent.
+  // Even two unique reports cannot reconcile its presence with that refusal.
+  it.each(["public-rotated", "public-contradiction", "public-excluded-overlap", "public-invalid-first", "public-conflict-included"])(
+    "does not retry or substitute a key for %s", async mode => {
+    const { read, sent, routes } = endpoint(mode);
     await expect(read()).rejects.toThrow("No prompt was sent");
+    expect(routes.filter(path => path === "/chutes/demo/evidence")).toHaveLength(1);
+    expect(sent).toHaveLength(0);
+  });
+  it("rechecks a missing report with a new lease and sends once", async () => {
+    const { read, sent, routes } = endpoint("public-missing-once");
+    await read();
+    expect(routes.filter(path => path === "/chutes/demo/evidence")).toHaveLength(2);
+    expect(sent).toEqual(["fresh2"]);
+  });
+  it.each(["public-missing", "public-conflict-alone"])("stops after bounded attempts for %s", async mode => {
+    const { read, sent, routes } = endpoint(mode);
+    await expect(read()).rejects.toMatchObject({ code: "setup-interrupted", message: expect.stringContaining("no report") });
+    expect(routes.filter(path => path === "/e2e/instances/demo")).toHaveLength(3);
+    expect(routes.filter(path => path === "/chutes/demo/evidence")).toHaveLength(mode === "public-missing" ? 3 : 0);
     expect(sent).toHaveLength(0);
   });
   it("coalesces a concurrent check, not the encryption contexts or leases", async () => {
@@ -414,7 +822,7 @@ describe("Chutes WebAssembly transport", () => {
     expect(routes.includes("/chutes/demo/evidence")).toBe(mode.startsWith("public"));
     expect(routes.filter((path) => path === "/e2e/invoke")).toHaveLength(1);
   });
-  it.each(["public-missing", "public-duplicate", "public-stale", "public-malformed", "private-refusal"])(
+  it.each(["public-duplicate", "public-stale", "public-malformed", "private-refusal"])(
     "refuses %s without invoking", async (mode) => {
       const { routes, read } = endpoint(mode);
       await expect(read()).rejects.toMatchObject({ code: mode === "private-refusal" ? "http" : "encryption-failed" });
@@ -430,7 +838,7 @@ describe("Chutes WebAssembly transport", () => {
     expect(routes.filter((path) => path === "/instances/instance/evidence")).toHaveLength(1);
     expect(routes.filter((path) => path === "/e2e/invoke")).toHaveLength(1);
   });
-  it.each(["expired", "no-expiry", "slow-instance", "slow-key", "slow-repeat", "slow-again",
+  it.each(["expired", "no-expiry", "ambiguous-lease", "slow-instance", "slow-key", "slow-repeat", "slow-again",
     "selector", "missing", "route", "workload", "no-tee", "unsigned", "undersized", "runtime",
     "config", "slow-config", "slow-version", "wrong-switches", "wrong-cert", "downgrade", "ambiguous", "malformed-version",
     "bad-challenge", "altered-raw", "altered-gpu", "no-signature", "invalid-signature"])(

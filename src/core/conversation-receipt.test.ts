@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationReceipt } from "./conversation-receipt";
-import { finalizeProviderReceipt } from "./conversation-receipt";
+import { createLocalReceipt, endpointCheck, finalizeProviderReceipt } from "./conversation-receipt";
 
 const AUTHORITY = Object.freeze({
   sessionId: "session-1",
@@ -9,6 +9,29 @@ const AUTHORITY = Object.freeze({
   model: "provider/model",
 });
 import { stableStringify } from "./hash";
+
+describe("Phala gateway checks", () => {
+  const check = {
+    protocol: "phala-ohttp-v3", checkedAt: "2026-07-24T12:00:00.000Z", mrTd: "a".repeat(96),
+    composeHash: "b".repeat(64), decryptedChunks: 2,
+  } as const;
+
+  it("keeps only bounded local gateway evidence, not GPU or signed-receipt claims", () => {
+    const endpoint = { ...check, gpuSignatures: 4, quoteDigest: "f".repeat(64), verification: "cached", extra: "untrusted" } as const;
+    const receipt = createLocalReceipt({ ...AUTHORITY, provider: "phala", endpoint });
+    expect(receipt.endpointCheck).toEqual(check);
+    expect(receipt.attestation).toBe("none");
+    expect(finalizeProviderReceipt(receipt, AUTHORITY).endpointCheck).toBeUndefined();
+  });
+
+  it.each([
+    { composeHash: undefined }, { composeHash: "f".repeat(63) }, { composeHash: "F".repeat(64) },
+    { mrTd: "F".repeat(96) }, { mrTd: "0x" + "a".repeat(96) }, { checkedAt: "today" },
+    { decryptedChunks: 0 }, { decryptedChunks: 1.5 }, { protocol: "phala-ohttp-v2" },
+  ])("rejects malformed gateway evidence %o", (bad) => {
+    expect(endpointCheck({ ...check, ...bad })).toBeUndefined();
+  });
+});
 
 describe("finalizeProviderReceipt", () => {
   it("drops undeclared and malformed nested receipt fields before journaling", () => {

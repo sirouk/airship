@@ -10,7 +10,7 @@ import { parsePresentationDensity } from "./density";
 import { Icon } from "./icons";
 import { MenuSelect } from "./menu-select";
 import { contextActions } from "./context-actions";
-import { approvalModeLabel, useBeforeUnloadGuard, type PreferenceOverrides } from "./platform-shell";
+import { approvalModeDescription, approvalModeLabel, useBeforeUnloadGuard, type PreferenceOverrides } from "./platform-shell";
 import { PROFILE_BOUNDARY_NOTE, PROFILE_DRAFT_DISCARD_PROMPT, PROFILE_MEMORY_SCOPE_LABELS } from "./profiles-governance";
 import { profileBadgeStyle, profileMonogram, profileThemeFor, ProfileThemeSwatch, themePresentationSummary } from "./profile-theme-swatch";
 import { RouteHeader } from "./route-header";
@@ -315,9 +315,9 @@ export function ProfileManagerView({
                   { value: "profile", label: "This profile" },
                 ]} onChange={(memoryScope) => setDraft({ ...draft, memoryScope: memoryScope as ProfileEditorDraft["memoryScope"] })} /></label>
                 <label><span>Action approvals</span><MenuSelect ariaLabel="Profile approval policy" value={draft.approvalMode} options={[
-                  { value: "ask-first", label: "Ask First" },
-                  { value: "auto-approve", label: "Auto Approve" },
-                  { value: "full-access", label: "Full Access" },
+                  { value: "ask-first", label: "Ask First", description: approvalModeDescription("ask-first") },
+                  { value: "auto-approve", label: "Auto Approve", description: approvalModeDescription("auto-approve") },
+                  { value: "full-access", label: "Full Access", description: approvalModeDescription("full-access") },
                 ]} onChange={(approvalMode) => setDraft({ ...draft, approvalMode: approvalMode as ProfileEditorDraft["approvalMode"] })} /></label>
                 <label><span>Web requests</span><MenuSelect ariaLabel="Profile web egress" value={draft.webEgress} options={[
                   { value: "node-first", label: "Client Node first", description: "Use the shipped Node http/https relay, then browser-direct as fallback" },

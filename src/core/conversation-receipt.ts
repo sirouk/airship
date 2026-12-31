@@ -14,10 +14,12 @@ const HAS_UNSAFE_CONTROL = /[\u0000-\u001f\u007f]/u;
 
 /** Local observation of the final inference exchange, not a signed transcript. */
 export type EndpointCheck = Readonly<{
-  protocol: "chutes-e2ee-v1" | "venice-e2ee-v1";
+  protocol: "chutes-e2ee-v1" | "venice-e2ee-v1" | "phala-ohttp-v3";
   checkedAt: string;
   mrTd: string;
+  /** Phala counts decrypted SSE events, not encrypted transport chunks. */
   decryptedChunks: number;
+  composeHash?: string;
   gpuSignatures?: number;
   verification?: "fresh" | "shared" | "cached";
   quoteDigest?: string;
@@ -26,15 +28,19 @@ export type EndpointCheck = Readonly<{
 export function endpointCheck(input: unknown): EndpointCheck | undefined {
   const source = plainRecord(input);
   if (!source) return undefined;
-  const { protocol, checkedAt, mrTd, decryptedChunks, gpuSignatures, quoteDigest } = source;
-  if ((protocol !== "chutes-e2ee-v1" && protocol !== "venice-e2ee-v1")
-    || typeof checkedAt !== "string" || !Number.isFinite(Date.parse(checkedAt))
+  const { protocol, checkedAt, mrTd, decryptedChunks, gpuSignatures, quoteDigest, composeHash } = source;
+  if (typeof checkedAt !== "string" || !Number.isFinite(Date.parse(checkedAt))
     || new Date(checkedAt).toISOString() !== checkedAt
-    || typeof mrTd !== "string" || !/^(?:0x)?[a-f0-9]{96}$/iu.test(mrTd)
+    || typeof mrTd !== "string"
     || typeof decryptedChunks !== "number" || !Number.isSafeInteger(decryptedChunks) || decryptedChunks < 1) return undefined;
   const common = { checkedAt, mrTd, decryptedChunks };
+  if (protocol === "phala-ohttp-v3") {
+    if (!/^[a-f0-9]{96}$/u.test(mrTd) || typeof composeHash !== "string" || !/^[a-f0-9]{64}$/u.test(composeHash)) return undefined;
+    return Object.freeze({ ...common, protocol, composeHash });
+  }
+  if (!/^(?:0x)?[a-f0-9]{96}$/iu.test(mrTd)) return undefined;
   if (protocol === "venice-e2ee-v1") return Object.freeze({ ...common, protocol });
-  if (typeof gpuSignatures !== "number" || !Number.isInteger(gpuSignatures) || gpuSignatures < 1 || gpuSignatures > 32
+  if (protocol !== "chutes-e2ee-v1" || typeof gpuSignatures !== "number" || !Number.isInteger(gpuSignatures) || gpuSignatures < 1 || gpuSignatures > 32
     || typeof quoteDigest !== "string" || !/^[a-f0-9]{64}$/u.test(quoteDigest)) return undefined;
   const verification = source.verification;
   return Object.freeze({ ...common, protocol, gpuSignatures, quoteDigest,

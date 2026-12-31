@@ -81,6 +81,20 @@ test("workspace shell executes on device when Node cannot boot, and survives a f
   await expect(page.getByText("answer.txt", { exact: true }).first()).toBeVisible();
 });
 
+test("sh opens with the command field visible on a short phone", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "touch layout");
+  await page.addInitScript(() => Object.defineProperty(globalThis, "SharedArrayBuffer", { value: undefined, configurable: true }));
+  for (const [width, height] of [[844, 390], [743, 437], [320, 552]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto("/#terminal");
+    await page.reload();
+    const command = page.getByRole("textbox", { name: "Workspace command" });
+    await expect(command).toBeInViewport({ ratio: 0.95 });
+    await expect(page.getByRole("button", { name: "Run", exact: true })).toBeInViewport({ ratio: 0.95 });
+    await expect(command).not.toBeFocused();
+  }
+});
+
 test("New here keeps its hit target throughout a new terminal's startup", async ({ page }) => {
   await useRecordingPty(page);
   await page.goto("/#terminal");
@@ -194,7 +208,7 @@ test("the integrated terminal keeps an edit and caret through keyboard and touch
     await expect(dock.getByRole("tab")).toHaveCount(1);
   }
   await code.press("Control+s");
-  await expect(page.locator(".editor-strip")).toContainText("Saved");
+  await expect(page.locator(".editor-strip")).toContainText("Unchanged");
   await page.getByRole("tab", { name: /Source Control/u }).click();
   await page.getByRole("button", { name: /README\.md · Working modified/u }).click();
   await expect(page.getByRole("region", { name: "Working diff README.md" })).toContainText("unsaved workspace edit");
@@ -263,6 +277,23 @@ test("desktop terminal manages page-local tabs without claiming host Bash", asyn
   await expect(tabs.getByRole("tab")).toHaveCount(2);
   await expect(page.locator(".terminal-route__footer")).toContainText("bounded lineage remains only for this page/workspace lifetime");
   await page.screenshot({ path: testInfo.outputPath("workspace-terminal-desktop.png"), fullPage: true });
+});
+
+test("short landscape touch screens keep terminal actions above the emulator", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "mobile-chromium", "touch controls");
+  await page.setViewportSize({ width: 743, height: 437 });
+  await useRecordingPty(page);
+  await page.goto("/#terminal");
+  const interrupt = page.getByRole("button", { name: "Interrupt process" });
+  await expect(interrupt).toBeVisible();
+  for (const control of await page.locator(".terminal-panel__bar button").all()) {
+    await control.click({ trial: true, timeout: 2500 });
+  }
+  const bar = await page.locator(".terminal-panel__bar").boundingBox();
+  const output = await page.locator(".terminal-emulator").boundingBox();
+  expect(bar!.y + bar!.height).toBeLessThanOrEqual(output!.y + 1);
+  await interrupt.tap();
+  await expect.poll(() => page.evaluate(() => (window as Window & { testPtyInput?: string[] }).testPtyInput)).toContain("\x03");
 });
 
 test("mobile terminal keeps process controls and horizontal tabs usable", async ({ page }, testInfo) => {

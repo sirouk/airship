@@ -17,7 +17,7 @@ it.runIf(chuteId)("checks Chutes hardware and host policy, not invocation bindin
   }
   const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
   const [batch, deployment, policy] = await Promise.all([
-    get("/chutes/" + chuteId + "/evidence?nonce=" + nonce), get("/chutes/" + chuteId), get("/servers/tdx/measurements"),
+    get("/chutes/" + chuteId + "/evidence?include_amd=false&nonce=" + nonce), get("/chutes/" + chuteId), get("/servers/tdx/measurements"),
   ]);
   if (!Array.isArray(batch?.evidence) || batch.evidence.length === 0) throw new Error("No public TEE report.");
   const report = batch.evidence[0];

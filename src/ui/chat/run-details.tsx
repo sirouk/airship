@@ -32,17 +32,21 @@ type ReceiptTraceRow = readonly [
 
 /** Compact rows keep the disclosure and its public presentation model aligned. */
 function receiptTraceRows(receipt: Readonly<ConversationReceipt>): readonly ReceiptTraceRow[] {
+  const check = receipt.endpointCheck;
+  const phala = check?.protocol === "phala-ohttp-v3";
+  const chutes = check?.protocol === "chutes-e2ee-v1" ? check : undefined;
   return [
     ["origin", "Origin", receiptOriginLabel(receipt)],
-    receipt.endpointCheck && ["protocol", "Last exchange", receipt.endpointCheck.protocol],
-    receipt.endpointCheck?.verification && ["verification", "Endpoint check",
-      receipt.endpointCheck.verification === "fresh" ? "New challenge"
-        : receipt.endpointCheck.verification === "shared" ? "Shared concurrent check" : "Reused · matching endpoint"],
-    receipt.endpointCheck && ["checked", receipt.endpointCheck.protocol === "chutes-e2ee-v1" ? "TDX key checked at" : "TDX key binding", receipt.endpointCheck.checkedAt, 2],
-    receipt.endpointCheck && ["measurement", "MR TD", receipt.endpointCheck.mrTd, 1],
-    receipt.endpointCheck?.quoteDigest && ["quote", "Quote SHA-256", receipt.endpointCheck.quoteDigest, 1],
-    receipt.endpointCheck?.gpuSignatures && ["gpu", "NVIDIA device signatures", String(receipt.endpointCheck.gpuSignatures)],
-    receipt.endpointCheck && ["chunks", "Decrypted chunks", String(receipt.endpointCheck.decryptedChunks)],
+    check && ["protocol", "Last exchange", check.protocol],
+    chutes?.verification && ["verification", "Endpoint check",
+      chutes.verification === "fresh" ? "New challenge"
+        : chutes.verification === "shared" ? "Shared concurrent check" : "Reused · matching endpoint"],
+    check && ["checked", phala ? "TDX gateway checked at" : chutes ? "TDX key checked at" : "TDX key binding", check.checkedAt, 2],
+    check && ["measurement", "MR TD", check.mrTd, 1],
+    phala && check.composeHash && ["compose", "Gateway compose SHA-256", check.composeHash, 1],
+    chutes?.quoteDigest && ["quote", "Quote SHA-256", chutes.quoteDigest, 1],
+    chutes?.gpuSignatures && ["gpu", "NVIDIA device signatures", String(chutes.gpuSignatures)],
+    check && ["chunks", phala ? "Decrypted events" : "Decrypted chunks", String(check.decryptedChunks)],
     ["provider", "Provider", receipt.provider],
     receipt.model && ["model", "Model", receipt.model, 1],
     ["receipt-id", "Receipt ID", receipt.receiptId, 1],
@@ -78,13 +82,14 @@ export function receiptTraceFields(
     })));
 }
 
-function detailsLabel(receipt: Readonly<ConversationReceipt>): string {
-  return `Run details. Provider ${receipt.provider}. Run ${receipt.receiptId}. Opens recorded origin, timestamps, identifiers, available digests, and assessment limits.`;
-}
+const DEMO_RUN_LABEL = "Demo run details";
+const PHALA_GATEWAY = "Intel TDX gateway";
 
 /** Public label helper over the same copy used by the operable disclosure. */
 export function runDetailsLabel(receipt: Readonly<ConversationReceipt>): string {
-  return detailsLabel(receipt);
+  const name = receipt.endpointCheck?.protocol === "phala-ohttp-v3" ? PHALA_GATEWAY
+    : receipt.provider === "airship-demo" ? DEMO_RUN_LABEL : "Run details";
+  return `${name}. Provider ${receipt.provider}. Run ${receipt.receiptId}. Opens recorded origin, timestamps, identifiers, available digests, and assessment limits.`;
 }
 
 export function ReceiptTraceDetails({
@@ -122,20 +127,23 @@ export function ReceiptTraceDetails({
 /** Neutral, local trace metadata shared by turn cards and session markers. */
 export function RunDetails({ receipt }: RunDetailsProps) {
   const density = usePresentationDensity();
-  if (!densityAllows("telemetry", density) && !receipt.endpointCheck) return null;
+  const check = receipt.endpointCheck;
+  if (!densityAllows("telemetry", density) && !check) return null;
+  const phala = check?.protocol === "phala-ohttp-v3";
   return (
     <div class="run-details">
-      {receipt.model && <span class="message-model">{receipt.model}</span>}
+      {receipt.model && receipt.provider !== "airship-demo" && <span class="message-model">{receipt.model}</span>}
       <Popover
         class="run-details__disclosure"
         triggerClass="receipt-chip"
-        label={detailsLabel(receipt)}
+        label={runDetailsLabel(receipt)}
         heading="Run details"
-        trigger={receipt.endpointCheck
-          ? <span class="receipt-hardware">Intel TDX · key bound{receipt.endpointCheck.gpuSignatures ? ` · NVIDIA ×${receipt.endpointCheck.gpuSignatures}` : ""}</span>
-          : <span>Run · {receipt.provider} · {receipt.receiptId.slice(-8)}</span>}
+        trigger={check
+          ? <span class="receipt-hardware">{phala ? PHALA_GATEWAY : `Intel TDX · key bound${check.gpuSignatures ? ` · NVIDIA ×${check.gpuSignatures}` : ""}`}</span>
+          : <span>{receipt.provider === "airship-demo" ? DEMO_RUN_LABEL : `Run · ${receipt.provider} · ${receipt.receiptId.slice(-8)}`}</span>}
       >
-        {receipt.endpointCheck ? <p>{receipt.endpointCheck.protocol === "chutes-e2ee-v1"
+        {phala ? <p>Airship checked the Phala gateway release, not the upstream model, GPU or NVLink. Not a signed conversation.</p>
+        : check ? <p>{check.protocol === "chutes-e2ee-v1"
           ? "The final request used an Intel TDX–bound key and checked NVIDIA device signatures. Matching checks last up to 2 minutes from the challenge."
           : "Local record of the final request’s endpoint check."} Not a signed conversation or proof of GPU freshness, firmware or model weights.</p> : null}
         <ReceiptTraceDetails receipt={receipt} />

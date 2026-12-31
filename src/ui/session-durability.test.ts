@@ -90,7 +90,8 @@ describe("offline vault durability contract", () => {
   it("keeps standing durability in the session fact and its Vault action", () => {
     expect(app).not.toContain("Local Device Vault needs a saved recovery key");
     expect(app).toContain('id: "durability" as const,');
-    expect(app).toContain('action: Object.freeze({ label: "Vault", onSelect: () => navigate("vault") })');
+    expect(app).toContain('{ label: "Vault", onSelect: () => navigate("vault") }');
+    expect(app).toContain('{ label: "Keep it on this device", onSelect: keepOnDevice }');
     expect(app).toContain("durability={sessionDurability}");
   });
 

@@ -18,6 +18,7 @@ import {
 } from "./domain";
 import { PREFERENCE_TAIL_DEPTH, SessionForkConflictError, SessionLibrary, UnknownSessionError } from "./library";
 import { SessionsView } from "../ui/sessions-view";
+import { sessionIntegrityRow, sessionTranscriptSummary } from "../ui/sessions-presentation";
 
 const DIGEST = `sha256:${"A".repeat(43)}`;
 const remoteHeavyCapabilityTier: SessionManifest["capabilityTier"] = "remote-heavy";
@@ -127,6 +128,67 @@ describe("browser-native session domain", () => {
       profiles: ["profile-1", "profile-2"],
     });
     expect(narrowed.items.map((item) => item.id)).toEqual(["a-1"]);
+  });
+
+  it("reports local work by command name without lifting arguments or outputs into model messages or previews", async () => {
+    const { journal } = createJournal();
+    const library = new SessionLibrary(journal);
+    const session = await journal.createSession("Local", await manifest({ profile: profileBinding() }));
+    const command = { turnId: "local", operationId: "op" };
+    await journal.append(session.id, [
+      { ...command, type: "local.command.requested", payload: { content: "/read private.txt", toolName: "read_file", arguments: { path: "private.txt" } } },
+      { ...command, type: "local.command.approved", payload: { toolName: "read_file" } },
+      { ...command, type: "local.command.completed", payload: { toolName: "read_file", content: "private output", isError: false } },
+    ]);
+    const { transcript } = await library.inspect(session.id);
+    expect(transcript.localActivity).toEqual({ count: 1, command: "/read", sequence: 2 });
+    expect(transcript.messages).toEqual([]);
+    expect(transcript.receipts).toEqual([]);
+    const page = await library.list({ profileId: "profile-1" });
+    expect(page.items[0]?.localCommand).toBe("/read");
+    await journal.createSession("Another", await manifest({ profile: profileBinding() }));
+    expect((await library.list({ search: "/READ", limit: 1, sort: "title-asc" })).items).toEqual(page.items);
+    for (const search of ["private.txt", "private output", "read_file"]) {
+      expect((await library.list({ search })).total).toBe(0);
+    }
+    expect((await library.list({ search: "/read", profileId: "profile-2" })).total).toBe(0);
+    expect(JSON.stringify([page, transcript])).not.toContain("private");
+    expect((await library.list({ profileId: "profile-2" })).items).toEqual([]);
+    const events = await journal.readEvents(session.id);
+    expect(materializeMessages(events)).toEqual([]);
+    expect(materializeSessionMessages(events, {}, "other").localActivity).toBeUndefined();
+    const tail = await new SessionLibrary(journal, { inspectionLimits: { maxEvents: 2 } }).inspect(session.id);
+    expect(tail.transcript.localActivity).toBeUndefined();
+    const row = sessionIntegrityRow({
+      history: tail.history, lifecycle: tail.transcript.lifecycle, verification: tail.history.verification,
+      messageCount: tail.transcript.messages.length, receiptCount: tail.transcript.receipts.length,
+      hasLocalActivity: Boolean(tail.transcript.localActivity),
+    });
+    expect(row.autoExpanded).toBe(true);
+    expect(row.label).not.toMatch(/Empty conversation|Nothing recorded yet|Local activity only/u);
+    expect(sessionTranscriptSummary(tail.transcript)).toBe("No messages found in this view");
+    await journal.append(session.id, [{ type: "turn.requested", turnId: "new", payload: { content: "newer question" } }]);
+    expect((await library.list({ search: "/read" })).total).toBe(0);
+    expect((await library.list({ search: "Local" })).items[0]?.localCommand).toBeUndefined();
+    expect(materializeMessages(await journal.readEvents(session.id))).toEqual([{ role: "user", content: "newer question" }]);
+  });
+
+  it("counts only local requests within the inspected tail without hiding omitted model messages", async () => {
+    const { journal } = createJournal();
+    const session = await journal.createSession("Mixed", await manifest());
+    await journal.append(session.id, [
+      { type: "local.command.requested", turnId: "first", payload: { content: "/ls" } },
+      { type: "turn.requested", turnId: "one", payload: { content: "question" } },
+      { type: "assistant.completed", turnId: "one", payload: { message: { role: "assistant", content: "answer" } } },
+      { type: "local.command.requested", turnId: "last", payload: { content: "/read secret" } },
+    ]);
+    const events = await journal.readEvents(session.id);
+    const mixed = materializeSessionMessages(events, { maxMessages: 1 });
+    expect(sessionTranscriptSummary(mixed)).toBe("1 of 2 messages · 2 local requests in this view");
+    const partial = materializeSessionMessages(events, { maxEvents: 3, maxMessages: 1 });
+    expect(sessionTranscriptSummary(partial)).toBe("1 of 2 messages · 1 local request in this view");
+    expect(sessionTranscriptSummary(materializeSessionMessages(events, { maxEvents: 2 })))
+      .toBe("1 message · 1 local request in this view");
   });
 
   it("materializes only bounded user and assistant text and reports every omission", async () => {

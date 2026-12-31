@@ -234,13 +234,17 @@ async function recentConversationFor(
   actions: RecentActions,
 ): Promise<RecentConversation> {
   const cached = cache.get(item.id);
-  let preview = cached?.updatedAt === item.updatedAt ? cached.preview : undefined;
+  let preview = item.localCommand ? `${item.localCommand} · Local activity`
+    : cached?.updatedAt === item.updatedAt ? cached.preview : undefined;
   if (!preview) {
     preview = "No messages yet";
     try {
       const detail = await library.inspect(item.id, undefined, signal);
       const lastMessage = detail.transcript.messages.at(-1);
-      if (lastMessage) preview = conversationPreview(lastMessage.content, lastMessage.role);
+      const local = detail.transcript.localActivity;
+      if (local && (!lastMessage || local.sequence > lastMessage.sequence)) {
+        preview = `${local.command} · Local activity`;
+      } else if (lastMessage) preview = conversationPreview(lastMessage.content, lastMessage.role);
     } catch (error) {
       if (signal.aborted) throw error;
       // The index should stay useful even if an old record cannot be materialized.

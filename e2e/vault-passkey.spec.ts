@@ -63,7 +63,7 @@ test("a locked chat waits at its own address and reveals its draft only after un
   await composer.fill(message);
   await page.getByRole("button", { name: "Send message" }).click();
   await expect(page.locator(".message.user").filter({ hasText: message })).toBeVisible();
-  await expect(page.locator(".message.assistant").last()).toContainText("deterministic demo provider");
+  await expect(page.locator(".message.assistant").last()).toContainText("This demo can’t answer questions");
   await composer.fill(draft);
   // Let the encrypted workspace write settle before testing a cold reopen.
   await page.waitForTimeout(1_500);

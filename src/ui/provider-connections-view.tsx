@@ -16,6 +16,7 @@ import type {
 import { providerBoundaryLabel } from "../inference/transport-boundary-label";
 import { LOCAL_PLAN_ORIGIN, supportsChatGPTPlan } from "../inference/providers/chatgpt-callback";
 import { chutesLoginAvailable, signInChutes } from "../inference/providers/chutes-login";
+import type { PhalaAudit, PhalaEvidence } from "../inference/providers/phala-e2ee";
 import { needsChatGPTRenewal } from "../inference/providers/session-route";
 import { LOOPBACK_PROXY } from "../inference/providers/loopback-proxy";
 import {
@@ -26,6 +27,7 @@ import {
 import { BrandLogo, type BrandLogoName } from "./brand-icons";
 import { Icon } from "./icons";
 import { MenuSelect } from "./menu-select";
+import { CHUTES_ACTIVATION_NOTICE } from "./model-control";
 import { contextActions } from "./context-actions";
 import "./provider-connections-view.css";
 
@@ -75,7 +77,16 @@ const CLOUD_PROVIDER_IDS = Object.freeze([
   "xai",
   "chutes",
   "venice",
+  "phala",
 ] as const);
+
+const PHALA_SCOPE = "Airship checks the Intel TDX gateway release, not the upstream model, GPU or NVLink.";
+const PHALA_SOURCE = {
+  hardware_proven: "Hardware evidence",
+  verifier_derived: "Verifier assessment",
+  provider_asserted: "Provider assertion",
+  operator_asserted: "Operator assertion",
+};
 
 const CHUTES_CHECK_POLICY = "Each request uses a new lease and is encrypted separately. This connection can reuse a check for up to 2 minutes from the challenge, only if the deployment, version, instance, key and configuration match.";
 
@@ -456,7 +467,8 @@ export function ProviderConnectionsView({
                         signal,
                       });
                       newlyConnected.current = connected.connection.id;
-                      setNotice(`${provider.label} connected. Choose a model; access is checked on the first turn.`);
+                      setNotice(provider.id === "phala" ? "Public Phala catalog loaded. Your first message checks the key."
+                        : `${provider.label} connected. Choose a model; access is checked on the first turn.`);
                     }, true, "setup")}
                   />
                 );
@@ -552,6 +564,45 @@ function showDetails(details: HTMLDetailsElement | null) {
   details.querySelector("summary")?.focus();
 }
 
+function PhalaReceipt({ connectionId, evidence }: { connectionId: string; evidence: PhalaEvidence }) {
+  const [check, setCheck] = useState<{ reply: PhalaEvidence; result: PhalaAudit | "pending" | "failed" }>();
+  const request = useMemo(() => new AbortController(), [evidence]);
+  useEffect(() => () => request.abort(), [request]);
+  // Replies can share gateway measurements. Only the original observation owns the result.
+  const result = check?.reply === evidence ? check.result : undefined;
+  async function verify() {
+    setCheck({ reply: evidence, result: "pending" });
+    const outcome = await browserInferenceFabric.auditPhala(connectionId, evidence, request.signal)
+      .catch(() => "failed" as const);
+    if (!request.signal.aborted) setCheck({ reply: evidence, result: outcome });
+  }
+  return (
+    <>
+      <p>Use your key to check this reply with Phala. The result is not saved.</p>
+      <button type="button" onClick={verify} disabled={result === "pending"}>Check serving receipt</button>
+      <div role="status" aria-atomic="true">
+        {result === "pending" ? <p>Checking serving receipt…</p>
+          : result === "failed" ? <p>Serving receipt not verified. Encrypted reply unchanged.</p>
+          : result ? (
+            <>
+              <p>Serving receipt verified for this reply.</p>
+              {result.upstreamRequestDiffers && <p>Gateway forwarded a different request body.</p>}
+              <p>Phala reports:</p>
+              <dl>
+                <div><dt>GPU</dt><dd>{[result.gpuArch, result.gpuMode].filter(Boolean).join(" · ") || "Not reported"}</dd></div>
+                {result.gpuCount != null && <div><dt>GPUs</dt><dd>{result.gpuCount}</dd></div>}
+                {result.switchCount != null && <div><dt>NVSwitches</dt><dd>{result.switchCount}</dd></div>}
+                <div><dt>Accelerator coverage</dt><dd>{{ asserted: "Reported complete", refuted: "Reported incomplete", unknown: "Unconfirmed" }[result.acceleratorStatus]}</dd></div>
+                <div><dt>Source</dt><dd>{result.acceleratorSource ? PHALA_SOURCE[result.acceleratorSource] : "Not reported"}</dd></div>
+              </dl>
+              <p>Airship does not independently verify GPUs or NVLink.</p>
+            </>
+          ) : null}
+      </div>
+    </>
+  );
+}
+
 function ConnectedProvider({
   entry,
   activeBinding,
@@ -583,6 +634,8 @@ function ConnectedProvider({
   const disconnectNoticeId = useId();
   const returnProtectionId = useId();
   const activationErrorId = useId();
+  const checkNoticeId = useId();
+  const checksOnActivation = entry.provider.contentEncryption === "chutes-e2ee-v1";
   const activeModel = isActiveConnection(entry, activeBinding) ? activeBinding?.modelId : undefined;
   const [modelId, setModelId] = useState(
     targetModelId ?? activeModel ?? "",
@@ -636,7 +689,9 @@ function ConnectedProvider({
           <h3 id={titleId}>{entry.provider.label}</h3>
         </div>
         <span class={`provider-health ${entry.connection.health.state}`}>
-          {needsChatGPTRenewal(entry.connection) ? "Renews on use" : connectionHealthLabel(entry.connection.health.state)}
+          {needsChatGPTRenewal(entry.connection) ? "Renews on use"
+            : entry.provider.id === "phala" && !evidence && entry.connection.health.state === "ready"
+              ? "Catalog only" : connectionHealthLabel(entry.connection.health.state)}
         </span>
       </header>
       {activeModel ? <small>Current conversation · {activeModel}</small> : null}
@@ -687,6 +742,22 @@ function ConnectedProvider({
           ) : null}
           <p>Each request requires a fresh Intel TDX report. The GPU, exact software build and response signer are not independently verified.</p>
         </details>
+      ) : entry.provider.contentEncryption === "phala-ohttp-v3" ? (
+        <details class="provider-auth-contract">
+          <summary>{evidence ? "Last reply · TDX gateway details" : "Public catalog · no encrypted reply yet"}</summary>
+          {evidence && "composeHash" in evidence ? (
+            <dl>
+              <div><dt>Requested model</dt><dd>{evidence.model}</dd></div>
+              <div><dt>Checked at</dt><dd><time dateTime={evidence.checkedAt}>{new Date(evidence.checkedAt).toLocaleString()}</time></dd></div>
+              <div><dt>MR TD</dt><dd>{evidence.mrTd}</dd></div>
+              <div><dt>Gateway compose SHA-256</dt><dd>{evidence.composeHash}</dd></div>
+              <div><dt>Decrypted events</dt><dd>{evidence.decryptedChunks}</dd></div>
+            </dl>
+          ) : null}
+          <p>{PHALA_SCOPE} No signed conversation.</p>
+          {evidence && "composeHash" in evidence
+            ? <PhalaReceipt connectionId={entry.connection.id} evidence={evidence} /> : null}
+        </details>
       ) : null}
       <div class="provider-model-filter">
         <label class="provider-key-field">
@@ -703,7 +774,7 @@ function ConnectedProvider({
       </div>
       <small role="status" aria-atomic="true">
         {entry.models.length === 0 ? "No models reported. Try refreshing."
-          : visibleModels.length ? `${count}${!activeModel && !returningToConversation ? " · First message checks access" : ""}`
+          : visibleModels.length ? `${count}${!checksOnActivation && !activeModel && !returningToConversation ? " · First message checks access" : ""}`
           : "No matching models. Clear the filter to see all models."}
       </small>
       <MenuSelect
@@ -739,12 +810,13 @@ function ConnectedProvider({
           This conversation stays readable and permanently pinned to this generation. Another connection starts a new conversation.
         </p>
       ) : null}
+      {checksOnActivation ? <small id={checkNoticeId}>{CHUTES_ACTIVATION_NOTICE}</small> : null}
       <footer>
         <button
           type="button"
           disabled={!selected || disabled || returnBlocked || (activeModel === modelId && !continuesRequestedConversation)}
           aria-current={activeModel === modelId && !continuesRequestedConversation ? "true" : undefined}
-          aria-describedby={activationError ? activationErrorId : undefined}
+          aria-describedby={activationError ? activationErrorId : checksOnActivation ? checkNoticeId : undefined}
           onClick={() => void onActivate(modelId)}
         >
           {busy && !refreshing
@@ -1087,6 +1159,8 @@ function CloudProviderCard({
         <p>Encrypted only. Requires an Intel TDX quote bound to the encryption key and signed GPU reports.</p>
       ) : provider.contentEncryption === "venice-e2ee-v1" ? (
         <p>Encrypted text only. Venice sees metadata. No tools or images.</p>
+      ) : provider.contentEncryption === "phala-ohttp-v3" ? (
+        <p>Phala recommends server-side keys. Only use your own key in a build you trust. {PHALA_SCOPE}</p>
       ) : provider.id === "openai" ? (
         <p>API billing is separate. This key won’t use your ChatGPT plan.
           {planLink ? <> <a href={planLink} target="_blank" rel="noopener noreferrer">Open ChatGPT setup in a new tab</a>. The 127.0.0.1 address has a separate vault and drafts.</> : null}
@@ -1124,6 +1198,8 @@ function CloudProviderCard({
           <p>{CHUTES_CHECK_POLICY} No plaintext fallback.</p>
         ) : provider.contentEncryption === "venice-e2ee-v1" ? (
           <p>Airship checks Intel TDX using public verification data from Phala, then encrypts every message before sending. No plaintext fallback.</p>
+        ) : provider.contentEncryption === "phala-ohttp-v3" ? (
+          <p>The catalog is public. OHTTP v3 encrypts your key and chat to the checked gateway. No plaintext fallback.</p>
         ) : <p>{provider.oauth.detail}</p>}
       </details>}
       <label class="provider-key-field" for={inputId}>

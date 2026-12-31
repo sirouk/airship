@@ -88,7 +88,7 @@ export function durabilityLabel(state: DurabilityState): string {
  * vocabulary rather than to the chip, and it says the consequence.
  */
 export function durabilityShort(state: DurabilityState): string {
-  if (state === "ephemeral") return "Not saved";
+  if (state === "ephemeral") return "Tab only";
   if (state === "syncing") return "Syncing";
   if (state === "sync-paused") return "Sync paused";
   return "Encrypted";

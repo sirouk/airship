@@ -313,3 +313,23 @@ test("the intro tier button keeps its touch floor at 320px", async ({ page }, te
   expect(box.width, "tier button width").toBeGreaterThanOrEqual(44);
   expect(box.height, "tier button height").toBeGreaterThanOrEqual(44);
 });
+
+test("a short 320px phone keeps Send, approval and More usable", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "mobile-chromium", "touch layout");
+  await page.setViewportSize({ width: 320, height: 552 });
+  await page.goto("/#chat");
+  const label = page.locator(".composer-approval-select .menu-select-value strong");
+  await expect(label).toBeVisible();
+  expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect((await page.locator(".send-button").boundingBox())!.width).toBeGreaterThanOrEqual(44);
+  const more = page.getByRole("button", { name: "More", exact: true });
+  await more.click();
+  const entries = page.locator(".more-sheet__entry");
+  await expect(entries.first()).toBeVisible();
+  expect(await entries.locator("span").evaluateAll((spans) => spans
+    .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent))).toEqual([]);
+  await entries.last().scrollIntoViewIfNeeded();
+  await expect(entries.last()).toBeInViewport({ ratio: 0.95 });
+  await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
+});

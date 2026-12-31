@@ -174,9 +174,10 @@ test("composer growth is content-driven, bounded, and keeps approval disclosure 
   await approval.click();
   const menu = page.getByRole("listbox", { name: "Conversation approval policy" });
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("option", { name: "Ask First", exact: true })).toContainText("Prompt before effectful actions.");
-  await expect(menu.getByRole("option", { name: "Auto Approve", exact: true })).toContainText("Allow registered writes; ask before execute, network, or identity effects. No review inference.");
-  await expect(menu.getByRole("option", { name: "Full Access", exact: true })).toContainText("Allow every effect without prompting, including requests to any HTTPS origin.");
+  await expect(page.locator(".menu-select-context")).toHaveText(/this chat.*next tool call/i);
+  await expect(menu.getByRole("option", { name: "Ask First", exact: true })).toContainText(/ask.*except reading/i);
+  await expect(menu.getByRole("option", { name: "Auto Approve", exact: true })).toContainText(/allow workspace edits.*ask.*device folder writes.*execution.*network.*account/i);
+  await expect(menu.getByRole("option", { name: "Full Access", exact: true })).toContainText(/any HTTPS origin.*device folder writes still ask/i);
   const disclosed = await readComposerGeometry(page);
   expectNear(disclosed.composer.height, multiline.composer.height, "open policy disclosure: composer height");
   expectApprovalAnchored(disclosed, multiline, "open policy disclosure");

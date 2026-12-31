@@ -792,8 +792,8 @@ export function approvalModeLabel(mode: ApprovalMode): string {
 }
 
 export function approvalModeDescription(mode: ApprovalMode): string {
-  if (mode === "auto-approve") return "Registered write effects run automatically inside their declared browser tool boundary. Execute, network, and identity effects still ask you. This mode makes no separate inference request.";
-  if (mode === "full-access") return "Actions run without prompts, through the same explicit browser tools and schemas: workspace writes stay path-confined, but network and identity effects may contact any HTTPS origin that permits it, with no prompt.";
+  if (mode === "auto-approve") return "The agent can edit a workspace file without asking. Writing to a device folder, running code, network and account actions need your approval. There is no separate inference request.";
+  if (mode === "full-access") return "Tools can run without prompts, including requests to any HTTPS origin the browser permits. Device folder writes still need approval.";
   return "Read-only actions proceed automatically; write, network, execute, and identity actions require one-time approval.";
 }
 
@@ -813,7 +813,7 @@ export type DetailRow = Readonly<{
 
 export function DetailRows({ rows }: Readonly<{ rows: readonly DetailRow[] }>) {
   return <div class="detail-rows">{rows.map((row) => {
-    const body = <><StatusMark state={row.state} label={row.label} detail={row.detail} /><small>{row.detail}</small>{row.action ? <span aria-hidden="true">→</span> : null}</>;
+    const body = <><StatusMark state={row.state} label={row.label} detail={row.detail} /><small>{row.detail}{row.action && <strong> {row.action.label}</strong>}</small>{row.action ? <span aria-hidden="true">→</span> : null}</>;
     return row.action
       ? <button key={row.id} type="button" onClick={row.action.onSelect}>{body}</button>
       : <p key={row.id}>{body}</p>;

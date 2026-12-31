@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 // The import receipt used to carry its own B/KiB/MiB copy, so the same payload
 // read "11.4 MiB" here and "11 MiB" on #vault. One module owns the vocabulary.
 import { formatBytes } from "../core/bytes";
@@ -1061,16 +1061,22 @@ export function UnifiedPatch({ patch, wrap, empty, label, class: className, chil
   children?: ComponentChildren;
 }>) {
   const parsed = useMemo(() => parseUnifiedPatch(patch), [patch]);
+  const region = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // On a short workbench, start at the first hunk. Home still reaches
+    // the full commit metadata, in the same keyboard scroll region.
+    const box = region.current;
+    if (!box) return;
+    const header = box.querySelector(".git-diff-header")?.clientHeight ?? 0;
+    box.scrollTop = header > box.clientHeight / 2 ? header : 0;
+  }, [patch]);
   const body = <>
     {/* `---`/`+++`/`diff --git` are headers about the file, not lines of it.
         They kept the gutter's first three numbers and pushed real code out of
         a 91px box; here they render verbatim, once, above the code. */}
     {parsed.header.length ? <p class="git-diff-header">{parsed.header.map((line) => <code key={line}>{line}</code>)}</p> : null}
     {children}
-    {/* The scroll box is the focusable one, not its named ancestor: a long
-        patch has to be readable with the keyboard alone, and the element the
-        arrow keys scroll is this one. */}
-    <div class={`git-diff-lines ${wrap ? "wrap" : ""}`} tabIndex={label ? 0 : undefined}>
+    <div class={`git-diff-lines ${wrap ? "wrap" : ""}`}>
       {parsed.lines.length ? parsed.lines.map((line, index) => (
         line.kind === "hunk"
           ? <div class="hunk" key={`${index}:${line.raw}`}><code>{line.raw}</code></div>
@@ -1088,7 +1094,7 @@ export function UnifiedPatch({ patch, wrap, empty, label, class: className, chil
   // only the code rows would leave it unannounced. Callers that already sit
   // inside a labelled section pass no label and get the rows alone.
   return label
-    ? <div class={className} role="region" aria-label={label} style={{ display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, flex: "1 1 auto" }}>{body}</div>
+    ? <div class={className} ref={region} tabIndex={0} role="region" aria-label={label}>{body}</div>
     : body;
 }
 

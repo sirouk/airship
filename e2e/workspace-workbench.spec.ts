@@ -36,7 +36,7 @@ test("typing during a save survives with the new revision and saves again", asyn
   await expect(editor).toHaveValue("submitted and newer edits");
   await expect(page.getByRole("tab", { name: /README\.md/ })).toHaveAccessibleName(/Unsaved/u);
   await editor.press("Control+s");
-  await expect(page.locator(".editor-strip")).toContainText("Saved");
+  await expect(page.locator(".editor-strip")).toContainText("Unchanged");
   await page.getByRole("button", { name: "Close README.md" }).click();
   await page.getByRole("treeitem", { name: /README\.md/ }).click();
   await expect(editor).toHaveValue("submitted and newer edits");
@@ -85,16 +85,15 @@ test("desktop workbench edits with CAS, keeps tabs, and surfaces the real Git ch
   await expect(page.getByRole("tab", { name: /architecture\.md/ })).toHaveAttribute("aria-selected", "true");
 
   const editor = page.getByRole("textbox", { name: "Edit architecture.md" });
+  await expect(page.locator(".editor-strip")).toContainText("Unchanged");
+  const destination = page.locator(".editor-strip__meta").getByText("Temporary workspace · Clears on reload", { exact: true });
+  await expect(destination).toBeVisible();
   await editor.fill("The browser owns orchestration.\nWorkbench edit is version fenced.\n");
+  await expect(page.locator(".editor-strip")).toContainText("Modified");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.locator(".workbench-notice")).toContainText("Saved architecture.md");
-  // AMENDED: `.editor-status` merged with `.editor-toolbar` into one
-  // `.editor-strip`. The replacement keeps the word and adds the invariant the
-  // old assertion could not see: the strip measured at y=959 on a 900px
-  // viewport, so "Saved" was true and invisible on every device. It now has to
-  // be inside the viewport.
-  await expect(page.locator(".editor-strip")).toContainText("Saved");
-  await expect(page.locator(".editor-strip")).toBeInViewport();
+  await expect(page.locator(".workbench-notice")).toContainText("Saved architecture.md · Temporary workspace · Clears on reload");
+  await expect(page.locator(".editor-strip")).toContainText("Unchanged");
+  await expect(destination).toBeInViewport({ ratio: 1 });
   // AMENDED: the dirty marker moved from a bespoke `<b>` onto the shared
   // <Tabs> state indicator. Asserting the accessible name is stronger than counting
   // an element: it validates that a screen reader is told the buffer is clean, which
@@ -114,7 +113,7 @@ test("desktop workbench edits with CAS, keeps tabs, and surfaces the real Git ch
   await discard.getByRole("button", { name: "Cancel" }).click();
   await expect(editor).toHaveValue(/must not disappear/u);
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.locator(".editor-strip")).toContainText("Saved");
+  await expect(page.locator(".editor-strip")).toContainText("Unchanged");
 
   await page.getByRole("tab", { name: /Source Control/ }).click();
   // The row announces the delta as a word, not as the bare letter it draws:
@@ -183,6 +182,46 @@ test("document tabs preview once, pin on intent, survive activity switches, and 
   await expect(architecture).toHaveCount(0);
   await page.getByRole("button", { name: "Close retrieval.md" }).click();
   await expect(page.getByRole("tab", { name: /retrieval\.md/u })).toHaveCount(0);
+});
+
+test("a 320px commit diff keeps the file picker, pin and wrap actions visible together", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "mobile-chromium", "narrow touch geometry");
+  await page.setViewportSize({ width: 320, height: 552 });
+  await openIsolatedWorkspace(page);
+  await page.getByRole("tab", { name: /Source Control/ }).click();
+  await page.getByRole("button", { name: /Initial browser workspace/u }).click();
+  for (const name of [/Reveal a changed path/, /^Keep open$/, /^Wrap$/]) {
+    await expect(page.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
+  }
+});
+
+test("short landscape history scrolls metadata and changes together above the file actions", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "mobile-chromium", "landscape touch geometry");
+  await page.setViewportSize({ width: 844, height: 390 });
+  await openIsolatedWorkspace(page);
+  await page.getByRole("tab", { name: /Source Control/ }).click();
+  await page.getByRole("button", { name: /Initial browser workspace/u }).click();
+  const patch = page.getByRole("region", { name: /Commit [0-9a-f]+ diff/u });
+  await expect(patch).toContainText("Initial browser workspace");
+  await patch.focus();
+  await page.locator(".main").evaluate(main => { main.scrollTop = main.scrollHeight; });
+  const first = patch.locator(".added").first();
+  const last = patch.locator(".added").last();
+  await expect(first).toBeInViewport({ ratio: 1 });
+  // The third addition is a long paragraph, not a single drawn line.
+  const lines = await first.evaluate(row => {
+    const pane = row.closest(".workspace-diff")!.getBoundingClientRect();
+    return (pane.bottom - row.getBoundingClientRect().top) / parseFloat(getComputedStyle(row).lineHeight);
+  });
+  expect(lines).toBeGreaterThanOrEqual(4);
+  await patch.press("End");
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(patch.locator(".git-diff-header")).not.toBeInViewport();
+  await patch.press("Home");
+  await expect(patch.locator(".git-diff-header code").first()).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("button", { name: /Reveal a changed path/ })).toBeInViewport({ ratio: 1 });
+  await page.getByRole("tab", { name: /Explorer/ }).click();
+  await expect(page.getByRole("button", { name: "Folder terms" })).toBeVisible();
 });
 
 test("source status and history open real patch documents with the shared preview lifecycle", async ({ page }, testInfo) => {
@@ -305,6 +344,24 @@ test("each workbench destination names itself and its modal closes on Escape", a
   // A context-menu item unmounts with its menu, so restoring focus to "whatever
   // opened this" dropped the keyboard on `<body>`. It lands back on the row.
   await expect(page.locator(":focus")).toHaveClass(/tree-row/u);
+});
+
+test("a long filename leaves the temporary save destination visible on a narrow phone", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "phone save strip");
+  await page.setViewportSize({ width: 320, height: 664 });
+  await openIsolatedWorkspace(page);
+  const filename = "quarterly-report-with-a-name-wider-than-the-phone-screen.md";
+  await page.getByRole("button", { name: "New file", exact: true }).tap();
+  const create = page.getByRole("dialog", { name: "New file" });
+  await create.getByRole("textbox").fill(filename);
+  await create.getByRole("button", { name: "Create", exact: true }).tap();
+  await page.getByRole("textbox", { name: `Edit ${filename}` }).fill("Temporary work");
+  const destination = page.locator(".editor-strip__meta").getByText("Temporary workspace · Clears on reload", { exact: true });
+  await expect(destination).toBeVisible();
+  await expect(destination).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "Save", exact: true }).tap();
+  await expect(page.locator(".workbench-notice")).toContainText(`Saved ${filename}`);
+  await expect(destination).toBeInViewport({ ratio: 1 });
 });
 
 test("mobile workbench uses pane switching and an explicit folder move sheet", async ({ page }, testInfo) => {

@@ -15,12 +15,12 @@ Use:
 
 Avoid:
 
-- literal gears, dirigibles, captain/crew ranks, fictional places, or lore;
+- literal gears, decorative dirigibles, captain/crew ranks, fictional places, or lore;
 - generic AI purple, neon cyberpunk, scanlines, glass everywhere, broad gradients, and particle canvases;
 - decorative motion, heavy shadows, ornate chrome, or bitmap texture downloads;
 - copying the supplied mockup theme or layout verbatim.
 
-The name Airship can remain a memorable product mark. Product copy stays direct: Session, Workspace, Sources, Worktree, Providers, Vault, Device—not Bridge, Engine Room, Captain, or other role-play vocabulary.
+The Airship mark, Pilot, shows an airship head-on. Two curved side panels frame a terminal prompt (`>_`) cut into the center panel, with a separate gondola below. Keep the silhouette and cutout consistent in the interface, favicon and extension. Product copy stays direct: Session, Workspace, Sources, Worktree, Providers, Vault, Device—not Bridge, Engine Room, Captain, or other role-play vocabulary.
 
 ## Performance is visual quality
 

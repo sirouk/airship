@@ -72,6 +72,8 @@ describe("local development CSP", () => {
       "assets/workspace-adapter-def.js",
       "assets/local-device-keyring-ghi.js",
       "assets/provider-connections-view-jkl.js",
+      "assets/phala-e2ee-klm.js",
+      "assets/provider-hash-utils-lmn.js",
       "assets/skills-manager-view-mno.js",
     ];
     expect(resolveAirshipModulePreloadDependencies("index.html", dependencies, {

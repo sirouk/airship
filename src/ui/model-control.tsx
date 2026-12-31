@@ -3,6 +3,8 @@ import type { ComponentChildren } from "preact";
 import { Icon } from "./icons";
 import { MenuSelect } from "./menu-select";
 
+export const CHUTES_ACTIVATION_NOTICE = "Activating a model checks it with Chutes. No message is sent.";
+
 export type ModelControlOption = Readonly<{
   id: string;
   label: string;

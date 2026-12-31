@@ -31,7 +31,7 @@
    one round control in the topbar was filled with a dark-build tint. */
 .menu-select.compact .menu-select-trigger { justify-content:center; width:44px; height:44px; min-height:44px; padding:0; border-radius:50%; color:var(--brass-bright); background:color-mix(in srgb,var(--accent) 6.5%,transparent); }
 .menu-select.compact .menu-select-caret { position:absolute; right:-2px; bottom:-2px; display:grid; place-items:center; width:16px; height:16px; border:1.5px solid var(--ground); border-radius:50%; color:var(--ink); background:var(--surface-raised); font-size:var(--fs-micro); }
-.menu-select.compact .menu-select-popover { position:fixed; top:58px; right:8px; bottom:auto; width:min(320px,calc(100vw - 16px)); }
+.menu-select.compact .menu-select-popover { position:fixed; top:58px; left:auto; right:8px; bottom:auto; width:min(320px,calc(100vw - 16px)); }
 /*
  * The phone's profile control: one mark, one ring.
  *

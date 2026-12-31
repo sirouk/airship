@@ -39,6 +39,38 @@ test("a first-ever visit starts a new unsaved conversation without reporting los
   await expect(page.locator(".composer-notice").filter({ hasText: LOST_WORK_NOTICE })).toHaveCount(0);
 });
 
+test("a disconnected phone can discover local tools before sending any message", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "touch discovery");
+  await page.setViewportSize({ width: 320, height: 664 });
+  await page.goto("/");
+  await waitForShellSettled(page);
+  const intro = page.getByRole("region", { name: "About this conversation" });
+  await expect(intro).toContainText(/demo.*connect a model/i);
+  const workspace = intro.getByRole("button", { name: "Open workspace" });
+  const terminal = intro.getByRole("button", { name: "Terminal" });
+  for (const action of [workspace, terminal]) {
+    await expect(action).toBeVisible();
+    await expect(action).toBeInViewport({ ratio: 1 });
+  }
+  await workspace.tap();
+  await expect(page.getByRole("tree", { name: "Workspace files" })).toBeVisible();
+  const chat = page.getByRole("navigation", { name: "Mobile navigation" }).getByRole("button", { name: "Chat" });
+  await chat.tap();
+  await terminal.tap();
+  await expect(page.getByRole("heading", { name: "Terminal", level: 1 })).toBeVisible();
+  await chat.tap();
+  await expect(page.locator(".message.user")).toHaveCount(0);
+  const composer = page.getByRole("combobox", { name: "Message Airship" });
+  await expect(composer).toHaveAttribute("placeholder", "Message or type /");
+  await composer.tap();
+  await composer.fill("/");
+  const help = page.getByRole("listbox", { name: /Available slash commands/u }).getByRole("option", { name: /\/help/u });
+  await expect(help).toBeInViewport({ ratio: 1 });
+  await help.tap();
+  await expect(composer).toHaveValue(/^\/help\s*$/u);
+  await expect(page.locator(".message.user")).toHaveCount(0);
+});
+
 /**
  * A first-run promise has to land somewhere that keeps it.
  *
@@ -72,7 +104,9 @@ test("the first-run keep link lands on the destination that keeps it, with its c
   await expect(create).toHaveAttribute("data-vault-create", "true");
   await expect(route.getByRole("button", { name: "Create a device Vault" })).toHaveCount(0);
   // Nothing has been enrolled by the navigation, and the route says so.
-  await expect(route).toContainText("Save one recovery key, then confirm. Cancelling changes nothing.");
+  await expect(route.locator(".vault-view__state-copy")).toContainText("Your recovery key reopens this Vault. If it’s cleared, you also need an encrypted backup.");
+  await expect(route.locator(".local-device-vault__choice").filter({ has: page.locator("[data-vault-create]") }))
+    .toContainText("After setup, choose “Download encrypted backup” here. Cancelling changes nothing.");
   await expect(route.locator(".local-device-vault__ceremony")).toHaveCount(0);
   await expect(route).toContainText("Not set up yet");
 

@@ -115,7 +115,7 @@ describe("sessionIntegrityRow", () => {
     expect(row.autoExpanded).toBe(true);
     expect(row.state).toBe("attention");
     expect(row.pills[0]?.label).toBe("Journal is incomplete");
-    expect(row.pills[0]?.detail).toBe("2 of 9 events inspected · 1 turn");
+    expect(row.pills[0]?.detail).toBe("2 of 9 events inspected · 1 model turn");
   });
 
   it("fails open on a blocked resume and ranks it above a healthy structure", () => {
@@ -172,6 +172,15 @@ describe("sessionIntegrityRow", () => {
     // Collapse may only ever hide agreement, and there is nothing here to
     // disagree about — an empty record must not force its own expansion.
     expect(row.autoExpanded).toBe(false);
+  });
+
+  it("distinguishes local work from an empty model transcript without masking resume problems", () => {
+    const input = integrityInput({
+      messageCount: 0, hasLocalActivity: true,
+      history: { status: "consistent", label: "Journal structure passed", checkedEvents: 5, totalEvents: 5, turnCount: 0 },
+    });
+    expect(sessionIntegrityRow(input).pills.map((pill) => pill.label)).toEqual(["Structure passed", "Ready to resume", "Local activity only"]);
+    expect(sessionIntegrityRow({ ...input, transcriptReplayFailed: true }).autoExpanded).toBe(true);
   });
 
   it("still reads a used conversation normally when a message count is supplied", () => {
@@ -256,7 +265,7 @@ describe("sessionEmptyState", () => {
     // The route always passes `profileId` to `library.list`, so a sentence that
     // claimed the whole journal told a person their conversation does not
     // exist anywhere when it exists under another profile.
-    expect(state.lines[0]).toBe("Searched this profile's conversations by title, model, profile and fork source.");
+    expect(state.lines[0]).toBe("Searched this profile's conversations by title, ID, provider, model, profile, fork source and visible command name.");
     expect(state.lines[0]).not.toContain("every conversation in this journal");
     expect(state.offersClear).toBe(true);
   });

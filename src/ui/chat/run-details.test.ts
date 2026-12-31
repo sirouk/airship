@@ -89,6 +89,22 @@ describe("RunDetails receipt disclosure", () => {
     expect(renderedText(ReceiptTraceDetails({ receipt }))).toContain(label);
   });
 
+  it("identifies the checked Phala gateway without attributing checks to GPUs or the upstream model", () => {
+    const receipt: ConversationReceipt = {
+      ...RECEIPT, provider: "phala",
+      endpointCheck: {
+        protocol: "phala-ohttp-v3", checkedAt: RECEIPT.createdAt, mrTd: "e".repeat(96),
+        composeHash: "c".repeat(64), decryptedChunks: 4,
+      },
+    };
+    const fields = receiptTraceFields(receipt);
+    expect(fields).toContainEqual({ key: "compose", label: "Gateway compose SHA-256", value: "c".repeat(64), kind: "code" });
+    expect(fields).toContainEqual({ key: "checked", label: "TDX gateway checked at", value: RECEIPT.createdAt, kind: "timestamp" });
+    expect(fields).toContainEqual({ key: "chunks", label: "Decrypted events", value: "4", kind: "text" });
+    expect(renderedText(ReceiptTraceDetails({ receipt }))).not.toMatch(/NVIDIA|GPU signatures|Decrypted chunks/u);
+    expect(runDetailsLabel(receipt)).toMatch(/^Intel TDX gateway\. Provider phala\. Run urn:receipt:/u);
+  });
+
   it("does not guess a check type for legacy Chutes receipts or relabel Venice", () => {
     const checkedAt = "2026-08-20T16:21:22.000Z";
     const check = { checkedAt, mrTd: "a".repeat(96), decryptedChunks: 2 };
@@ -130,6 +146,13 @@ describe("RunDetails receipt disclosure", () => {
     expect(receiptOriginLabel(RECEIPT)).toBe("Local run record");
     expect(receiptOriginLabel({ ...RECEIPT, origin: "provider" })).toBe("Provider metadata");
     expect(runDetailsLabel(RECEIPT)).toContain("Opens recorded origin, timestamps, identifiers, available digests, and assessment limits.");
+  });
+
+  it("starts the accessible demo label with the visible name and retains the provider and receipt", () => {
+    expect(runDetailsLabel({ ...RECEIPT, provider: "airship-demo" })).toMatch(
+      /^Demo run details\. Provider airship-demo\. Run urn:receipt:/u,
+    );
+    expect(runDetailsLabel(RECEIPT)).toMatch(/^Run details\. Provider provider-route\./u);
   });
 
   it("clips opaque provider ids without making the transcript a horizontal scroller", async () => {

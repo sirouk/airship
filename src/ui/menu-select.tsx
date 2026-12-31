@@ -106,6 +106,7 @@ export function MenuSelect({
   compact = false,
   disabled = false,
   placement = "up",
+  context,
   leading,
 }: Readonly<{
   ariaLabel: string;
@@ -116,6 +117,7 @@ export function MenuSelect({
   compact?: boolean;
   disabled?: boolean;
   placement?: "up" | "down";
+  context?: string;
   leading?: (option: MenuSelectOption) => ComponentChildren;
 }>) {
   const root = useRef<HTMLDivElement>(null);
@@ -371,6 +373,7 @@ export function MenuSelect({
       </button>
       {open ? (
         <div ref={popover} class="menu-select-popover">
+          {context && <small class="menu-select-context">{context}</small>}
           {/*
             The sheet says whose it is, and offers a way out.
 

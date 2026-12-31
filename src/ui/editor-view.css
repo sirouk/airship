@@ -153,7 +153,10 @@
 @media (max-width: 760px) {
   /* In the one-pane phone layout, keep the empty picker in Explorer. A
      mounted or reconnecting folder and its authority terms always stay. */
-  .editor-route:has(.workbench-editor.mobile-active .code-editor) .local-folder:has([data-local-folder-open]):not(:has(.local-folder__notice)) { display: none; }
+  .editor-route:has(.workbench-editor.mobile-active :is(.code-editor, .workspace-diff)) .local-folder:has([data-local-folder-open]):not(:has(.local-folder__notice)) { display: none; }
+  /* A wrapped Save or Reveal message has its own row below the editor.
+     Let that row extend the page instead of taking all the code's height. */
+  .editor-route__panel:has(.workbench-notice) { --notice-space: 8rem; }
   .source-tools-scrim {
     padding: 0;
   }
@@ -300,7 +303,13 @@
 @media (max-width: 760px), (max-height: 540px) {
   .main:has(> .editor-route) { overflow-y: auto; }
   .editor-route__panel { flex-basis: 0; min-height: 17rem; }
-  .editor-route__panel:has(.workbench-editor.mobile-active) { min-height: 19rem; }
+  .editor-route__panel:has(.workbench-editor.mobile-active) { min-height: calc(19rem + var(--notice-space, 0px)); }
+  .editor-route__panel:has(.workbench-editor.mobile-active .workspace-diff) { min-height: calc(21rem + var(--notice-space, 0px)); }
+}
+
+@media (max-height: 540px) {
+  /* Keep idle setup in Explorer. Never hide a mounted folder or an error. */
+  .editor-route:has(.workspace-scm):has(.workspace-diff) .local-folder:has([data-local-folder-open]):not(:has(.local-folder__notice)) { display: none; }
 }
 
 @media (max-width: 640px) {

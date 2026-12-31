@@ -141,12 +141,38 @@ export const VENICE_PROVIDER = provider({
   documentationUrl: "https://docs.venice.ai/",
 });
 
+export const PHALA_PROVIDER = provider({
+  version: 1,
+  id: "phala",
+  label: "Phala",
+  protocol: "openai-compatible",
+  contentEncryption: "phala-ohttp-v3",
+  transportBoundary: "provider-tls",
+  baseUrl: "https://inference.phala.com/v1/",
+  modelsUrl: "https://inference.phala.com/v1/models",
+  oauth: {
+    state: "not-documented",
+    detail: "Use a Phala API key. The model directory is public and does not check the key.",
+  },
+  authMethods: [{
+    id: "phala-api-key",
+    kind: "api-key",
+    label: "Phala API key",
+    header: { name: "Authorization", scheme: "bearer" },
+    browserUse: "dangerous-user-opt-in",
+    warning: BROWSER_DIRECT_API_KEY_WARNING,
+  }],
+  capabilities: ["invoke", "models:list"],
+  documentationUrl: "https://docs.phala.com/phala-cloud/confidential-ai/confidential-model/api-reference/overview",
+});
+
 export const OFFICIAL_CLOUD_PROVIDERS = deepFreeze([
   OPENAI_PROVIDER,
   ANTHROPIC_PROVIDER,
   XAI_PROVIDER,
   CHUTES_PROVIDER,
   VENICE_PROVIDER,
+  PHALA_PROVIDER,
 ]) as readonly InferenceProviderDescriptor[];
 
 function provider(value: InferenceProviderDescriptor): InferenceProviderDescriptor {

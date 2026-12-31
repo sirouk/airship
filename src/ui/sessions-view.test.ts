@@ -20,7 +20,7 @@ describe("current journal adapter disclosure", () => {
   });
 
   it("renders the receipt assessment scope and complete receipt records in Sessions", () => {
-    expect(source).toContain("const receiptAssessment = integrity.pills.find((pill) => pill.key === \"receipts\")!");
+    expect(source).toContain("const [structure, , receiptAssessment] = integrity.pills;");
     expect(source).toContain("{receiptAssessment.detail}");
     expect(source).toContain("<ReceiptTraceDetails receipt={receipt} includeAssessmentScope={false} />");
     expect(source).toContain("{receipt.receiptId}");
@@ -121,7 +121,7 @@ describe("conversation library scope", () => {
     expect(source).toContain('{outOfResults ? <p class="session-library-actions-caption">{SESSION_OUT_OF_RESULTS_CAPTION}</p> : null}');
     expect(source).toContain('heading="Current journal adapter"');
     expect(source).toContain('<DurabilityIndicator state={durability.state} detail={durability.detail} />');
-    expect(source).toContain('<strong>Manifest pins and transcript · {detail.transcript.messages.length} message');
+    expect(source).toContain('<strong>{sessionTranscriptSummary(transcript)}</strong>');
     expect(source).not.toContain('onOpenProof');
     expect(source).not.toContain('Icon name="proof"');
     expect(source).not.toContain('>Proof</button>');
@@ -173,7 +173,7 @@ describe("conversation library empty states", () => {
 
 describe("fork legibility", () => {
   it("states why the runtime requires a fork, where the fork is decided", () => {
-    expect(source).toContain("const requirement = forkRequirement(compatibility, detail.history);");
+    expect(source).toContain("const requirement = forkRequirement(compatibility, history);");
     expect(source).toContain("Why this needs a fork · {requirement.label}");
     // One rendering of the reasons, used by the integrity expansion and by the
     // fork panel, so the two cannot drift apart.
@@ -182,11 +182,12 @@ describe("fork legibility", () => {
   });
 
   it("makes the transcript findable by its size, since it lives only in that disclosure", () => {
-    expect(source).toContain("Manifest pins and transcript · {detail.transcript.messages.length} message");
+    expect(source).toContain("<summary><span>Runtime record</span><strong>{sessionTranscriptSummary(transcript)}</strong></summary>");
   });
 
   it("traces an Unfinished verdict to the observations that produced it", () => {
-    expect(source).toContain("structural observation${detail.history.issues.length === 1 ? \"\" : \"s\"} below");
+    expect(source).toContain("{structure.detail}{history.issues.length ? ` · ${observations} below`");
+    expect(source).toContain("<summary>{observations}</summary>");
   });
 
   it("keeps quarantine and audit results neutral and local to the journal", () => {

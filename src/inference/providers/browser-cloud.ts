@@ -25,7 +25,8 @@ import { abortable } from "../abortable";
 import { ChatGPTRenewalError, type InferenceConnectionRegistry } from "./connection-registry";
 import { LOOPBACK_PROXY } from "./loopback-proxy";
 import type { prepareVeniceRequest, VeniceEvidence } from "./venice-e2ee";
-import type { ChutesChecks, ChutesEvidence, sealChutesRequest } from "./chutes-e2ee";
+import type { createPhalaChannel, PhalaAudit, PhalaEvidence } from "./phala-e2ee";
+import type { ChutesChecks, ChutesEvidence, ReadEvidence, sealChutesRequest } from "./chutes-e2ee";
 import { ExtensionBridgeClient, pageExtensionBridge } from "../bridge/client";
 import {
   ANTHROPIC_OAUTH_INFERENCE_HEADERS,
@@ -36,6 +37,8 @@ import {
 
 export type ProviderApiKeyGetter = () => string | Promise<string>;
 export type ProviderFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+export type EncryptionEvidence = VeniceEvidence | ChutesEvidence | PhalaEvidence;
+export type PhalaAuditCheck = (signal: AbortSignal) => Promise<PhalaAudit>;
 
 /**
  * What a transport actually borrowed for one request. The kind decides the
@@ -57,6 +60,8 @@ type SelectedConnectionAuth = Readonly<{
 export type BrowserCloudTransportOptions = Readonly<{
   connectionId: string;
   gatewayTextOnly?: boolean;
+  /** Shared only between discovery and promotion of this connection. */
+  phala?: { channel?: ReturnType<typeof createPhalaChannel> };
   /** Connection-local route IDs only. Fabric publishes them with the validated model roster. */
   chuteCatalog?: {
     routes: ReadonlyMap<string, string>;
@@ -85,7 +90,7 @@ export type BrowserCloudTransportOptions = Readonly<{
    * connection-wide default then applies.
    */
   maxOutputTokensForModel?: (modelId: string) => number | undefined;
-  onEncryptionEvidence?: (evidence: VeniceEvidence | ChutesEvidence) => void;
+  onEncryptionEvidence?: (evidence: EncryptionEvidence, audit?: PhalaAuditCheck) => void;
   /**
    * Page-side extension bridge for OAuth-token routes.
    *
@@ -113,6 +118,7 @@ export type ProviderTransportErrorCode =
   | "chutes-verification-limit"
   | "chutes-discovery-limit"
   | "chutes-inference-limit"
+  | "phala-refused"
   | "tool-call-invalid"
   | "encryption-failed"
   /** No extension answered, or it will not carry this provider. Never a network verdict. */
@@ -154,6 +160,7 @@ const PROVIDER_TRANSPORT_MESSAGES: Readonly<
   "chutes-verification-limit": "Chutes limited hardware verification (HTTP 429). This request was not sent to the model. Try again later.",
   "chutes-discovery-limit": "Chutes limited endpoint discovery (HTTP 429). This request was not sent to the model. Try again later.",
   "chutes-inference-limit": "Chutes declined encrypted inference (HTTP 429). Check usage or retry later.",
+  "phala-refused": "Phala rejected the encrypted request. Check the key and usage before retrying.",
   "invalid-content-type": "Inference provider returned an unsupported response type.",
   "response-too-large": "Inference provider response exceeded a client limit.",
   "invalid-response": "Inference provider returned an invalid streaming response.",
@@ -296,7 +303,7 @@ type ResolvedBrowserOptions = Readonly<{
   maxToolArgumentChars: number;
   maxOutputTokens: number;
   maxOutputTokensForModel?: (modelId: string) => number | undefined;
-  onEncryptionEvidence?: (evidence: VeniceEvidence | ChutesEvidence) => void;
+  onEncryptionEvidence?: BrowserCloudTransportOptions["onEncryptionEvidence"];
   now: () => number;
 }>;
 
@@ -554,6 +561,14 @@ export class OpenAiCompatibleBrowserTransport implements InferenceTransport {
     return this.delegate.listModels(signal);
   }
 
+  prepareEndpoint(model: string, signal: AbortSignal) {
+    return this.delegate.prepareEndpoint(model, signal);
+  }
+
+  disposeChecks() {
+    this.delegate.disposeChecks();
+  }
+
   stream(request: InferenceRequest, signal: AbortSignal, onSetup?: (status: string) => void): AsyncIterable<InferenceEvent> {
     return this.delegate.stream(request, signal, onSetup);
   }
@@ -563,6 +578,9 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
   private readonly chuteCatalog: NonNullable<BrowserCloudTransportOptions["chuteCatalog"]>;
   private get chuteIds() { return this.chuteCatalog.routes; }
   private checks?: ChutesChecks;
+  private readonly phala?: BrowserCloudTransportOptions["phala"];
+  private discoveryOrder = 0;
+  private readonly preparing = new Set<string>();
   private readonly textOnly: boolean;
   readonly id: string;
   get posture() {
@@ -577,21 +595,86 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
     this.textOnly = provider.providerId === LOOPBACK_PROXY.id && options.gatewayTextOnly === true;
     this.chuteCatalog = options.chuteCatalog ?? { routes: new Map() };
     this.id = this.textOnly ? `${provider.transportId}-text` : provider.transportId;
-    this.options = resolveOptions(options);
+    const resolved = resolveOptions(options);
+    if (provider.contentEncryption === "phala-ohttp-v3") {
+      const phala = this.phala = options.phala ?? {};
+      // Both the public catalog and the authenticated POST must use OHTTP.
+      // Only the verifier gets the underlying fetch, never as a fallback.
+      this.options = {
+        ...resolved,
+        fetch: async (input, init) => {
+          try {
+            const { createPhalaChannel } = await import("./phala-e2ee");
+            init?.signal?.throwIfAborted();
+            const channel = phala.channel ??= createPhalaChannel(resolved.fetch);
+            return await channel.fetch(input, init);
+          } catch {
+            throw new ProviderTransportError("encryption-failed", init?.method === "GET"
+              ? "Phala gateway check failed. Check your connection and Airship updates. No API key was sent."
+              : providerTransportMessage("encryption-failed"));
+          }
+        },
+      };
+    } else this.options = resolved;
+  }
+
+  private readonly readProviderJson: ReadEvidence = async (url, authorized, signal) => {
+    const response = authorized ? await this.request(url, { method: "GET" }, signal, false)
+      : await sendProviderRequest({
+        url, init: { method: "GET" }, headers: {}, streaming: false,
+        options: this.options, displayName: this.provider.displayName, signal,
+      });
+    if (!response.ok) {
+      discardBody(response);
+      const message = this.provider.contentEncryption === "venice-e2ee-v1" ? "Attestation rejected."
+        : this.phala ? "Phala catalog unavailable." : "TEE policy unavailable.";
+      throw new ProviderTransportError("http", message, response.status, retryAfterOption(response));
+    }
+    return readJson(response, this.options.maxJsonBytes, this.provider.displayName, signal);
+  };
+
+  private async discover(id: string, signal: AbortSignal) {
+    const order = ++this.discoveryOrder;
+    const directory = await this.readProviderJson("https://api.chutes.ai/e2e/instances/" + encodeURIComponent(id), true, signal);
+    return { order, directory };
+  }
+
+  // This is a GET-only hint. No prompt, stored nonce, or "last reply" evidence.
+  // A foreground send always reads its own directory before joining a check.
+  async prepareEndpoint(model: string, signal: AbortSignal) {
+    const id = this.chuteIds.get(model);
+    if (!id || this.provider.contentEncryption !== "chutes-e2ee-v1" || this.preparing.has(id)
+      || (this.checks && !this.checks.shouldPrepare(id))) return;
+    this.preparing.add(id);
+    const lifetime = new RequestLifetime(signal, Math.min(this.options.totalTimeoutMs, 60_000));
+    try {
+      const [directory, { ChutesChecks, SupersededCheck }] = await Promise.all([
+        this.discover(id, lifetime.signal), import("./chutes-e2ee"),
+      ]);
+      lifetime.signal.throwIfAborted();
+      if (this.chuteIds.get(model) !== id) return;
+      const checks = this.checks ??= new ChutesChecks();
+      if (checks.shouldPrepare(id)) {
+        try { await checks.select(id, directory, this.readProviderJson, lifetime.signal, undefined, true); }
+        catch (error) { if (!(error instanceof SupersededCheck)) throw error; }
+      }
+    } finally {
+      lifetime.dispose();
+      this.preparing.delete(id);
+    }
+  }
+
+  disposeChecks() {
+    this.checks?.dispose();
   }
 
   async listModels(
     parentSignal: AbortSignal = new AbortController().signal,
   ): Promise<readonly InferenceModelDescriptor[]> {
-    const lifetime = new RequestLifetime(parentSignal, this.options.totalTimeoutMs);
+    const timeout = this.options.totalTimeoutMs;
+    const lifetime = new RequestLifetime(parentSignal, this.phala ? Math.min(timeout, 30_000) : timeout);
     try {
-      const response = await this.request(
-        this.provider.modelsUrl,
-        { method: "GET" },
-        lifetime.signal,
-        false,
-      );
-      const payload = await readJson(response, this.options.maxJsonBytes, this.provider.displayName, lifetime.signal);
+      const payload = await this.readProviderJson(this.provider.modelsUrl, !this.phala, lifetime.signal);
       const observedAt = new Date(this.options.now()).toISOString();
       const sourceUrl = this.provider.providerId === LOOPBACK_PROXY.id ? undefined : this.provider.modelsUrl;
       const chuteIds = new Map<string, string>();
@@ -599,6 +682,8 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
         catalogRecords(payload).slice(0, 2_048).flatMap((record) => {
           const id = boundedString(record.id, 512);
           if (!id) return [];
+          if (this.phala && (record.is_tee !== true
+            || !stringArray(record.supported_endpoints)?.includes("/v1/chat/completions"))) return [];
           if (this.provider.contentEncryption === "chutes-e2ee-v1") {
             const route = record.chute_id;
             if (typeof route !== "string" || !/^[a-z0-9_-]{1,128}$/iu.test(route) || record.confidential_compute === false) return [];
@@ -611,11 +696,7 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
             || spec.offline === true || features.supportsE2EE !== true || features.supportsTeeAttestation !== true
             || !stringArray(features.e2eeProtocols)?.includes("v1"))) return [];
           return [
-            Object.freeze({
-              version: 1 as const,
-              connectionId: this.options.connectionId,
-              connectionGeneration: this.options.connectionGeneration,
-              providerId: this.provider.providerId,
+            directoryModel(this.options, this.provider.providerId, observedAt, sourceUrl, {
               id,
               label: id,
               capabilities: this.textOnly ? Object.freeze({
@@ -629,20 +710,10 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
                 ...(typeof features.supportsReasoning === "boolean"
                   ? { reasoning: capabilityEvidence(features.supportsReasoning, observedAt) } : {}),
               }) : chatDirectoryCapabilities(record, observedAt),
-              availability: Object.freeze({
-                state: "unknown" as const,
-                source: "provider-directory" as const,
-                observedAt,
-              }),
               ...directoryTokenLimits(encrypted ? {
                 context_length: spec.availableContextTokens ?? record.context_length,
                 max_output_length: spec.maxCompletionTokens,
               } : record),
-              source: Object.freeze({
-                kind: "provider-directory" as const,
-                observedAt,
-                ...(sourceUrl ? { sourceUrl } : {}),
-              }),
             }),
           ];
         }),
@@ -669,7 +740,7 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
     let chutes: Awaited<ReturnType<typeof sealChutesRequest>> | undefined;
     let preparing = Boolean(this.provider.contentEncryption);
     let setupStage = "Provider setup";
-    let chutesCheckFailure: string | undefined;
+    let chutesCheckFailure: ProviderTransportError | undefined;
     try {
       if (this.textOnly) {
         if (request.messages.some((message) => message.images?.length || message.toolCalls?.length || message.role === "tool")) {
@@ -684,53 +755,40 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
         if (!id) throw new ProviderTransportError("encryption-failed", "No encrypted route for model.");
         setupStage = "Chutes endpoint discovery";
         onSetup?.("Connecting to encrypted endpoint");
-        const [directory, { sealChutesRequest, ChutesChecks, ChutesCheckError, EvidenceLimit }] = await Promise.all([
-          this.request("https://api.chutes.ai/e2e/instances/" + encodeURIComponent(id),
-            { method: "GET" }, lifetime.signal, false)
-            .then((leases) => readJson(leases, this.options.maxJsonBytes, this.provider.displayName, lifetime.signal)),
+        const [directory, { sealChutesRequest, ChutesChecks, ChutesCheckError, EvidenceLimit, SupersededCheck }] = await Promise.all([
+          this.discover(id, lifetime.signal),
           abortable(lifetime.signal, () => import("./chutes-e2ee")),
         ]);
         const checks = this.checks ??= new ChutesChecks();
         setupStage = "Chutes endpoint verification";
         try {
           chutes = await abortable(lifetime.signal, () => sealChutesRequest(directory, request.model, id, JSON.stringify(buildOpenAiPayload(request)), lifetime.signal,
-            async (url, authorized) => {
-              const response = authorized ? await this.request(url, { method: "GET" }, lifetime.signal, false)
-                : await sendProviderRequest({
-                  url, init: { method: "GET" }, headers: {}, streaming: false,
-                  options: this.options, displayName: this.provider.displayName, signal: lifetime.signal,
-                });
-              if (!response.ok) {
-                discardBody(response);
-                throw new ProviderTransportError("http", "TEE policy unavailable.", response.status, retryAfterOption(response));
-              }
-              return readJson(response, this.options.maxJsonBytes, this.provider.displayName, lifetime.signal);
-            }, checks, onSetup));
+            this.readProviderJson, checks, onSetup));
           onSetup?.("Encrypted exchange");
         } catch (error) {
           if (lifetime.signal.aborted) throw normalizedAbort(lifetime.signal);
           if (error instanceof EvidenceLimit) {
             throw new ProviderTransportError("chutes-verification-limit", "Verification limited.", 429);
           }
+          if (error instanceof SupersededCheck) {
+            throw new ProviderTransportError("setup-interrupted", "Chutes endpoint changed. No prompt was sent on this attempt.");
+          }
           // Only the checker's fixed stage labels can become public setup text.
-          if (error instanceof ChutesCheckError) chutesCheckFailure = error.message;
+          if (error instanceof ChutesCheckError) {
+            chutesCheckFailure = new ProviderTransportError(
+              error.stage === "missing report" ? "setup-interrupted" : "encryption-failed", error.message,
+            );
+          }
           throw error;
         }
+      } else if (this.phala) {
+        onSetup?.("Verifying Phala gateway");
       } else if (this.provider.contentEncryption === "venice-e2ee-v1") {
         try {
           const { prepareVeniceRequest } = await abortable(lifetime.signal, () => import("./venice-e2ee"));
           lifetime.signal.throwIfAborted();
-          encrypted = await abortable(lifetime.signal, () => prepareVeniceRequest(request, async (url) => {
-            const report = await sendProviderRequest({
-              url, init: { method: "GET" }, headers: {}, streaming: false,
-              options: this.options, displayName: this.provider.displayName, signal: lifetime.signal,
-            });
-            if (!report.ok) {
-              discardBody(report);
-              throw new ProviderTransportError("http", "Attestation rejected.", report.status, retryAfterOption(report));
-            }
-            return readJson(report, this.options.maxJsonBytes, this.provider.displayName, lifetime.signal);
-          }, lifetime.signal));
+          encrypted = await abortable(lifetime.signal, () => prepareVeniceRequest(request,
+            (url) => this.readProviderJson(url, false, lifetime.signal), lifetime.signal));
         } catch (error) {
           if (lifetime.signal.aborted) throw normalizedAbort(lifetime.signal);
           if (error instanceof ProviderTransportError) throw error;
@@ -756,6 +814,7 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
         maxToolArgumentsChars: this.options.maxToolArgumentChars,
       });
       let sawDone = false;
+      let decryptedEvents = 0;
       const outer = parseSse(
         response,
         lifetime.signal,
@@ -765,7 +824,7 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
       const limit = this.options.maxSseEventChars;
       const messages = chutes ? chutes.open(outer, new BoundedSseParser(limit), limit) : outer;
       for await (const message of messages) {
-        if (chatStreamReportedFailure(message)) {
+        if (sawDone || chatStreamReportedFailure(message)) {
           throw new ProviderTransportError(
             "invalid-response",
             "Inference provider returned an invalid streaming response.",
@@ -773,8 +832,11 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
         }
         if (message.data.trim() === "[DONE]") {
           sawDone = true;
+          // The last OHTTP frame authenticates EOF after the SSE marker.
+          if (this.phala) continue;
           break;
         }
+        if (this.phala) decryptedEvents++;
         let data = message.data;
         if (encrypted) {
           try {
@@ -787,7 +849,7 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
         yield* this.consume(assembler, data);
       }
       lifetime.signal.throwIfAborted();
-      if (!assembler.hasFinishReason || ((chutes || encrypted) && !sawDone)) {
+      if (!assembler.hasFinishReason || (this.provider.contentEncryption && !sawDone)) {
         throw new ProviderTransportError(
           "stream-truncated",
           `${this.provider.displayName} ended its response before a completion marker.`,
@@ -797,8 +859,16 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
       if (this.textOnly && final.toolCalls.length) {
         throw new ProviderTransportError("tool-call-invalid", "A text-only gateway cannot invoke tools.");
       }
-      const evidence = chutes?.evidence() ?? encrypted?.evidence();
-      if (evidence) this.options.onEncryptionEvidence?.(evidence);
+      const evidence = chutes?.evidence() ?? encrypted?.evidence()
+        ?? this.phala?.channel!.evidence(response, request.model, decryptedEvents);
+      if (evidence) {
+        try {
+          if ("composeHash" in evidence) {
+            this.options.onEncryptionEvidence?.(evidence, (signal) => this.auditPhala(evidence, signal));
+          } else this.options.onEncryptionEvidence?.(evidence);
+        }
+        catch { /* A display observer cannot reject an authenticated answer. */ }
+      }
       for (const call of final.toolCalls) yield { type: "tool-call", call };
       yield {
         type: "completed", finishReason: final.finishReason,
@@ -807,10 +877,20 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
       };
     } catch (error) {
       if (lifetime.signal.aborted) throw providerStreamingFailure(normalizedAbort(lifetime.signal));
+      if (chutesCheckFailure) throw chutesCheckFailure;
+      if (this.phala) {
+        // A failed sealed request may have run, even with an HTTP refusal.
+        if (!(error instanceof ProviderTransportError)) {
+          throw new ProviderTransportError("encryption-failed", providerTransportMessage("encryption-failed"));
+        }
+        if (error.code === "http") {
+          throw new ProviderTransportError("phala-refused", providerTransportMessage("phala-refused"), error.status);
+        }
+      }
       if (preparing && this.provider.contentEncryption === "chutes-e2ee-v1"
         && (!(error instanceof ProviderTransportError) || error.code === "encryption-failed")) {
-        throw new ProviderTransportError("encryption-failed", chutesCheckFailure
-          ?? "Chutes could not prepare the encrypted request. No prompt was sent on this attempt.");
+        throw new ProviderTransportError("encryption-failed",
+          "Chutes could not prepare the encrypted request. No prompt was sent on this attempt.");
       }
       if (this.provider.contentEncryption === "chutes-e2ee-v1"
         && error instanceof ProviderTransportError && error.code === "http" && error.status === 429) {
@@ -834,6 +914,16 @@ export class OpenAiChatCompletionsBrowserTransport implements InferenceTransport
       encrypted?.dispose();
       lifetime.dispose();
     }
+  }
+
+  // The callback keeps a public observation, never the credential or a response body.
+  private auditPhala(evidence: PhalaEvidence, signal: AbortSignal) {
+    return this.options.withCredential(signal, ({ value }) =>
+      abortable(signal, () => this.phala!.channel!.audit(evidence, "Bearer " + value, signal))
+        .catch(() => {
+          signal.throwIfAborted();
+          throw new Error("Phala serving receipt could not be verified.");
+        }));
   }
 
   /** One frame through the shared assembler, re-spoken in this family's codes. */
@@ -910,12 +1000,8 @@ class OpenAiResponsesBrowserTransport implements InferenceTransport {
   ): Promise<readonly InferenceModelDescriptor[]> {
     const lifetime = new RequestLifetime(parentSignal, this.options.totalTimeoutMs);
     try {
-      const response = await this.request(
-        `${this.provider.origin}${this.provider.catalogPath}`,
-        { method: "GET" },
-        lifetime.signal,
-        false,
-      );
+      const sourceUrl = `${this.provider.origin}${this.provider.catalogPath}`;
+      const response = await this.request(sourceUrl, { method: "GET" }, lifetime.signal, false);
       const payload = await readJson(response, this.options.maxJsonBytes, this.provider.displayName, lifetime.signal);
       const observedAt = new Date(this.options.now()).toISOString();
       /*
@@ -936,24 +1022,10 @@ class OpenAiResponsesBrowserTransport implements InferenceTransport {
           // produced from records that never publish them.
           const capabilities = modalityCapabilities(record, observedAt);
           return [
-            Object.freeze({
-              version: 1 as const,
-              connectionId: this.options.connectionId,
-              connectionGeneration: this.options.connectionGeneration,
-              providerId: this.provider.providerId,
+            directoryModel(this.options, this.provider.providerId, observedAt, sourceUrl, {
               id,
               label: plan ? boundedString(record.display_name, 512) || id : id,
               capabilities,
-              availability: Object.freeze({
-                state: "unknown" as const,
-                source: "provider-directory" as const,
-                observedAt,
-              }),
-              source: Object.freeze({
-                kind: "provider-directory" as const,
-                observedAt,
-                sourceUrl: `${this.provider.origin}${this.provider.catalogPath}`,
-              }),
             }),
           ];
         }),
@@ -1147,24 +1219,10 @@ export class AnthropicBrowserTransport implements InferenceTransport {
           const id = boundedString(record.id, 512);
           if (!id) return [];
           return [
-            Object.freeze({
-              version: 1 as const,
-              connectionId: this.options.connectionId,
-              connectionGeneration: this.options.connectionGeneration,
-              providerId: this.provider.providerId,
+            directoryModel(this.options, this.provider.providerId, observedAt, this.provider.modelsUrl, {
               id,
               label: boundedString(record.display_name, 160) ?? id,
               capabilities: Object.freeze({}),
-              availability: Object.freeze({
-                state: "unknown" as const,
-                source: "provider-directory" as const,
-                observedAt,
-              }),
-              source: Object.freeze({
-                kind: "provider-directory" as const,
-                observedAt,
-                sourceUrl: this.provider.modelsUrl,
-              }),
             }),
           ];
         }),
@@ -1833,6 +1891,24 @@ function chatWireFailure(error: unknown): unknown {
       ? "response-too-large" as const
       : "invalid-response" as const;
   return new ProviderTransportError(code, providerTransportMessage(code));
+}
+
+function directoryModel(
+  options: ResolvedBrowserOptions,
+  providerId: string,
+  observedAt: string,
+  sourceUrl: string | undefined,
+  model: Pick<InferenceModelDescriptor, "id" | "label" | "capabilities" | "contextWindowTokens" | "maxOutputTokens">,
+): InferenceModelDescriptor {
+  return Object.freeze({
+    version: 1 as const,
+    connectionId: options.connectionId,
+    connectionGeneration: options.connectionGeneration,
+    providerId,
+    ...model,
+    availability: Object.freeze({ state: "unknown" as const, source: "provider-directory" as const, observedAt }),
+    source: Object.freeze({ kind: "provider-directory" as const, observedAt, ...(sourceUrl ? { sourceUrl } : {}) }),
+  });
 }
 
 function capabilityEvidence(

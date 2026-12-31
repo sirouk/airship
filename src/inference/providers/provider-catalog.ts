@@ -104,7 +104,13 @@ export function normalizeProvider(raw: InferenceProviderDescriptor): InferencePr
   const modelsUrl = raw.modelsUrl
     ? providerBaseUrl(raw.modelsUrl, "Provider models URL", boundary)
     : undefined;
-  if (id === "chutes" || raw.contentEncryption === "chutes-e2ee-v1") {
+  if (id === "phala" || raw.contentEncryption === "phala-ohttp-v3"
+    || [baseUrl, modelsUrl].some((url) => url && /^inference\.phala\.com\.?$/u.test(new URL(url).hostname))) {
+    if (id !== "phala" || raw.contentEncryption !== "phala-ohttp-v3" || raw.protocol !== "openai-compatible"
+      || baseUrl !== "https://inference.phala.com/v1/" || modelsUrl !== "https://inference.phala.com/v1/models") {
+      throw new TypeError("Use the Phala preset with its exact encrypted provider contract.");
+    }
+  } else if (id === "chutes" || raw.contentEncryption === "chutes-e2ee-v1") {
     if (raw.contentEncryption !== "chutes-e2ee-v1" || raw.protocol !== "openai-compatible"
       || id !== "chutes" || baseUrl !== "https://llm.chutes.ai/v1/"
       || modelsUrl !== "https://llm.chutes.ai/v1/models") {

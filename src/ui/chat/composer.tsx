@@ -27,14 +27,14 @@ import { COMPOSER_ATTACHMENT_LIMIT } from "./composer-state";
  * commands is a better carrier than a clipped sentence describing the menu.
  */
 export const COMPOSER_PLACEHOLDER = "Message Airship — / for commands";
-export const COMPOSER_PLACEHOLDER_NARROW = "Message Airship";
+export const COMPOSER_PLACEHOLDER_NARROW = "Message or type /";
 /** Below this width even the em-dash form starts to crowd the send control. */
 export const COMPOSER_NARROW_PLACEHOLDER_QUERY = "(max-width: 480px)";
 /** The words the placeholder no longer spells out, kept verbatim on the control. */
 export const COMPOSER_PLACEHOLDER_TITLE =
   "Ask Airship, or type / for tools and session commands.";
 /** The slash menu is now the carrier for what the placeholder used to describe. */
-export const SLASH_MENU_HEADER = "Commands and session tools · Enter or Tab to accept";
+export const SLASH_MENU_HEADER = "Tap, Enter or Tab to insert";
 
 export function composerPlaceholder(narrow: boolean): string {
   return narrow ? COMPOSER_PLACEHOLDER_NARROW : COMPOSER_PLACEHOLDER;

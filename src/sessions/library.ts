@@ -4,6 +4,7 @@ import { JournalConflictError, SESSION_BOOKKEEPING_EVENT_TYPES, type EventJourna
 import {
   decideSessionResume,
   extractSessionPins,
+  localCommandName,
   materializeSessionMessages,
   querySessionRecords,
   type ActiveSessionRuntime,
@@ -140,6 +141,7 @@ export class SessionLibrary {
     // row falls through to `record.updatedAt` — the same value this method
     // returned before any derivation existed, so the fallback under-claims
     // rather than inventing an activity time.
+    const localCommands = new Map<string, string>();
     const activityRecords = await Promise.all(records.map(async (record) => {
       const events = await this.journal.readEvents(
         record.id,
@@ -151,14 +153,20 @@ export class SessionLibrary {
       // to name two of the three bookkeeping types and re-derived `updatedAt`
       // from the third, which is why merely opening a conversation kept
       // floating it to the top after the journals had stopped counting it.
-      const activity = [...events].reverse().find(
+      const newestFirst = [...events].reverse();
+      const activity = newestFirst.find(
         (event) => !SESSION_BOOKKEEPING_EVENT_TYPES.has(event.type),
       );
+      // Reuse the bounded tail. A newer model request supersedes a local preview.
+      const lastRequest = newestFirst.find(event => event.sessionId === record.id &&
+        (event.type === "local.command.requested" || event.type === "turn.requested"));
+      const command = lastRequest && localCommandName(lastRequest);
+      if (command) localCommands.set(record.id, command);
       return activity && activity.recordedAt !== record.updatedAt
         ? { ...record, updatedAt: activity.recordedAt }
         : record;
     }));
-    return querySessionRecords(activityRecords, query);
+    return querySessionRecords(activityRecords, query, localCommands);
   }
 
   async inspect(

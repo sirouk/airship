@@ -28,6 +28,7 @@ import { parseReasoningVisibility, setReasoningVisibility } from "./chat/reasoni
 import { densityAllows, parsePresentationDensity, setPresentationDensity, usePresentationDensity } from "./density";
 import { randomUuid } from "../core/id";
 import { loadBrowserGit } from "../load-browser-git";
+import { loadDeferredCapabilities } from "../load-deferred-capabilities";
 import { runTurn } from "../load-agent-runtime";
 import { runTurnBeforeNaming } from "./turn-naming";
 import { inspectBrowserExecutionTier } from "../load-execution-runtime";
@@ -163,7 +164,7 @@ import { loadRetryableChunk } from "./chunk-recovery";
 import { MenuSelect } from "./menu-select";
 import { contextActions } from "./context-actions";
 import { MobileNavigation } from "./mobile-navigation";
-import { ModelControl } from "./model-control";
+import { CHUTES_ACTIVATION_NOTICE, ModelControl } from "./model-control";
 import { DeferredRunDetails } from "./chat/deferred-run-details";
 import { CANONICAL_DESTINATIONS, navigationHashForView, navigationViewFromHash, type NavigationView } from "./navigation-model";
 import {
@@ -718,11 +719,6 @@ function readyReturnLedger(): typeof import("./chat/return-ledger") | undefined 
   return loadedReturnLedger;
 }
 
-async function loadDeferredCapabilities() {
-  const broker = await import("../load-deferred-capabilities");
-  return broker.loadDeferredCapabilities();
-}
-
 /*
  * The baked loopback MinIO vault, its disposable credentials and its fixed
  * development workspace key now live in `./local-lab-vault`, reached through
@@ -822,80 +818,21 @@ const SESSION_LIFECYCLE_SHORT: Readonly<Record<SessionLifecycle["state"], string
  * rather than prefilling a prompt whose only possible answer is the demo
  * responder's canned sentence.
  */
-type StarterCard = Readonly<{
-  title: string;
-  hint: string;
-  /**
-   * The one card that carries the weight of the screen.
-   *
-   * Only set where a starter is the thing the person almost certainly came to
-   * do. Three cards of equal weight is a menu, and a menu asks a newcomer to
-   * decide something before they know anything.
-   */
-  lead?: true;
-  action:
-    | Readonly<{ kind: "prompt"; prompt: string }>
-    | Readonly<{ kind: "route"; view: NavigationView }>;
-}>;
-
-const CONNECTED_STARTERS: readonly StarterCard[] = Object.freeze([
+const CONNECTED_STARTERS = Object.freeze([
   Object.freeze({
     title: "Review this setup",
-    hint: "See the provider, model, storage, and tool boundaries",
-    action: Object.freeze({
-      kind: "prompt" as const,
-      prompt: "Summarize this session's current provider, model, storage, workspace, and tool setup. Name any limits that affect the work.",
-    }),
+    hint: "Model, storage and tool limits",
+    prompt: "Summarize this chat’s provider, model, storage, workspace and tool limits.",
   }),
   Object.freeze({
     title: "Inspect this workspace",
     hint: "Read README.md and get oriented",
-    action: Object.freeze({
-      kind: "prompt" as const,
-      prompt: "Inspect README.md and the workspace, then summarize what this project is and suggest a sensible first task.",
-    }),
+    prompt: "Read README.md and inspect the workspace. Summarize the project and suggest a first task.",
   }),
   Object.freeze({
     title: "What can run here?",
     hint: "Available browser execution runtimes",
-    action: Object.freeze({
-      kind: "prompt" as const,
-      prompt: "What execution runtimes are available in this browser right now, and what needs activation before you can run code?",
-    }),
-  }),
-]);
-
-/*
- * Connect leads, and it says what it gives rather than what it is only for.
- *
- * The topbar already renders "Connect a model" as the one filled brass action
- * on the screen, and the empty state disagreed with it: the same act was the
- * third of three equal cards, subtitled "Only chat needs this" — a true
- * sentence that reads, to someone who came here to chat, as a reason to skip
- * it. Two surfaces, one act, opposite weights, and the newcomer's own errand
- * ranked last.
- *
- * The other two stay exactly where they are. That a terminal and a real
- * workspace work in this tab with no account is Airship's most surprising
- * claim, it is already the headline above these cards, and burying it to make
- * Connect louder would trade one misplaced emphasis for another.
- */
-const DISCONNECTED_STARTERS: readonly StarterCard[] = Object.freeze([
-  Object.freeze({
-    title: "Connect a model",
-    hint: "A cloud provider or a model on this machine",
-    lead: true as const,
-    action: Object.freeze({ kind: "route" as const, view: "access" as const }),
-  }),
-  Object.freeze({
-    title: "Open a terminal",
-    hint: "Real processes in this tab, no account",
-    action: Object.freeze({ kind: "route" as const, view: "terminal" as const }),
-  }),
-  Object.freeze({
-    title: "Browse the workspace",
-    hint: "Files, the editor and browser-owned Git",
-    action: Object.freeze({ kind: "route" as const, view: "workspace" as const }),
+    prompt: "Which runtimes are ready in this browser and which need activation?",
   }),
 ]);
 
@@ -1148,11 +1085,14 @@ export function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const deferredOverlayOpener = useRef<HTMLElement>();
   const deferredOverlayFocusReturn = useRef<number>();
-  const requestDeferredOverlay = (target?: DeferredOverlayName): void => {
+  const requestDeferredOverlay = (target?: DeferredOverlayName, source?: HTMLElement): void => {
     if (deferredOverlayFocusReturn.current) {
       cancelAnimationFrame(deferredOverlayFocusReturn.current);
     }
     if (target) {
+      // WebKit does not focus a button on pointer activation. Give both the
+      // lazy loader and the mounted dialog the same return target.
+      source?.focus({ preventScroll: true });
       const opener = deferredOverlayOpenerCandidate(document.activeElement);
       if (opener) deferredOverlayOpener.current = opener;
     } else {
@@ -3708,22 +3648,15 @@ export function App() {
    *
    * Every provider answers "what are you holding" from its own evidence: the
    * cloud store lists its namespace, the device Vault reports the browser's
-   * own storage estimate, and page memory honestly has no enumerable bytes —
-   * what it can count is the work recorded in it this session. A provider
-   * that cannot answer renders nothing rather than a guessed zero.
+   * own storage estimate. Page memory has no enumerable bytes, and
+   * sessionRevision is a refresh trigger, not a count of stored events.
    */
   useEffect(() => {
-    if (view !== "vault") { setVaultUsageFacts(undefined); return; }
     const backend = preferences.vaultBackend;
+    if (view !== "vault" || backend === "ephemeral") { setVaultUsageFacts(undefined); return; }
     let cancelled = false;
     const publish = (facts: VaultUsageFacts | undefined) => { if (!cancelled) setVaultUsageFacts(facts); };
     const detach = () => { cancelled = true; };
-    if (backend === "ephemeral") {
-      publish({ notes: [
-        `${sessionRevision.toLocaleString()} event${sessionRevision === 1 ? "" : "s"} in this tab · cleared on reload`,
-      ] });
-      return detach;
-    }
     if (backend === "local-device") {
       if (!localDeviceStatus) { publish(undefined); return detach; }
       publish({
@@ -4965,7 +4898,7 @@ export function App() {
       const activated = await activateSession(nextSession);
       setSessionRevision((value) => value + 1);
       setMessages([{ ...welcomeMessage, id: randomUuid(), content: unresumableReason
-        ? `${profile.name}'s most recent conversation was not resumed, so Airship started a new one here. ${unresumableReason} That conversation is unchanged and still readable in Sessions. ${welcomeMessage.content}`
+        ? `Airship couldn’t resume the previous chat, so it opened a new one. ${unresumableReason} Find the previous chat in All conversations. ${welcomeMessage.content}`
         : `${profile.name} had no compatible conversation, so Airship started one. ${welcomeMessage.content}` }]);
       setEventCount(activated.headSequence);
       setSessionLifecycle(READY_SESSION_LIFECYCLE);
@@ -5111,6 +5044,10 @@ export function App() {
       setTranscriptBoundary(undefined);
       setSessionRevision((value) => value + 1);
       setRuntimeStatus("New conversation ready");
+      const route = activeExternalRouteRef.current;
+      if (route && active.transport === route.transport && active.model === route.pin.model.id) {
+        inferenceFabric.current?.prepareEndpoint(route.pin);
+      }
       navigate("chat");
       return created;
     } finally {
@@ -5573,7 +5510,7 @@ export function App() {
         ? message.content
         : undefined;
     if ((action === "retry" || action === "edit") && !prompt?.trim()) {
-      setComposerNotice(`The exact prompt for this ${action} is not recoverable, so Airship did not create a misleading partial branch.`);
+      setComposerNotice(`Cannot ${action} without the full prompt. No branch created.`);
       return;
     }
     if (
@@ -6064,7 +6001,7 @@ export function App() {
         )
       : undefined;
     if (externalPreflight && externalPreflight.state !== "ready") {
-      setComposerNotice(`${externalPreflight.detail} This conversation remains read-only; reconnect its exact provider connection to continue. Your prompt remains here.`);
+      setComposerNotice(`${externalPreflight.detail} Read-only until the original provider reconnects. Your prompt remains here.`);
       setRuntimeStatus("Pinned inference route unavailable · prompt preserved");
       requestAnimationFrame(() => textarea.current?.focus());
       return false;
@@ -6913,9 +6850,8 @@ export function App() {
       preserveComposerForDraftIdentity.current = created.id;
       invalidatePendingResend();
       setInput(command);
-      setComposerNotice(leaving
-        ? `New conversation, because a capability command pins its own runtime. The command is ready below — send it to run it. “${leaving}” is untouched; reopen it from the conversation switcher beside the title.`
-        : "New conversation, because a capability command pins its own runtime. The command is ready below — send it to run it.");
+      const notice = "New conversation: a capability command pins its own runtime. Review it below and send it to run it.";
+      setComposerNotice(leaving ? `${notice} Return to “${leaving}” from the chat switcher.` : notice);
       if (!window.matchMedia(MOBILE_SHELL_MEDIA_QUERY).matches) {
         requestAnimationFrame(() => textarea.current?.focus({ preventScroll: true }));
       }
@@ -7889,6 +7825,10 @@ export function App() {
     }
   }
 
+  function keepOnDevice() {
+    if (navigate("vault")) void changeVaultProvider("local-device");
+  }
+
   async function changeVaultProvider(next: VaultBackend): Promise<void> {
     if (vaultProviderSwitchingRef.current || next === preferences.vaultBackend) return;
     if (inferenceRouteChanging.current) {
@@ -8131,6 +8071,7 @@ export function App() {
         setTranscriptBoundary(undefined);
         setRuntimeStatus(RUNTIME_READY_STATUS);
       }
+      fabric.prepareEndpoint(route.pin);
       navigate("chat");
     };
     return transitionAlreadyClaimed
@@ -8224,6 +8165,7 @@ export function App() {
         setSessionRevision((value) => value + 1);
         setRuntimeStatus(`Model changed to ${route.pin.model.label} for this conversation. The profile default for new conversations is unchanged.`);
         setComposerNotice(undefined);
+        fabric.prepareEndpoint(route.pin);
       } finally {
         sessionNavigationChanging.current = false;
       }
@@ -8499,7 +8441,7 @@ export function App() {
       });
       if (!revisedProfile) throw new Error("The skill-policy Profile revision was not created.");
       if (!editingActiveProfile) {
-        setRuntimeStatus(`${revisedProfile.name} skill policy revised · its next switch starts a new pinned conversation · the current conversation remains in All Conversations`);
+        setRuntimeStatus(`${revisedProfile.name} skills updated · next switch starts a new chat`);
         return;
       }
       // From here on the profile's durable skill policy HAS changed, so a
@@ -8518,7 +8460,7 @@ export function App() {
       setMessages([{
         ...welcomeMessage,
         id: randomUuid(),
-        content: `Skill policy changed in this new pinned conversation for ${revisedProfile.name}. The previous conversation remains unchanged and addressable from its URL and All Conversations.`,
+        content: `Skill policy changed in this new pinned conversation for ${revisedProfile.name}. Earlier chats remain in All conversations.`,
       }]);
       setEventCount(activated.headSequence);
       setSessionLifecycle(READY_SESSION_LIFECYCLE);
@@ -8621,7 +8563,7 @@ export function App() {
     requireProfileOwnedSession(target, candidateProfile.profileId, "open");
     const pinnedBinding = target.manifest.inferenceBinding;
     if (!pinnedBinding) {
-      throw new Error("This older conversation does not record an exact inference connection generation, so this return request cannot continue it. No new conversation was created.");
+      throw new Error("Original connection unknown. This chat cannot resume. No new chat was created.");
     }
     if (
       pinnedBinding.providerId !== intent.providerId
@@ -8630,7 +8572,7 @@ export function App() {
       || pinnedBinding.connectionId !== intent.connectionId
       || pinnedBinding.connectionGeneration !== intent.connectionGeneration
     ) {
-      throw new Error("The return request no longer matches this conversation's immutable provider pin. No new conversation was created.");
+      throw new Error("Provider mismatch. No new chat was created.");
     }
 
     const candidateManifest = await createProfileSessionManifest(
@@ -8658,13 +8600,13 @@ export function App() {
       signal,
     );
     if (sessionAuditRefusesResume(audited.report)) {
-      throw new Error("The requested conversation's journal failed its local integrity audit and was not resumed. No new conversation was created.");
+      throw new Error("Journal check failed. No chat was opened or created.");
     }
     if (
       audited.session.headSequence !== detail.session.headSequence
       || audited.session.headDigest !== detail.session.headDigest
     ) {
-      throw new Error("The requested conversation changed during return verification. Retry against its new immutable head; no new conversation was created.");
+      throw new Error("This chat changed. Try again. No new chat was created.");
     }
     const presentation = await stageAuditedSessionPresentation(detail, audited, signal);
     return Object.freeze({ detail, audited, presentation });
@@ -9133,7 +9075,7 @@ export function App() {
    * rest of the mandate: the next action was already obvious, and three
    * buttons were extra weight beside it.
    */
-  const firstRunTranscript = seedOnlyTranscript && !isBranchTranscript && densityAllows("suggestion", appDensity);
+  const firstRunTranscript = inferenceConnected && seedOnlyTranscript && !isBranchTranscript && densityAllows("suggestion", appDensity);
   // The vocabulary this claim belongs to owns the mapping: page memory is `none`
   // rather than `failed` (nothing went wrong, no durability evidence was asked
   // for), a running sync is `checking`, and a stopped one is `attention`. Read
@@ -9152,7 +9094,9 @@ export function App() {
       // to a refresh without understanding why. This chip is the only permanent
       // durability claim on the surface where the typing happens.
       short: durabilityShort(sessionDurability.state),
-      action: Object.freeze({ label: "Vault", onSelect: () => navigate("vault") }),
+      action: sessionDurability.state === "ephemeral"
+        ? { label: "Keep it on this device", onSelect: keepOnDevice }
+        : { label: "Vault", onSelect: () => navigate("vault") },
     }),
     Object.freeze({
       id: "lifecycle" as const,
@@ -9267,7 +9211,7 @@ export function App() {
             compact
             ariaLabel="Agent profile"
             value={profileId}
-            options={managedProfiles(catalog).map((profile) => ({ value: profile.profileId, label: profile.name }))}
+            options={managedProfiles(catalog).map((profile) => ({ value: profile.profileId, label: profile.name, description: profile.description }))}
             leading={(option) => <span class="profile-monogram" style={profileBadgeStyle(profileThemeFor(catalog, option.value))} aria-hidden="true">{profileMonogram(option.label)}</span>}
             onChange={(nextId) => void requestProfileChange(nextId)}
           />
@@ -9280,10 +9224,10 @@ export function App() {
               chat route: `document.body.innerText.includes("⌘K")` was false and
               the only carrier was this button's `title` — invisible to touch
               and to anyone who does not hover a bare ⌘ glyph. */}
-          <button class="icon-button command-palette-button" type="button" aria-label="Open command palette" title={`Command palette · ⌘K · ${SHORTCUT_SHEET_CHORD} for all shortcuts`} onClick={() => requestDeferredOverlay("Command Center")}>
+          <button class="icon-button command-palette-button" type="button" aria-label="Open command palette" title={`Command palette · ⌘K · ${SHORTCUT_SHEET_CHORD} for all shortcuts`} onClick={(event) => requestDeferredOverlay("Command Center", event.currentTarget)}>
             <kbd aria-hidden="true">⌘K</kbd>
           </button>
-          <button class="icon-button" type="button" aria-label="Open Preferences" onClick={() => requestDeferredOverlay("Preferences")}>
+          <button class="icon-button" type="button" aria-label="Open Preferences" onClick={(event) => requestDeferredOverlay("Preferences", event.currentTarget)}>
             <Icon name="settings" />
           </button>
         </div>
@@ -9324,7 +9268,7 @@ export function App() {
         state={railState}
         navRef={primaryNav}
         inert={platformOverlayOpen}
-        activity={[busySessions.size, `${busySessions.size > 0 ? `${busySessions.size} active` : "Ready"} · ${railDurableEventCount} events`]}
+        activity={[busySessions.size, `${busySessions.size > 0 ? `${busySessions.size} active` : "Ready"} · ${railDurableEventCount} event${railDurableEventCount === 1 ? "" : "s"} in ${recentProfileConversations.length ? "chat list" : "this chat"}`]}
         unreadTurnCount={unreadTurnCount}
         conversations={railConversations}
         activeConversationId={sessionId ?? ""}
@@ -9542,7 +9486,7 @@ export function App() {
                     // The sentence promises the destination, so it selects it.
                     // Nothing is enrolled until the key ceremony there is
                     // completed, and Ephemeral is one press away in that picker.
-                    onKeepConversations={() => { if (navigate("vault")) void changeVaultProvider("local-device"); }}
+                    onKeepConversations={keepOnDevice}
                     tier={activeSessionRecord?.manifest.capabilityTier}
                     onOpenCapabilities={() => navigate("capabilities")}
                   />
@@ -9584,18 +9528,14 @@ export function App() {
                 </>}
                 {firstRunTranscript && !openingAddressedConversation ? (
                   <div class="transcript-starters" role="group" aria-label="Suggested ways to begin">
-                    {(inferenceConnected ? CONNECTED_STARTERS : DISCONNECTED_STARTERS).map((starter) => (
+                    {CONNECTED_STARTERS.map((starter) => (
                       <button
                         type="button"
                         key={starter.title}
-                        class={starter.lead ? "starter-chip starter-chip--lead" : "starter-chip"}
+                        class="starter-chip"
                         onClick={() => {
-                          if (starter.action.kind === "route") {
-                            navigate(starter.action.view);
-                            return;
-                          }
                           invalidatePendingResend();
-                          setInput(starter.action.prompt);
+                          setInput(starter.prompt);
                           requestAnimationFrame(() => textarea.current?.focus());
                         }}
                       >
@@ -9870,16 +9810,17 @@ export function App() {
                           // the very next check — mid-turn or next message —
                           // is governed by it.
                           ariaLabel="Conversation approval policy · changes this conversation in place, next call governed"
+                          context="This chat · from the next tool call"
                           className={`composer-approval-select policy-${activeApprovalMode}`}
                           value={activeApprovalMode}
                           disabled={modelSwitching || vaultProviderSwitching || localDeviceBusy}
                           options={[
-                            { value: "ask-first", label: "Ask First", description: "Prompt before effectful actions." },
-                            { value: "auto-approve", label: "Auto Approve", description: "Allow registered writes; ask before execute, network, or identity effects. No review inference." },
+                            { value: "ask-first", label: "Ask First", description: "Ask before any action except reading." },
+                            { value: "auto-approve", label: "Auto Approve", description: "Allow workspace edits. Ask for device folder writes, execution, network and account actions." },
                             // "Inside the bounded browser workspace" was true of
                             // the write effects and false of the network ones,
                             // which reach any HTTPS origin that grants CORS.
-                            { value: "full-access", label: "Full Access", description: "Allow every effect without prompting, including requests to any HTTPS origin." },
+                            { value: "full-access", label: "Full Access", description: "Allow tools and any HTTPS origin. Device folder writes still ask." },
                           ]}
                           onChange={(value) => void changeActiveApprovalMode(value as ApprovalMode)}
                         />
@@ -10341,9 +10282,9 @@ export function App() {
               : `Opening ${requestedDeferredOverlay ?? "controls"}…`}</strong>
             <small>{deferredOverlayFailure
               ? deferredOverlayRetryStarted
-                ? "The retry did not load the interface. Reload Airship to fetch a fresh application; current workspace and conversation state stay intact."
-                : "The interface code did not load. The shell remains usable and no preference, navigation, or shortcut action was applied."
-              : "Loading the interface. You can cancel and continue using the shell."}</small>
+                ? "Retry failed. Save your work before reloading. Tab-only data will clear."
+                : "Controls didn’t load. No action was applied."
+              : "Cancel to return to your work."}</small>
           </span>
           {deferredOverlayFailure ? deferredOverlayRetryStarted ? (
             <button ref={deferredOverlayRecoveryAction} type="button" onClick={() => window.location.reload()}>Reload Airship</button>
@@ -11430,6 +11371,7 @@ function slugIdentifier(value: string): string {
 /** One capability vocabulary for every cloud and local provider route. */
 function externalModelCapabilityDetail(model: InferenceModelDescriptor): string | undefined {
   const labels: string[] = [];
+  if (model.providerId === "chutes") labels.push(CHUTES_ACTIVATION_NOTICE);
   if (providerModelCapability(model, "image-input") === "supported") labels.push("Vision");
   if (providerModelCapability(model, "tool-calling") === "supported") labels.push("Tools");
   if (providerModelCapability(model, "embeddings") === "supported") labels.push("Embeddings");
@@ -11697,7 +11639,7 @@ function MessageCard({
   /* One name for "this row is still streaming in this tab", used by the two
      live slots, the parts view, and the disposition that stays quiet until the
      turn settles. */
-  const live = message.status !== undefined || (turnRunning && message.role === "assistant");
+  const live = turnRunning && message.role === "assistant";
   const disposition = message.history;
   /*
    * The Profile's density decides which of this card's *explanatory* extras
@@ -11771,7 +11713,7 @@ function MessageCard({
             // `title` so the truncated form at 320px is still readable on hover
             // and long-press; the accessible text is the full string either way.
             <span class="message-status" title={message.status}>
-              <span class="pulse-dot" />
+              {live && <span class="pulse-dot" />}
               <span class="message-status__text">{message.status}</span>
             </span>
           ) : null}
@@ -11826,7 +11768,9 @@ function MessageCard({
             forward. A live row keeps the disposition quiet unless the density
             asks for commentary; the moment it settles, the same rule as ever
             applies. */}
-        {disposition && (densityAllows("commentary", density)
+        {disposition && !(disposition.turnStatus === "completed"
+          && (message.role === "user" || message.status || message.receipt?.provider === "airship-demo"))
+          && (densityAllows("commentary", density)
           || (!turnRunning && disposition.turnStatus !== "completed")
           || disposition.providerContext === "excluded") ? (
           <div class="message-history" role="group" aria-label="Durable turn disposition">

@@ -1,5 +1,6 @@
 import type { SessionRecord } from "../core/journal";
 import { randomUuid } from "../core/id";
+import { loadDeferredCapabilities } from "../load-deferred-capabilities";
 import type { EncryptedObjectJournalBackend } from "../storage/encrypted-object-journal";
 import type { WorkspaceRootKey } from "../storage/encrypted-envelope";
 import { isReclaimableObjectStore, type ObjectReclamationReceipt, type ObjectStore } from "../storage/object-store";
@@ -948,7 +949,7 @@ let runtimeModulesPromise: Promise<VaultRuntimeModules> | undefined;
 
 function loadVaultRuntimeModules(): Promise<VaultRuntimeModules> {
   runtimeModulesPromise ??= Promise.all([
-    import("../load-deferred-capabilities").then(({ loadDeferredCapabilities }) => loadDeferredCapabilities()),
+    loadDeferredCapabilities(),
     // Folded away in a stock build, which takes the dynamic import with it.
     LOCAL_LAB_BUILD ? import("../storage/s3-object-store") : undefined,
   ])

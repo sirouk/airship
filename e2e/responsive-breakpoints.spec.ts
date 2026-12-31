@@ -324,6 +324,16 @@ test("the rail keeps three states, remembers its width, and reaches every filed 
   const recentDisclosure = navigation.locator(".chat-nav-disclosure");
   await expect(recentDisclosure).toHaveAttribute("aria-expanded", "false");
   await expect(sidebar).not.toHaveAttribute("data-recents", "flyout");
+  for (const toggle of [recentDisclosure, navigation.locator(".rail-expander").first()]) {
+    const sizes = await toggle.evaluate(button => {
+      const action = button.getBoundingClientRect();
+      const link = button.closest(".rail-row")!.querySelector(".nav-item")!.getBoundingClientRect();
+      return [link.width, action.width, action.left - link.right];
+    });
+    expect(sizes[0]).toBeGreaterThanOrEqual(24);
+    expect(sizes[1]).toBeGreaterThanOrEqual(24);
+    expect(sizes[2]).toBeGreaterThanOrEqual(0);
+  }
 
   /*
    * Peek is an overlay, not a reflow — and it is not a pointer.
@@ -540,7 +550,7 @@ test("mobile workspace and terminal controls preserve their content lanes", asyn
   // with enough slack for font metrics without accepting another text row.
   expect(workbench.height).toBeGreaterThanOrEqual(360);
   await expect(page.getByRole("button", { name: /About Workspace/u })).toBeVisible();
-  await expect(page.locator(".route-header__status")).toContainText("Ephemeral");
+  await expect(page.locator(".route-header__status").getByText("Chat · clears on reload", { exact: true })).toBeVisible();
 
   const architecture = page.getByRole("treeitem", { name: /architecture\.md/u });
   const architectureRow = architecture.locator("xpath=..");

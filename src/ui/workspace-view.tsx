@@ -11,7 +11,7 @@ import { preferredSourceRepositoryId } from "../git/source-selection";
 import { resolveGitWorkspaceBinding } from "../git/workspace-binding";
 import type { GitAuthor, GitCommitDetail, GitCommitFilePatch, GitCommitSummary, GitDiff, GitOperation, GitOperationDescriptor, GitRemoteSummary, GitRepositorySnapshot, GitStatusEntry, GitWorktreeSnapshot } from "../git/types";
 import type { WorkspaceEntry, WorkspaceFile, WorkspacePort } from "../workspace/contracts";
-import { isWorkspaceControlPlanePath, normalizeWorkspacePath, workspaceEntryByteLength } from "../workspace/contracts";
+import { isLocalFolderMountPath, isWorkspaceControlPlanePath, normalizeWorkspacePath, workspaceEntryByteLength } from "../workspace/contracts";
 import { decodeWorkspaceBytes, isWorkspaceBinaryEnvelope } from "../workspace/content-codec";
 import { searchWorkspaceContent, workspaceSearchSummary, type WorkspaceContentMatch, type WorkspaceContentSearch } from "../workspace/content-search";
 import { moveWorkspaceFile } from "../workspace/mutations";
@@ -536,6 +536,14 @@ function ProfileScopedWorkspaceView({
     return adopted.lost;
   });
   const ephemeral = durability?.state === "ephemeral";
+  function fileDestination(path: string): string {
+    // A directory named "local" alone is not evidence of a device mount.
+    if ("revokeLocalFolderAuthority" in workspace && isLocalFolderMountPath(path)) return "Device folder";
+    if (ephemeral) return "Temporary workspace · Clears on reload";
+    if (durability?.state === "local") return "Local Device Vault";
+    if (durability?.state === "sync-paused") return "Vault · sync paused";
+    return durability ? "Vault" : "Workspace";
+  }
   const lostWorkMessage = lostWorkspaceWorkNotice(lostWork);
   // Adopting a Vault copies this page's workspace and Git state into it, so the
   // record of work at risk is not merely stale, it is wrong: drop it the moment
@@ -1372,7 +1380,7 @@ function ProfileScopedWorkspaceView({
       const canClose = close && latest?.view === candidate.view && latest.revision === saved.revision && latest.draft === saved.content;
       if (canClose) closeTab(saved.path, true);
       if (close) closeDialog();
-      setNotice(workbenchNotice("done", `Saved ${canClose ? "and closed " : ""}${workspaceBaseName(saved.path)}.`));
+      setNotice(workbenchNotice("done", `Saved ${canClose ? "and closed " : ""}${workspaceBaseName(saved.path)} · ${fileDestination(saved.path)}`));
     });
   }
 
@@ -2420,6 +2428,7 @@ function ProfileScopedWorkspaceView({
               <StatusMark class="editor-strip__verdict" state={verdict.state} density="chip" label={verdict.word} detail={verdict.detail} />
               <span class="editor-strip__path" title={buffer.path}>{buffer.path.replace("/workspace/", "")}</span>
               <span class="editor-strip__meta">
+                <span>{fileDestination(buffer.path)}</span>
                 <span title={`Revision ${buffer.revision} — every save is compare-and-swapped against this exact revision.`}>rev {buffer.revision.slice(0, 7)}</span>
                 {/* The file's own bytes, not the storage envelope: a binary
                     buffer's `size` is its base64 encoding and read one third
@@ -2769,7 +2778,7 @@ function DiffDocumentEditor({ document, buffer, preview, wrap, pin, toggleWrap, 
           ariaLabel="Reveal a changed path from this commit in Explorer"
           value=""
           options={[
-            { value: "", label: "Reveal changed path…", disabled: true },
+            { value: "", label: "Reveal file…", disabled: true },
             ...revealPaths.map((changedPath) => ({ value: changedPath, label: changedPath, description: "Show current workspace path; keep commit diff open" })),
           ]}
           leading={(option) => option.value ? <WorkspaceFileIcon path={option.value} /> : <Icon name="workspace" size={16} />}

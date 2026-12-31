@@ -150,9 +150,10 @@ describe("session bar at phone width", () => {
   const narrowBlock = phoneBlock.match(/@media \(max-width: 480px\), \(max-height: 500px\) \{([\s\S]*?)\n  \}/u)?.[1] ?? "";
   const narrowestBlock = phoneBlock.match(/@media \(max-width: 400px\), \(max-height: 500px\) \{([\s\S]*?)\n  \}/u)?.[1] ?? "";
 
-  it("sheds the status chip's texts below 480px, whole and clipped", () => {
+  it("sheds the count below 480px but leaves the storage label visible", () => {
+    expect(narrowBlock).not.toContain(".session-status-chip__word,");
     const rule = narrowBlock.match(
-      /\.session-status-chip__word,\s*\.session-status-chip__count \{([^}]+)\}/u,
+      /\.session-status-chip__count \{([^}]+)\}/u,
     )?.[1] ?? "";
     expect(rule).toContain("clip-path: inset(50%)");
     expect(rule).not.toContain("display: none");

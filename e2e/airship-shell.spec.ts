@@ -53,7 +53,12 @@ async function setActiveProfileApproval(page: Page, option: "Ask First" | "Auto 
   }
   const picker = boundaries.getByRole("button", { name: "Profile approval policy" });
   await picker.click();
-  await page.getByRole("listbox", { name: "Profile approval policy" }).getByRole("option", { name: option, exact: true }).click();
+  const policies = page.getByRole("listbox", { name: "Profile approval policy" });
+  await expect(policies.getByRole("option", { name: "Auto Approve", exact: true }))
+    .toHaveAccessibleDescription(/workspace file.*device folder.*running code.*network.*account/u);
+  await expect(policies.getByRole("option", { name: "Full Access", exact: true }))
+    .toHaveAccessibleDescription(/any HTTPS origin.*Device folder writes still need approval/u);
+  await policies.getByRole("option", { name: option, exact: true }).click();
   await page.getByRole("button", { name: "Save new revision" }).click();
   await expect(page.getByText("Revision saved in page memory. Existing sessions remain pinned.")).toBeVisible();
   await page.getByRole("button", { name: "Switch to this profile" }).click();
@@ -159,9 +164,10 @@ test("neutral topbar, session status, and run details expose current operational
   await page.getByRole("button", { name: "Send message" }).click();
   const response = page.locator(".message.assistant").last();
   await expect(response).toBeVisible({ timeout: 20_000 });
-  const runDetails = response.getByRole("button", { name: /^Run details\. Provider /u });
+  const runDetails = response.getByRole("button", { name: /^Demo run details\. Provider airship-demo\. Run urn:receipt:/u });
   await expect(runDetails).toBeVisible({ timeout: 20_000 });
-  await expect(runDetails).toContainText(/^Run · .+ · .+$/u);
+  await expect(runDetails).toHaveText("Demo run details");
+  await expect(runDetails).toHaveAttribute("aria-label", /Provider airship-demo\. Run urn:receipt:/u);
   await runDetails.click();
   const runPanel = response.getByRole("group", { name: "Run details" });
   await expect(runPanel.locator('[data-field="origin"]')).toContainText(/Provider metadata|Local run record/u);

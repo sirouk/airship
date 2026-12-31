@@ -572,7 +572,6 @@
 
   .chat-stage[data-scrolled="true"] .session-bar__title { font-size: var(--fs-caption); }
 
-  .chat-stage[data-scrolled="true"] .session-status-chip__word,
   .chat-stage[data-scrolled="true"] .session-status-chip__unit,
   .chat-stage[data-scrolled="true"] .journal-chip__id,
   .chat-stage[data-scrolled="true"] .journal-chip__unit,
@@ -712,7 +711,7 @@
 
 /* The pill's own rule pushes it left inside a message label row; here it is
    the right-hand cell and has nothing to push against. */
-.transcript-intro__tier { justify-self: center; margin-right: 0; }
+.transcript-intro .transcript-intro__tier { margin-inline: auto; }
 
 /*
  * The tier pill is a target only where it is a button.
@@ -1541,7 +1540,7 @@ button.runtime-posture {
 
 .receipt-trace__field {
   display: grid;
-  grid-template-columns: minmax(92px, .35fr) minmax(0, 1fr);
+  grid-template-columns: minmax(7.25em, .45fr) minmax(0, 1fr);
   gap: var(--sp-2);
   min-width: 0;
   padding: 7px 0;
@@ -1554,9 +1553,8 @@ button.runtime-posture {
 
 .receipt-trace__field dt {
   color: var(--ink-faint);
-  font: var(--fs-micro)/1.4 var(--font-mono);
-  letter-spacing: .045em;
-  text-transform: uppercase;
+  font-size: var(--fs-caption);
+  overflow-wrap: anywhere;
 }
 
 .receipt-trace__field dd {
@@ -1724,6 +1722,8 @@ button.runtime-posture {
   bottom: calc(100% + 8px);
   left: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   max-height: min(360px, 48vh);
   padding: 6px;
   overflow-y: auto;
@@ -1765,11 +1765,8 @@ button.runtime-posture {
 }
 
 .slash-command-menu span {
-  overflow: hidden;
   font-size: var(--fs-caption);
   line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .slash-command-menu small {
@@ -1968,6 +1965,13 @@ button.runtime-posture {
   .voice-live [role=status] svg { display: none; }
 }
 @media (max-height: 420px) {
+  /* On a short landscape phone, spend only the height above 360px on
+     welcome padding so the launcher keeps its full touch targets. */
+  .transcript.no-turns { padding-block: clamp(0px, 100dvh - 360px, var(--sp-5)); }
+  .transcript-intro h2 { font-size: var(--fs-title); line-height: 1; margin: 0; }
+  @media (max-width: 640px), (max-height: 355px) {
+    .launch-tools { order: -1; }
+  }
   .voice-panel { padding: var(--sp-1); }
 }
 
@@ -2064,16 +2068,14 @@ button.runtime-posture {
   }
 }
 
-/*
- * The bottom rung, and the one place the value still gives ground. At a 320px
- * content width three items no longer fit at their natural size, and holding
- * the value whole here wraps the credential posture — a caveat, which may not
- * be shed — to four lines, taking the composer to a second row that
- * `e2e/responsive-breakpoints.spec.ts` bounds at 13% of the viewport. The
- * value ellipsises instead of disappearing: the escalation dot, the popover
- * and the option list all still state it in full.
- */
+/* Keep the policy readable and reserve a full Send target before spending
+   the narrowest row on gutters. */
 @container (max-width: 320px) {
+  .composer-footer { padding-inline: 0; }
+  .composer-footer .composer-tools { gap: 0; }
+  .composer-footer .send-button { flex-shrink: 0; }
+  .composer-footer .composer-approval-select .menu-select-trigger { padding: 0 1px; gap: 2px; }
+  .composer-footer .composer-approval-select .menu-select-value { gap: 3px; }
   .composer-approval-select {
     flex: 1 1 auto;
     min-width: 0;
@@ -2294,7 +2296,14 @@ button.runtime-posture {
   display: contents;
 }
 
+.menu-select-context {
+  padding: 6px 10px;
+  color: var(--ink-muted);
+}
+
 .composer-approval-select .menu-select-popover {
+  left: 0;
+  right: auto;
   width: min(400px, calc(100vw - 20px));
   max-width: min(400px, calc(100vw - 20px));
 }
@@ -2402,24 +2411,6 @@ button.runtime-posture {
   background: var(--surface-raised);
 }
 
-/*
- * The lead card wears the brass edge the topbar's Connect action already
- * wears, so the same errand reads the same weight wherever a newcomer meets
- * it. An outline rather than a fill: this sits inside the transcript, and a
- * solid brass slab there would out-shout the sentence above it that explains
- * why the other two cards work with no account at all.
- */
-.starter-chip--lead {
-  border-color: color-mix(in srgb, var(--accent-bright) 62%, var(--line));
-  background: color-mix(in srgb, var(--accent) 8%, var(--surface-soft));
-}
-
-.starter-chip--lead:hover {
-  border-color: var(--accent-bright);
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface-raised));
-}
-
-.starter-chip--lead strong { color: var(--accent-bright); }
 
 .starter-chip strong {
   color: var(--ink);

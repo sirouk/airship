@@ -772,7 +772,7 @@ export function LocalDeviceVaultSetup({
           {!passkey?.linked && ceremony === "idle" ? <div class="local-device-vault__choice">
             <div>
               <strong>First time here?</strong>
-              <span>Create an encrypted Vault in this browser.</span>
+              <span>Save your key and confirm. After setup, choose “Download encrypted backup” here. Cancelling changes nothing.</span>
             </div>
             <button type="button" class={returning ? "local-device-vault__secondary" : "primary"} data-vault-create onClick={() => void beginEnrollment()} disabled={busy || replacementBusy}>
               {operation === "preparing" ? "Preparing…" : "Create new"}
@@ -875,7 +875,7 @@ export function LocalDeviceVaultSetup({
                 </>
               ) : (
                 <>
-                  <p>The recovery value is no longer rendered. Creation is the only remaining step.</p>
+                  <p>After you create the Vault, choose “Download encrypted backup” on this page.</p>
                   {/* The one screen where a misunderstanding loses data
                       permanently, and until now its last words were "the only
                       remaining step" — which reads as "there is no way back"

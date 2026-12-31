@@ -160,10 +160,12 @@ test("high-value controls remain usable without credentials on every device clas
   await expect(page.locator(".topbar-destination")).toHaveText("Providers");
   await expect(page.getByRole("heading", { name: "Cloud and local models", level: 2 })).toBeVisible();
   await expect(page.getByText("No provider is connected. Add any cloud or local provider below.", { exact: true })).toBeVisible();
-  await expect(page.getByText("API key · page memory", { exact: true })).toHaveCount(5);
-  for (const name of ["OpenAI", "Anthropic", "xAI", "Chutes"] as const) {
-    const card = page.locator(`#provider-setup-${name === "xAI" ? "xai" : name.toLowerCase()}`);
-    await expect(card.getByRole("heading", { name, exact: true, level: 4 })).toBeVisible();
+  const presets = ["OpenAI", "Anthropic", "xAI", "Chutes", "Venice", "Phala"];
+  await expect(page.getByText("API key · page memory", { exact: true })).toHaveCount(presets.length);
+  for (const name of presets) {
+    const card = page.locator(`#provider-setup-${name.toLowerCase()}`);
+    const label = name === "Venice" ? "Venice E2EE" : name;
+    await expect(card.getByRole("heading", { name: label, exact: true, level: 4 })).toBeVisible();
     await expect(card.getByLabel(`${name} API key · page memory only`, { exact: true })).toBeVisible();
   }
   await page.locator(".provider-custom-disclosure > summary").click();

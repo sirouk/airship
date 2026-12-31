@@ -4,6 +4,7 @@ import type { TerminalViewProps } from "./terminal-view";
 
 type Props = Pick<TerminalViewProps, "workspace" | "git" | "reviewGit" | "onWorkspaceChanged"> & {
   initialCwd: string;
+  ephemeral: boolean;
   detail: string;
   onUse(): void;
   onReturn: (() => void) | undefined;
@@ -22,6 +23,10 @@ export function WorkspaceShell(props: Props) {
   const history = useRef<string[]>([]);
   const cursor = useRef(0);
   const append = (text: string) => setLog(previous => (previous + text).slice(-262144));
+  // Reveal the command line on short screens without opening the keyboard.
+  useLayoutEffect(() => {
+    input.current?.form?.scrollIntoView({ block: "nearest" });
+  }, []);
   useLayoutEffect(() => () => job.current?.abort(), []);
   useLayoutEffect(() => {
     if (output.current && follow.current) output.current.scrollTop = output.current.scrollHeight;
@@ -72,7 +77,7 @@ export function WorkspaceShell(props: Props) {
 
   return <section class="workspace-sh" aria-label="Workspace shell">
     <div>
-      <span>Files save on success. No npm in sh.</span>
+      <span>{props.ephemeral ? "Workspace edits clear on reload." : "Successful edits go to the workspace."} No npm in sh.</span>
       {props.onReturn ? <button type="button" disabled={busy || !!line} onClick={props.onReturn}>Switch to Node</button>
         : <details><summary>Node status</summary>{props.detail}</details>}
     </div>

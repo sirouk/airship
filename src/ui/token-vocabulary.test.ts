@@ -300,10 +300,11 @@ describe("the slash menu discloses effect on a phone", () => {
    * Approve no approval dock fires either, so `display: none` meant the effect
    * was never disclosed at all on a phone.
    */
-  it("restacks the effect line instead of deleting it", () => {
-    const phone = routes.match(/\.slash-command-menu small \{([^}]+)\}/u)?.[1] ?? "";
+  it("puts the description below the command and effect instead of hiding either", () => {
+    const phone = routes.match(/\.slash-command-menu button span \{([^}]+)\}/u)?.[1] ?? "";
     expect(phone).toContain("grid-column: 1 / -1");
-    expect(phone).not.toContain("display: none");
+    expect(phone).toContain("grid-row: 2");
+    expect(routes).not.toMatch(/\.slash-command-menu small \{[^}]*display:\s*none/u);
   });
 });
 

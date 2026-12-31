@@ -83,6 +83,41 @@ test("All conversations returns to the active thread as navigation, not recovery
   await expect(page.getByText(/resume blocked|model mismatch|fork required/iu)).toHaveCount(0);
 });
 
+for (const density of ["Minimal", "Instrumented"] as const) {
+  test(`local activity survives Return without exposing command arguments or results in history (${density})`, async ({ page }, testInfo) => {
+    await page.goto("/#chat");
+    await waitForShellSettled(page);
+    await setProfilePresentationDensity(page, density);
+    await page.goto("/#chat");
+    await expect(page.locator("html")).toHaveAttribute("data-presentation-density", density.toLowerCase());
+    const threadUrl = page.url();
+    await page.getByRole("combobox", { name: "Message Airship" }).fill("/ls /workspace");
+    await page.getByRole("button", { name: "Send message" }).click();
+    const result = page.locator(".message.assistant").last();
+    await expect(result).toContainText("README.md");
+    await expect(result.getByText("Local result · excluded from model context")).toBeVisible();
+    if (testInfo.project.name === "desktop-chromium") {
+      const navigation = page.getByRole("navigation", { name: "Primary" });
+      await openRailRecents(navigation);
+      await expect(navigation.locator(".recent-conversation.active small").first()).toHaveText("/ls · Local activity");
+    }
+
+    await page.goto("/#sessions");
+    await expect(page.locator(".session-library-card")).toContainText("/ls · Local activity");
+    const inspector = page.locator(".session-library-inspector");
+    await expect(inspector).toContainText("Local activity only");
+    await expect(inspector.locator(".session-library-technical > summary")).toContainText("0 messages · 1 local request in this view");
+    await inspector.locator(".session-library-technical > summary").click();
+    await expect(inspector).toContainText("Commands and results stay out of model context");
+    await expect(page.locator(".session-library-view")).not.toContainText(/Empty conversation|Nothing recorded yet|\/workspace|README\.md/u);
+    await page.locator(".session-library-open").click();
+    await expect(page).toHaveURL(threadUrl);
+    await expect(page.locator(".message.user")).toContainText("/ls /workspace");
+    await expect(result).toContainText("README.md");
+    await expect(result.getByText("Local result · excluded from model context")).toBeVisible();
+  });
+}
+
 test("desktop chat title supports durable inline rename", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "desktop inline rename contract");
   await page.goto("/#chat");
@@ -772,7 +807,7 @@ test("run details stay with the turn and the journal control opens its session t
   await page.getByRole("button", { name: "Send message" }).click();
 
   const assistant = page.locator('[data-transcript-card][data-message-role="assistant"]').last();
-  const runDetails = assistant.getByRole("button", { name: /^Run details\./u });
+  const runDetails = assistant.getByRole("button", { name: /^Demo run details\./u });
   await expect(runDetails).toBeVisible();
   await expect(runDetails).toHaveAttribute("aria-label", /Provider airship-demo\. Run urn:receipt:/u);
   await runDetails.focus();

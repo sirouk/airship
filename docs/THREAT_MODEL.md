@@ -67,12 +67,22 @@ Only use a gateway you control. Airship does not authenticate the local process
 or its upstream identity, and a model alias is not proof of encryption.
 The browser rejects redirects and sends no cookies or existing provider grants.
 
-These labels describe the connection. The official Chutes and Venice routes
+These labels describe the connection. The official Chutes, Venice and Phala routes
 also require encryption to an endpoint key bound to a verified TDX report.
 Airship rejects failed evidence before submitting a prompt, and does not
 downgrade these presets to ordinary chat completions. Custom URLs do not
 inherit those checks. The successful request record uses
 `encrypted-unattested` because endpoint checks do not verify the whole workload.
+
+The [Phala preset](PROVIDER_FABRIC.md#phala-gateway-and-serving-receipt)
+requires a pinned gateway release and a confirmed OHTTP key. Neither
+catalog discovery nor the outer request carries the API key. The gateway
+can read the authenticated inner request, including prompts and credentials.
+The browser records a local gateway check only after authenticated stream
+completion. This does not independently establish upstream accelerator
+identity, retention policy or model weights. An optional serving-receipt
+check is bound to the latest reply on that connection and may report
+unknown or refuted accelerator coverage. It never upgrades session trust.
 
 For [Chutes](https://chutes.ai/docs/core-concepts/security-architecture/),
 Airship compares the non-debug TDX quote's MRTD and **all four** runtime
@@ -80,19 +90,34 @@ registers to the same row of the provider's own TDX list. Intel DCAP must
 report a current platform. The list is not an independently maintained
 allowlist. The quote must pin the responder certificate's public key; that
 key must verify the signature over the exact response body, including the
-fresh challenge, quote and matching hardware evidence. A 401 or 403 on the
-individual report can use the provider's public report only for an explicitly
-public TEE deployment and exactly one match for the leased instance. No
-provider credential accompanies that public request.
+fresh challenge, quote and matching hardware evidence. For a public TEE
+deployment a 401 or 403 on the individual report can use a public batch.
+An HTTP 409 (unavailable instance) can also use that batch if it omits the
+unavailable instance and another leased instance is available. A report for
+the unavailable instance contradicts the refusal and stops verification.
+No credential accompanies the public request.
+Only TDX reports are requested. When the chosen instance is missing from
+the batch, another listed lease with exactly one report may be selected
+before verification. A bad signature or key binding never triggers this
+substitution.
+
+Activating a Chutes model or starting a new chat with it can trigger
+background GETs for endpoint discovery and verification. Chutes can observe
+the deployment choice before the first turn. These requests contain no prompt
+or workspace content. Evidence is still required **before submission**.
 
 Each Chutes invocation discovers a new lease, uses its own invocation nonce
 and encrypts separately. Within one connection Airship can share a pending
 hardware check and reuse a successful one for **two minutes from the challenge**,
 only when the current directory still lists the same chute, instance, exact key,
-configuration and version. A hit does not extend that window. The receipt retains
-the original verification time, not the later send time. This bounds, but does
-not eliminate, the interval in which a changed host policy or revocation might
-go unnoticed. Reloading or reconnecting requires verification again.
+configuration and version. After 90 seconds a still-valid check can refresh in
+the background, including during a long answer. Neither reuse nor a pending
+or failed refresh extends the original 120-second window. An invalid proof
+retires the cached check; an outage doesn't cancel an authenticated stream.
+The receipt retains the original verification time, not the later send time.
+This bounds, but does not eliminate, the interval in which a changed host
+policy or revocation might go unnoticed. Reloading or reconnecting requires
+verification again.
 
 The **measured host version**, not the deployment version, selects the
 [report format](https://github.com/chutesai/chutes-attest/blob/v0.12.0/web/src/reportData.ts).

@@ -570,9 +570,8 @@ export type WorkbenchBufferState = Readonly<{
 /**
  * The file strip's verdict for the active buffer.
  *
- * `Modified` and `Saved` are the shipped words and stay the shipped words. What
- * changes is that they are now readable without scrolling, and that the binary
- * and bounded cases stop borrowing the editable vocabulary.
+ * Matching the loaded revision says nothing about where the file lives.
+ * The strip states the destination separately, even for an untouched file.
  *
  * No state here is `verified`: a compare-and-swapped page-memory write is a
  * write, not cryptographic verification, and the one status family must not be
@@ -605,8 +604,8 @@ export function workbenchBufferState(input: Readonly<{
     });
   }
   return Object.freeze({
-    word: "Saved",
-    detail: "This draft matches the durable revision below.",
+    word: "Unchanged",
+    detail: "No edits since the last read or write.",
     state: "none",
   });
 }

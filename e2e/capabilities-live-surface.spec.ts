@@ -41,12 +41,12 @@ async function accessibleReading(indicator: Locator): Promise<string> {
 
 test("the live-load reading is on routes that are not #capabilities, and says what it counted", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "rail geometry contract");
-  // Both routes read the idle “Ready” strip, which Minimal hides.
+  // These routes read the idle “Ready” strip, which Minimal hides.
   await setProfilePresentationDensity(page, "Balanced");
-  // Two non-#capabilities destinations, which is the criterion verbatim: the
+  // Non-#capabilities destinations, which is the criterion verbatim: the
   // finding was that the only live reading in the product lived on the route a
   // reader has to navigate to in order to ask "what is running right now".
-  for (const hash of ["chat", "memory"] as const) {
+  for (const hash of ["chat", "memory", "vault"] as const) {
     await page.goto(`/#${hash}`);
     const indicator = page.locator('.load-indicator[data-placement="rail"]');
     await expect(indicator).toBeVisible();
@@ -59,8 +59,23 @@ test("the live-load reading is on routes that are not #capabilities, and says wh
     // The rail reports the activity that matters while someone is working:
     // active turns plus the durable events represented by the conversations
     // on this page. It deliberately does not invent a browser-wide CPU meter.
-    expect(reading).toMatch(/(?:Ready|\d+ active) · \d+ events/u);
+    expect(reading).toMatch(/(?:Ready|\d+ active) · \d+ events? in (?:chat list|this chat)/u);
+    if (hash === "vault") {
+      const state = page.locator(".vault-view__state-copy");
+      await expect(state).toContainText("Closing or reloading clears this workspace.");
+      await expect(state).not.toContainText(/\d+ events?\b/u);
+    }
   }
+});
+
+test("device probe results stay readable on a narrow desktop", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-chromium", "four-column layout");
+  await page.setViewportSize({ width: 973, height: 604 });
+  await page.goto("/#capabilities");
+  const labels = page.locator(".capability-device-card .status-mark__label");
+  await expect(labels).toHaveCount(4);
+  expect(await labels.evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth)
+    .map(node => node.textContent))).toEqual([]);
 });
 
 test("every disclosure on #capabilities is a 44px target on a phone", async ({ page }, testInfo) => {

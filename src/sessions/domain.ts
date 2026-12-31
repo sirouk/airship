@@ -95,6 +95,8 @@ export const READY_SESSION_LIFECYCLE: SessionLifecycle = Object.freeze({
 
 export type SessionMaterialization = Readonly<{
   messages: readonly MaterializedSessionMessage[];
+  /** Request count and last command in the inspected window, never its arguments or output. */
+  localActivity?: Readonly<{ count: number; command: string; sequence: number }>;
   /** Ordered, bounded receipts recovered from final assistant events in this session only. */
   receipts: readonly ConversationReceipt[];
   lifecycle: SessionLifecycle;
@@ -210,6 +212,7 @@ export type SessionListQuery = Readonly<{
 export type SessionListItem = Readonly<{
   id: string;
   title: string;
+  localCommand?: string;
   archived?: boolean;
   headIncarnation?: string;
   createdAt: string;
@@ -252,6 +255,13 @@ export type SessionListPage = Readonly<{
   }>;
 }>;
 
+/** Match only the slash name. In particular, never preview a /write body or a /read path. */
+export function localCommandName(event: DurableEvent): string | undefined {
+  if (event.type !== "local.command.requested") return undefined;
+  const source = plainRecord(event.payload)?.content;
+  return typeof source === "string" ? /^\s*(\/[a-z][a-z0-9_-]{0,95})(?=\s|$)/iu.exec(source)?.[1] : undefined;
+}
+
 export function materializeSessionMessages(
   events: readonly DurableEvent[],
   limitOverrides: Partial<SessionInspectionLimits> = {},
@@ -271,10 +281,17 @@ export function materializeSessionMessages(
     scopedBoundedEvents,
   );
   let ignoredEvents = start;
+  let localActivity: SessionMaterialization["localActivity"];
 
   for (let index = start; index < events.length; index += 1) {
     const event = events[index]!;
     if (expectedSessionId && event.sessionId !== expectedSessionId) {
+      ignoredEvents += 1;
+      continue;
+    }
+    if (event.type === "local.command.requested") {
+      const command = localCommandName(event);
+      if (command) localActivity = { count: (localActivity?.count ?? 0) + 1, command, sequence: safeSequence(event.sequence) };
       ignoredEvents += 1;
       continue;
     }
@@ -386,6 +403,7 @@ export function materializeSessionMessages(
   const omittedMessages = candidates.length - selected.length + omittedForBudget;
   return Object.freeze({
     messages: Object.freeze(messages),
+    ...(localActivity ? { localActivity: Object.freeze(localActivity) } : {}),
     receipts: Object.freeze(receiptCandidates.slice(-limits.maxMessages)),
     lifecycle,
     omittedMessages,
@@ -1081,6 +1099,7 @@ export function decideSessionResume(
 export function querySessionRecords(
   records: readonly SessionRecord[],
   query: SessionListQuery = {},
+  localCommands?: ReadonlyMap<string, string>,
 ): SessionListPage {
   const offset = nonNegativeInteger(query.offset, 0, 1_000_000);
   const limit = positiveInteger(query.limit, 100, 200);
@@ -1114,12 +1133,15 @@ export function querySessionRecords(
     if (query.providerId && item.providerId !== query.providerId) return false;
     if (query.model && item.model !== query.model) return false;
     if (!search) return true;
-    return [item.title, item.id, item.providerId, item.model, item.profileId ?? "", item.sourceSessionId ?? ""]
+    return [item.title, item.id, item.providerId, item.model, item.profileId ?? "", item.sourceSessionId ?? "", localCommands?.get(item.id) ?? ""]
       .some((value) => searchable(value).includes(search));
   });
   filtered.sort(sessionComparer(query.sort ?? "updated-desc"));
   return deepFreeze({
-    items: filtered.slice(offset, offset + limit),
+    items: filtered.slice(offset, offset + limit).map(item => {
+      const localCommand = localCommands?.get(item.id);
+      return localCommand ? { ...item, localCommand } : item;
+    }),
     total: filtered.length,
     rejected,
     offset,

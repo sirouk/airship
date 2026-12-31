@@ -397,8 +397,10 @@ async function exerciseCoreLocalSurfaces(page: Page): Promise<void> {
   await runtimeRecordSummary.press("Enter");
   await expect(runtimeRecord).toHaveAttribute("open", "");
   await expect(page.locator("#session-transcript-title")).toHaveText("Transcript");
-  await expect(runtimeRecord.getByRole("region", { name: "Transcript" }))
-    .toContainText("Tool payloads and internal events are intentionally not rendered here.");
+  const transcript = runtimeRecord.getByRole("region", { name: "Transcript" });
+  await expect(transcript.locator("code")).toHaveText("/ls");
+  await expect(transcript).toContainText("Commands and results stay out of model context.");
+  await expect(transcript).not.toContainText("README.md");
   await expectNoPageOverflow(page, "All conversations");
   await expectSemanticAccessibility(page, "All conversations");
 }

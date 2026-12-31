@@ -32,7 +32,7 @@ Airship keeps the browser boundary honest:
   model that produced every turn. Changing a session's model is an in-place
   override for the next turn, not a hidden fork.
 - **Use any provider.** One **Providers** surface covers OpenAI, Anthropic,
-  xAI, Chutes, Venice, custom OpenAI-compatible endpoints, CCS / CLIProxy,
+  xAI, Chutes, Venice, Phala, custom OpenAI-compatible endpoints, CCS / CLIProxy,
   and local Ollama or LM Studio.
 - **Let the agent work.** The runtime combines chat, workspace tools,
   approvals, hybrid memory/context retrieval, browser Nodecode Lisp cells,
@@ -117,6 +117,7 @@ Then open **Providers** and connect one of these:
 | xAI | direct browser API | `https://api.x.ai/v1` |
 | Chutes | catalog + encrypted invocation | `https://llm.chutes.ai/v1` |
 | Venice | encrypted text models | `https://api.venice.ai/api/v1` |
+| Phala | TEE models via an encrypted gateway | `https://inference.phala.com/v1` |
 | Ollama | loopback local | `http://127.0.0.1:11434` |
 | LM Studio | loopback local | `http://127.0.0.1:1234` |
 | CCS / CLIProxy | gateway, may forward remotely | `http://127.0.0.1:8317/v1` |
@@ -230,11 +231,23 @@ Airship uses three connection boundary labels:
 - **`loopback-local`** — the turn stayed on the current machine;
 - **`loopback-proxy`** — a gateway on this machine can forward the turn remotely.
 
-The official Chutes and Venice presets additionally require application-layer
-encryption. A failed endpoint check stops the request. For Chutes, open the
+The official Chutes, Venice and Phala presets require application-layer encryption
+to a verified key. Airship starts checking Chutes in the background when you
+activate a model or start a new chat. A refresh outage does not interrupt a
+reply. Without a valid check for the selected key, sending waits. Open the
 **Intel TDX · key bound** label under a reply to see when the key was checked
 and whether the final request started, shared or reused a check. A matching
 check can be reused for up to two minutes. This is not a signed conversation.
+
+Phala’s public catalog does not check your API key. The first message does.
+[Phala recommends server-side keys](https://docs.phala.com/phala-cloud/confidential-ai/confidential-model/api-reference/overview);
+only use your own key in an Airship build you trust. Airship verifies a pinned
+Intel TDX gateway release and encrypts requests to it using OHTTP v3. This
+does not verify the upstream model or hardware. For the latest reply, open
+**Providers → Phala → Last reply → Check serving receipt** to check the
+linked serving record. Reported GPUs and accelerator coverage are not an
+independent check of GPU hardware or NVLink. The result stays in page memory.
+
 See [THREAT_MODEL.md](docs/THREAT_MODEL.md) for the full trust model.
 
 ## Architecture guide

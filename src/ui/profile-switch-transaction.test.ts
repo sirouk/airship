@@ -26,6 +26,11 @@ const releaseTerminals = (() => {
  * rebuilding the whole cockpit around them.
  */
 describe("profile switch terminal quiesce position", () => {
+  it("attributes failed resume recovery to Airship and keeps the reason and route back", () => {
+    expect(changeProfile).toContain("Airship couldn’t resume the previous chat, so it opened a new one. ${unresumableReason} Find the previous chat in All conversations.");
+    expect(changeProfile).not.toContain("${profile.name} started a new chat.");
+  });
+
   it("kills no shell process until the switch is a committed fact", () => {
     // Not inside the catalog transaction at all: everything the callback returns
     // is still subject to `active.profiles.commit`, the authority re-checks and

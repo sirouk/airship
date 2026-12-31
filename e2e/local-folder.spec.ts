@@ -18,8 +18,8 @@ import { waitForShellSettled } from "./support/settled";
 const FOLDER = "airship-e2e-folder";
 const SEED = "# notes on this device\n";
 
-async function installFolderPicker(page: Page): Promise<void> {
-  await page.addInitScript(([folder, seed]) => {
+async function installFolderPicker(page: Page, filename = "NOTES.md"): Promise<void> {
+  await page.addInitScript(([folder, seed, name]) => {
     const handlePrototype = (self as unknown as { FileSystemHandle?: { prototype: Record<string, unknown> } }).FileSystemHandle?.prototype;
     if (handlePrototype && typeof handlePrototype.queryPermission !== "function") {
       handlePrototype.queryPermission = async () => "granted";
@@ -30,19 +30,19 @@ async function installFolderPicker(page: Page): Promise<void> {
       const directory = await root.getDirectoryHandle(folder, { create: true });
       let seeded = true;
       try {
-        await directory.getFileHandle("NOTES.md");
+        await directory.getFileHandle(name);
       } catch {
         seeded = false;
       }
       if (!seeded) {
-        const file = await directory.getFileHandle("NOTES.md", { create: true });
+        const file = await directory.getFileHandle(name, { create: true });
         const writable = await file.createWritable();
         await writable.write(new TextEncoder().encode(seed));
         await writable.close();
       }
       return directory;
     };
-  }, [FOLDER, SEED] as const);
+  }, [FOLDER, SEED, filename] as const);
 }
 
 /** The Explorer draws collapsed directories; the folder is two levels down. */
@@ -186,6 +186,10 @@ test("opens a folder on this device, reads it, has the agent edit it with approv
   await expect(notes).toBeVisible({ timeout: 20_000 });
   await notes.dblclick();
   await expect(page.getByRole("textbox", { name: "Edit NOTES.md" })).toHaveValue(SEED);
+  const destination = page.locator(".editor-strip__meta").getByText("Device folder", { exact: true });
+  await expect(destination).toBeVisible();
+  await expect(destination).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".editor-strip")).not.toContainText("Clears on reload");
 
   // The agent's own write path: the registered `write_file` tool, adjudicated
   // by the same approval broker a model's tool call goes through.
@@ -261,7 +265,8 @@ test("tells a browser without the File System Access API the truth and keeps eve
 test("a phone shows the attached folder's terms and keeps a usable workbench", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "mobile-chromium", "the geometry this measures is the phone's");
   test.setTimeout(120_000);
-  await installFolderPicker(page);
+  const filename = "device-notes-with-a-name-wider-than-the-phone-screen.md";
+  await installFolderPicker(page, filename);
   // The same 390×844 phone `responsive-breakpoints.spec.ts` measures the
   // folder-free workbench on, so the two readings are comparable.
   await page.setViewportSize({ width: 390, height: 844 });
@@ -291,4 +296,16 @@ test("a phone shows the attached folder's terms and keeps a usable workbench", a
   const workbench = await page.locator(".workbench-shell").evaluate((shell) => shell.getBoundingClientRect().height);
   expect(Math.round(workbench), "workbench height with a folder attached").toBeGreaterThanOrEqual(320);
   await expect(page.getByRole("treeitem", { name: /^local\b/u })).toBeVisible({ timeout: 20_000 });
+  await page.setViewportSize({ width: 320, height: 664 });
+  await revealFolderFile(page);
+  await page.getByRole("treeitem", { name: filename }).tap();
+  const editor = page.getByRole("textbox", { name: `Edit ${filename}` });
+  await expect(editor).toHaveValue(SEED);
+  await editor.fill("Edited on this device");
+  const destination = page.locator(".editor-strip__meta").getByText("Device folder", { exact: true });
+  await expect(destination).toBeVisible();
+  await expect(destination).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "Save", exact: true }).tap();
+  await expect.poll(() => readFolderFile(page, filename)).toBe("Edited on this device");
+  await expect(destination).toBeInViewport({ ratio: 1 });
 });

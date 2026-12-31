@@ -1220,18 +1220,14 @@
 .sidebar[data-rail-state="rail"] .rail-expander,
 .sidebar[data-rail-state="rail"] .chat-nav-disclosure { justify-self: center; }
 
-/* A 60px column has no second track. Where there is a pointer precise enough
-   to hit an 18px glyph, the expander rides the row's right edge instead of
-   taking a line of its own — which is what stopped the collapsed rail reading
-   as a column of stray arrows. A coarse pointer keeps the full-height target;
-   the two-line layout is the price of a thumb, and it is the right price. */
+/* Two independent hit targets in the narrow rail. Keep glyphs aligned even
+   where there is no expander. A coarse pointer gets two full-height rows. */
 @media (hover: hover) and (pointer: fine) {
+  .sidebar[data-rail-state="rail"] .rail-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .sidebar[data-rail-state="rail"] .nav-item { grid-template-columns: 25px; }
   .sidebar[data-rail-state="rail"] .rail-expander,
   .sidebar[data-rail-state="rail"] .chat-nav-disclosure {
-    position: absolute;
-    top: 0;
-    right: 0;
-    width: 18px;
+    width: 24px;
     min-height: 100%;
   }
 
@@ -1462,8 +1458,7 @@
 
 .sidebar[data-rail-state="rail"] .rail-recents__badge { display: block; }
 
-/* The 18px strip the collapsed disclosure rides is 46px tall, so the chevron
-   and the count stack rather than compete for the same 18px of inline space. */
+/* Stack the chevron and count within the disclosure's own column. */
 .sidebar[data-rail-state="rail"] .chat-nav-disclosure {
   display: flex;
   flex-direction: column;

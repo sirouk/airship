@@ -15,16 +15,22 @@ Airship keeps provider credentials in page memory and exposes one generic
 | xAI | `openai-responses` | `https://api.x.ai/v1` | `provider-tls` |
 | Chutes | `openai-compatible` | `https://llm.chutes.ai/v1` | `provider-tls` |
 | Venice E2EE | `openai-compatible` | `https://api.venice.ai/api/v1` | `provider-tls` |
+| Phala | `openai-compatible` | `https://inference.phala.com/v1` | `provider-tls` |
 | Ollama | `openai-compatible` | `http://127.0.0.1:11434` | `loopback-local` |
 | LM Studio | `openai-compatible` | `http://127.0.0.1:1234` | `loopback-local` |
 | CCS / CLIProxy gateway | `openai-compatible` | `http://127.0.0.1:8317/v1` | `loopback-proxy` |
 | Custom | `openai-compatible` | user supplied | `provider-tls` |
 
-The boundary column describes the network connection. The Chutes and Venice
+The boundary column describes the network connection. The Chutes, Venice and Phala
 presets also require [application-layer encryption](PROVIDER_FABRIC.md).
 For Chutes, the endpoint above lists models; encrypted chat goes to
 `https://api.chutes.ai/e2e/invoke`. Using a custom endpoint with the same
 model name does not enable those checks.
+Phala's official host requires the encrypted preset. The catalog is public:
+Airship reads it over the verified gateway channel without a key and offers
+only TEE models that advertise chat completions. Listing models does not
+check account access. [Phala recommends server-side keys](https://docs.phala.com/phala-cloud/confidential-ai/confidential-model/api-reference/overview);
+using a personal key in this tab requires accepting the browser risk.
 
 ## Connection rules
 

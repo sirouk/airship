@@ -126,7 +126,7 @@ export type InferenceProviderDescriptor = Readonly<{
   protocol: InferenceProtocol;
   transportBoundary: InferenceTransportBoundary;
   /** Required content protection on top of TLS, never a fallback preference. */
-  contentEncryption?: "venice-e2ee-v1" | "chutes-e2ee-v1";
+  contentEncryption?: "venice-e2ee-v1" | "chutes-e2ee-v1" | "phala-ohttp-v3";
   baseUrl: string;
   modelsUrl?: string;
   oauth: ProviderOAuthAvailability;

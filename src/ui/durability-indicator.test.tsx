@@ -54,7 +54,7 @@ describe("DurabilityIndicator", () => {
     // "Ephemeral" is what `sessionStatusShort` derives from the label, and it is
     // the word the novice persona read four times without learning that their
     // conversation was not being kept.
-    expect(durabilityShort("ephemeral")).toBe("Not saved");
+    expect(durabilityShort("ephemeral")).toBe("Tab only");
     for (const state of DURABILITY_STATES) {
       expect(durabilityShort(state).length, state).toBeLessThanOrEqual(14);
     }

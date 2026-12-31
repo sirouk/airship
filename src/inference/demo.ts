@@ -86,12 +86,8 @@ export class DemoInferenceTransport implements InferenceTransport {
     }
 
     const answer =
-      "Airship is running this turn entirely on your device with the deterministic demo provider. " +
-      // Typed verbatim, the old wording failed: unquoted words after the path
-      // bind positionally to the next parameter, so `/write notes/hello.md
-      // hello world` reported a revision conflict that had not happened.
-      "Try /write notes/hello.md \"hello there\", /read notes/hello.md, /reason followed by a thought, or /ls."
-      + (hasLisp ? " Try /eval (+ 20 22) to run Nodecode Lisp." : "");
+      "This demo can’t answer questions. Connect a model for a reply, or type /ls to list workspace files."
+      + (hasLisp ? " Run /eval (+ 20 22) to try Nodecode Lisp." : "");
     yield* textEvents(answer, signal);
     yield { type: "usage", inputTokens: Math.ceil(last.content.length / 4), outputTokens: Math.ceil(answer.length / 4) };
     yield { type: "completed", finishReason: "stop" };

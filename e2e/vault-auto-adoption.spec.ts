@@ -69,7 +69,7 @@ test("durability preference moves safely between encrypted S3 and ephemeral page
   const ephemeralStatus = page.locator(".session-status-chip");
   await expect(ephemeralStatus).toHaveAccessibleName(/Session\. Ephemeral · content not saved\./u);
   await expect(ephemeralStatus.locator(".status-mark")).toHaveAttribute("data-state", "attention");
-  await expect(ephemeralStatus).toContainText("Not saved");
+  await expect(ephemeralStatus).toContainText("Tab only");
 
   await openPreferences(page);
   await page.getByRole("button", { name: "Durability" }).click();
@@ -120,7 +120,7 @@ test("fresh browser contexts resume one audited Vault session without creating r
        * coverage in src/ui/chat/streaming-slot.test.ts.
        */
       await expect(page.locator("[data-transcript-card]")
-        .getByText("Airship is running this turn entirely on your device", { exact: false })
+        .getByText("This demo can’t answer questions", { exact: false })
         .first()).toBeVisible({ timeout: 15_000 });
     } else {
       /*

@@ -32,7 +32,7 @@ browser is a privileged daemon. The app combines:
 4. **History is append-only.** Airship records immutable conversation events and
    exact per-turn provenance.
 5. **No provider is privileged.** Each route declares the protocol it actually
-   uses. The official Chutes and Venice routes require payload encryption;
+   uses. The official Chutes, Venice and Phala routes require payload encryption;
    a provider name or model suffix never establishes trust.
 6. **Concurrency is per session.** One running conversation does not globally
    freeze navigation, composition, or other sessions.
@@ -45,9 +45,11 @@ browser is a privileged daemon. The app combines:
 ### Providers
 
 Airship supports direct browser connections for OpenAI, Anthropic, xAI,
-Chutes, Venice, custom OpenAI-compatible endpoints, and loopback local providers such
+Chutes, Venice, Phala, custom OpenAI-compatible endpoints, and loopback local providers such
 as Ollama and LM Studio. Credentials stay in page memory. Model lists come from
-each provider's own directory.
+each provider's own directory. Phala verifies an Intel TDX gateway release,
+not the upstream model. An optional serving receipt check reports hardware
+claims separately; it does not independently verify GPUs or NVLink.
 
 ### Sessions
 

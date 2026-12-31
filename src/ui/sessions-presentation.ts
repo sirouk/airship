@@ -1,4 +1,5 @@
 import type { StatusMarkState } from "./status-mark";
+import type { SessionMaterialization } from "../sessions/domain";
 import {
   accessReconnectHash,
   type AccessReconnectMethod,
@@ -95,7 +96,7 @@ export type SessionIntegrityPill = Readonly<{
 }>;
 
 export type SessionIntegrityRow = Readonly<{
-  pills: readonly SessionIntegrityPill[];
+  pills: readonly [SessionIntegrityPill, SessionIntegrityPill, SessionIntegrityPill];
   /** Worst of the two verdict pills; the receipt count is a figure, not a verdict. */
   state: StatusMarkState;
   /**
@@ -123,6 +124,18 @@ export function sessionReceiptAssessmentDetail(
     ? "not proven"
     : assessment.authenticity.replaceAll("-", " ");
   return `${scope} · digests ${assessment.digestRecomputed ? "recomputed" : "not recomputed"} · authenticity ${authenticity}`;
+}
+
+/** Counts are bounded by the inspected events, before the message and text limits. */
+export function sessionTranscriptSummary(transcript: SessionMaterialization): string {
+  const { messages, omittedMessages, localActivity, truncated } = transcript;
+  const total = messages.length + omittedMessages;
+  if (!total && !localActivity && truncated) return "No messages found in this view";
+  const count = omittedMessages ? `${messages.length} of ${total}` : total;
+  const summary = `${count} message${total === 1 ? "" : "s"}`;
+  return localActivity
+    ? `${summary} · ${localActivity.count} local request${localActivity.count === 1 ? "" : "s"} in this view`
+    : `Manifest pins and transcript · ${summary}${truncated ? " in this view" : ""}`;
 }
 
 export type SessionIntegrityInput = Readonly<{
@@ -159,6 +172,7 @@ export type SessionIntegrityInput = Readonly<{
    * shell, on the exact screen where the previous day's work should have been.
    */
   messageCount?: number;
+  hasLocalActivity?: boolean;
 }>;
 
 /**
@@ -172,7 +186,9 @@ export type SessionIntegrityInput = Readonly<{
  */
 export function sessionIntegrityRow(input: SessionIntegrityInput): SessionIntegrityRow {
   // Nothing was said here, so nothing about it was proved. See `messageCount`.
-  const unused = input.messageCount === 0 && input.history.turnCount === 0;
+  const noModelTurns = input.messageCount === 0 && input.history.turnCount === 0;
+  const complete = input.history.status === "consistent" && input.history.checkedEvents === input.history.totalEvents;
+  const unused = complete && noModelTurns && !input.hasLocalActivity;
   const structureState: StatusMarkState = unused
     ? "none"
     : input.history.status === "consistent"
@@ -184,7 +200,7 @@ export function sessionIntegrityRow(input: SessionIntegrityInput): SessionIntegr
     label: unused
       ? "Nothing recorded yet"
       : input.history.status === "consistent" ? "Structure passed" : input.history.label,
-    detail: `${input.history.checkedEvents} of ${input.history.totalEvents} events inspected · ${input.history.turnCount} turn${input.history.turnCount === 1 ? "" : "s"}`,
+    detail: `${input.history.checkedEvents} of ${input.history.totalEvents} events inspected · ${input.history.turnCount} model turn${input.history.turnCount === 1 ? "" : "s"}`,
   });
 
   const resumeState: StatusMarkState = input.transcriptReplayFailed
@@ -221,13 +237,15 @@ export function sessionIntegrityRow(input: SessionIntegrityInput): SessionIntegr
   const receipts: SessionIntegrityPill = Object.freeze({
     key: "receipts",
     state: "none",
-    label: `${input.receiptCount} receipt${input.receiptCount === 1 ? "" : "s"}`,
+    label: input.hasLocalActivity && noModelTurns && !input.receiptCount && complete
+      ? "Local activity only"
+      : `${input.receiptCount} receipt${input.receiptCount === 1 ? "" : "s"}${complete ? "" : " in this view"}`,
     detail: sessionReceiptAssessmentDetail(input.verification),
   });
 
   const state = INTEGRITY_SEVERITY[structureState] >= INTEGRITY_SEVERITY[resumeState] ? structureState : resumeState;
   return Object.freeze({
-    pills: Object.freeze([structure, resume, receipts]),
+    pills: Object.freeze([structure, resume, receipts] as const),
     state,
     /*
      * Open itself only for a verdict the reader has to act on.
@@ -252,7 +270,7 @@ export function sessionIntegrityRow(input: SessionIntegrityInput): SessionIntegr
       || input.history.checkedEvents < input.history.totalEvents
       || (input.compatibility !== undefined && input.compatibility.action !== "resume")
     ),
-    label: `Session integrity. ${structure.label}. ${resume.label}. ${receipts.label}. Opens the local inspection details: inspected event counts, the runtime decision and its reasons, and receipt details. Receipt assessment: ${receipts.detail}.`,
+    label: `Session integrity. ${structure.label}. ${resume.label}. ${receipts.label}. Opens local inspection details: event counts, runtime decision, reasons and receipts. Receipt assessment: ${receipts.detail}.`,
   });
 }
 
@@ -325,11 +343,9 @@ export const SESSION_SEARCH_SCOPE_NOTE = "Transcript text is not indexed in this
  * Exactly the fields `querySessionRecords` compares a search term against.
  *
  * `src/sessions/domain.ts` matches title, session id, provider id, model,
- * profile id and source session id. Naming five of them and eliding the id —
- * which nobody types — is the shortest true sentence; naming fewer would make
- * a zero result look like a broken index rather than a scope.
+ * profile id, source session id and the displayed local command name.
  */
-export const SESSION_SEARCH_SCOPE = "title, model, profile and fork source";
+export const SESSION_SEARCH_SCOPE = "title, ID, provider, model, profile, fork source and visible command name";
 
 export type SessionEmptyState = Readonly<{
   heading: string;

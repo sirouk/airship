@@ -440,7 +440,7 @@ describe("provider comparison", () => {
     const view = readFileSync(new URL("./vault-view.tsx", import.meta.url), "utf8");
     expect(view).not.toContain('"Local Device setup required"');
     expect(view).toContain("Keep this browser’s work on this device");
-    expect(view).toContain("Save one recovery key, then confirm. Cancelling changes nothing.");
+    expect(view).toContain("Your recovery key reopens this Vault. If it’s cleared, you also need an encrypted backup.");
     // And the consequence a person cannot discover any other way (J110).
     expect(view).toContain("Conversations already in this tab are copied into the Vault when it opens");
     expect(view).toContain("Fork to continue");

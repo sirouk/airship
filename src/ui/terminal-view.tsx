@@ -77,13 +77,12 @@ export const TERMINAL_CONTAINER_SCOPE_NOTICE = "Only the workspace mount is Prof
  * read as a path, and `ping -c 1000 127.0.0.1 … &` produced no output and left
  * no entry anywhere in the product. Airship cannot add job control to a shell
  * it does not implement, and it must not imply it tracks what it cannot see —
- * so it names the boundary and names the one process listing it does have,
- * which is the tab strip above.
+ * the terminal tabs show the sessions it starts, not jobs inside them.
  */
-export const TERMINAL_JOB_CONTROL_NOTICE = "jsh has no job control: `jobs`, `fg` and `bg` are not implemented, and a command backgrounded with `&` runs inside this one process where Airship cannot observe or list it. The tab strip above is the whole of the process listing Airship can stand behind — one row per PTY it started, with its live status.";
+export const TERMINAL_JOB_CONTROL_NOTICE = "Terminal tabs show each shell’s status, not background jobs started with `&`. jsh has no job control (`jobs`, `fg` or `bg`).";
 
 /** The exact boundary between a submitted terminal line and browser-owned Git. */
-export const TERMINAL_GIT_BOUNDARY_NOTICE = "Type Git commands normally. jsh has no git binary or .git; standalone `git …` lines run through BrowserGitClient with Editor approval/revision checks, and Airship labels the answer in the transcript. Compound shell lines stay with jsh.";
+export const TERMINAL_GIT_BOUNDARY_NOTICE = "Type Git commands normally. BrowserGitClient handles standalone `git` lines with the Editor’s approval and revision checks. Compound commands stay in jsh. jsh has no git binary or .git directory.";
 
 export type TerminalEmulatorWrite =
   | Readonly<{ kind: "append"; text: string }>
@@ -1068,7 +1067,7 @@ function TerminalPanel({ manager, session: initial, onNotice, durability, profil
       onCancel={() => { setClosing(false); closeButton.current?.focus(); }}
       onConfirm={() => { setClosing(false); closeButton.current?.focus(); void close(); }}
     ><p>{closeCopy.consequence}</p></ConfirmDialog> : null}
-    {localShell && <WorkspaceShell {...local} initialCwd={session.cwd} detail={session.detail}
+    {localShell && <WorkspaceShell {...local} initialCwd={session.cwd} detail={session.detail} ephemeral={durability.state === "ephemeral"}
       onReturn={session.status === "running" ? () => setStayLocal(false) : undefined}
       onUse={() => setStayLocal(true)} />}
     <div hidden={localShell}

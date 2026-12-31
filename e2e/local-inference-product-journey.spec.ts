@@ -110,12 +110,14 @@ test("connects, pins, invokes, and disconnects an Ollama model through the mount
   const releasedModel = page.getByRole("button", { name: /Ollama session model/u });
   await expect(releasedModel).toContainText("qwen3");
   const preservedPrompt = "Keep this prompt while the local route is released.";
+  const callsBeforeRefusal = invokedModels.length;
   await composer.fill(preservedPrompt);
   await page.getByRole("button", { name: "Send message" }).click();
-  await expect(composer).toHaveValue(preservedPrompt);
   await expect(page.locator(".composer-notice")).toContainText(
-    /remains read-only; reconnect its exact provider connection to continue/u,
+    /Read-only until the original provider reconnects/u,
   );
+  await expect(composer).toHaveValue(preservedPrompt);
+  expect(invokedModels).toHaveLength(callsBeforeRefusal);
 });
 
 test("a stopped queue stays paused across conversation switches and reconnects", async ({ page, context }, testInfo) => {
@@ -337,7 +339,11 @@ test("spoken setup failures only retry an unchanged draft on request and resume 
   // Exercise the mounted transport and retry policy without a real endpoint or speech engine.
   await page.context().route(/\/(?:src\/inference\/providers\/chutes-e2ee\.ts|assets\/chutes-e2ee-[\w-]+\.js)(?:\?.*)?$/u,
     route => route.fulfill({ contentType: "application/javascript", body: `
-      export class ChutesChecks {}
+      export class ChutesChecks {
+        shouldPrepare() { return true; }
+        async select() {}
+        dispose() {}
+      }
       export class EvidenceLimit extends Error {}
       export async function sealChutesRequest() {
         return { body: "fixture", headers: {}, open(events) { return events; }, evidence() {}, dispose() {} };
@@ -360,7 +366,14 @@ test("spoken setup failures only retry an unchanged draft on request and resume 
   const connected = page.locator("article.provider-connection", { hasText: "Chutes" });
   await connected.getByRole("button", { name: "Chutes model for a new pinned conversation" }).click();
   await page.getByRole("option", { name: "org/voice", exact: true }).click();
-  await connected.getByRole("button", { name: "Use in new conversation" }).click();
+  const [background] = await Promise.all([
+    page.waitForResponse(response => response.url() === "https://api.chutes.ai/e2e/instances/voice-demo"
+      && response.request().method() === "GET"),
+    connected.getByRole("button", { name: "Use in new conversation" }).click(),
+  ]);
+  expect(background.status()).toBe(503);
+  expect(sends).toBe(0);
+  await expect(page.getByRole("button", { name: "Retry voice" })).toHaveCount(0);
   const draft = page.getByRole("combobox", { name: "Message Airship" });
   await page.getByRole("button", { name: "Voice conversation" }).click();
   const start = page.getByRole("button", { name: "Start voice" });

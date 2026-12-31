@@ -617,6 +617,9 @@ export function Popover({
         aria-label={label}
         onClick={() => {
           cancelIntent();
+          // WebKit leaves a clicked button unfocused. Keep Escape scoped to
+          // this disclosure on press without stealing focus on hover.
+          triggerRef.current?.focus({ preventScroll: true });
           // A press — or an Enter, which arrives here as a click — is the
           // commitment. It is the gesture the scrim answers.
           setOpenIntent("commit");

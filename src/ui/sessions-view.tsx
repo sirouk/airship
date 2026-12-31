@@ -38,6 +38,7 @@ import {
   sessionIntegrityRow,
   sessionLineage,
   sessionReconnectPlan,
+  sessionTranscriptSummary,
   shortSessionId,
   titleMatchSegments,
   type SessionReconnectPlan,
@@ -776,7 +777,7 @@ export function SessionsView({
         title="All conversations"
         headingId="session-library-title"
         eyebrow="Conversation history"
-        description={`Open a ${scopeProfileName} thread where you left it. Search, recents, and continuation stay inside the active profile; pinned runtime details remain available for audit.`}
+        description={`Search, inspect or resume ${scopeProfileName} chats.`}
         status={
           /* The journal-adapter panel used to be a 52px card that `display:none`d
              itself below 1180px — the storage claim vanished on every tablet and
@@ -785,7 +786,7 @@ export function SessionsView({
              breakpoint away. */
           <Popover
             class="session-journal-chip"
-            label={`Current journal adapter. ${durabilityLabel(durability.state)}. Opens where this journal is written and what is not inferred from it.`}
+            label={`Current journal adapter. ${durabilityLabel(durability.state)}. View storage details.`}
             heading="Current journal adapter"
             trigger={<StatusMark state={durabilityStatusMark(durability.state)} label={durabilityLabel(durability.state)} density="chip" />}
           >
@@ -839,7 +840,7 @@ export function SessionsView({
           ) : (
             <p class="session-library-move-status" role="status">
               {MovePanel === null
-                ? "The move-work panel could not be loaded. No conversation, memory record or journal state changed."
+                ? "Move work could not load. Nothing changed."
                 : "Loading the move-work panel."}
             </p>
           )}
@@ -1008,7 +1009,7 @@ export function SessionsView({
                     role={checked ? "checkbox" : undefined}
                     aria-checked={chosen}
                     aria-current={!checked && item.id === selectedId ? "true" : undefined}
-                    aria-label={`${item.title}. ${relativeSessionTime(item.updatedAt)}. ${sessionEventCount(item.headSequence)}. ${item.providerId} ${item.model}${item.profileId ? `, profile ${scopeProfileName}` : ""}${lineage ? `, forked from ${lineage.label}` : ""}${item.archived ? ", archived" : ""}${active ? ", active conversation" : ""}`}
+                    aria-label={`${item.title}. ${item.localCommand ? `Local command ${item.localCommand}. ` : ""}${relativeSessionTime(item.updatedAt)}. ${sessionEventCount(item.headSequence)}. ${item.providerId} ${item.model}${item.profileId ? `, profile ${scopeProfileName}` : ""}${lineage ? `, forked from ${lineage.label}` : ""}${item.archived ? ", archived" : ""}${active ? ", active conversation" : ""}`}
                     /*
                      * The gesture line names the affordance that exists on
                      * every input device, and names double-click second.
@@ -1073,6 +1074,11 @@ export function SessionsView({
                       ))}</strong>
                       <time dateTime={item.updatedAt}>{relativeSessionTime(item.updatedAt)}</time>
                     </span>
+                    {item.localCommand ? (
+                      <span class="session-library-card-line2">
+                        <span class="session-library-card-lineage">{item.localCommand} · Local activity</span>
+                      </span>
+                    ) : null}
                     <span class="session-library-card-line2">
                       {/* `ACTIVE` was a 42px uppercase pill, then an 11px word
                           on this line. It is now the accessible half of a pair:
@@ -1189,7 +1195,7 @@ export function SessionsView({
             <div class="session-library-empty detail">
               <Icon name="chat" size={28} />
               <strong>No conversation open</strong>
-              <p>Its pinned runtime, structural history status, and bounded transcript will appear here.</p>
+              <p>View runtime pins, history checks and transcript.</p>
               {/* An empty pane beside a populated list is a state with an
                   obvious next move; it used to only describe itself. */}
               {ordered[0] ? (
@@ -1319,13 +1325,16 @@ function SessionDetail({
   onResume: () => void;
   quarantine?: Readonly<{ sessionId: string; title: string; reason: string; historyVerified: boolean }>;
 }) {
-  const compatibility = detail.compatibility;
+  const { compatibility, history, pins, session, transcript } = detail;
+  const { lifecycle, localActivity: local, messages, omittedMessages, receipts } = transcript;
+  const { lineage, profile } = pins;
+  const observations = `${history.issues.length} structural observation${history.issues.length === 1 ? "" : "s"}`;
   // Every state-mutating verb is withdrawn while the pane is out of scope.
   // The read-only disclosures and transcript stay live because the facts on
   // this pane are real and the reader may still want them.
   const mutationBlocked = busy || outOfResults;
   const resumeDisabled = mutationBlocked || active || !runtimeAvailable || Boolean(quarantine) || compatibility?.action !== "resume";
-  const requirement = forkRequirement(compatibility, detail.history);
+  const requirement = forkRequirement(compatibility, history);
   const resumeLabel = active
     ? "Active conversation"
     : !runtimeAvailable
@@ -1347,26 +1356,26 @@ function SessionDetail({
    * to read as the only way forward in the first place.
    */
   const reconnect = sessionReconnectPlan({
-    pins: detail.pins,
+    pins,
     ...(runtime ? { runtime } : {}),
     ...(compatibility ? { compatibility } : {}),
-    sessionId: detail.session.id,
+    sessionId: session.id,
   });
   // The label still states the requirement; only the gold moves.
   const forkRequired = requirement.required;
   const forkPrimary = forkRequired && !reconnect;
-  const lineage = detail.pins.lineage;
   const integrity = sessionIntegrityRow({
-    history: detail.history,
-    verification: detail.history.verification,
-    receiptCount: detail.transcript.receipts.length,
-    lifecycle: detail.transcript.lifecycle,
-    messageCount: detail.transcript.messages.length,
+    history,
+    verification: history.verification,
+    receiptCount: receipts.length,
+    lifecycle,
+    messageCount: messages.length,
+    hasLocalActivity: Boolean(local),
     ...(compatibility ? { compatibility } : {}),
     ...(quarantine ? { transcriptReplayFailed: true } : {}),
   });
-  const receiptAssessment = integrity.pills.find((pill) => pill.key === "receipts")!;
-  const receiptsNewestFirst = [...detail.transcript.receipts].reverse();
+  const [structure, , receiptAssessment] = integrity.pills;
+  const receiptsNewestFirst = [...receipts].reverse();
   const bodyId = useId();
   const receiptHeadingId = useId();
   const renameInput = useRef<HTMLInputElement>(null);
@@ -1374,7 +1383,7 @@ function SessionDetail({
   // selection changes to a session that disagrees — collapse may only ever hide
   // agreement, so the open state is keyed on the verdict, not on the click.
   const [expanded, setExpanded] = useState(integrity.autoExpanded);
-  useEffect(() => setExpanded(integrity.autoExpanded), [detail.session.id, integrity.autoExpanded]);
+  useEffect(() => setExpanded(integrity.autoExpanded), [session.id, integrity.autoExpanded]);
   useEffect(() => { if (renaming) renameInput.current?.focus(); }, [renaming]);
 
   return (
@@ -1399,8 +1408,8 @@ function SessionDetail({
       ) : null}
       <header class="session-library-detail-heading">
         <div>
-          <span class="session-library-eyebrow">Conversation {shortSessionId(detail.session.id)}</span>
-          <h2>{detail.session.title}</h2>
+          <span class="session-library-eyebrow">Conversation {shortSessionId(session.id)}</span>
+          <h2>{session.title}</h2>
           {/* Rename used to open a form *above* the title it renames. It is now
               the title's own adjacent verb, and its field opens beneath the
               heading, in reading order. */}
@@ -1415,7 +1424,7 @@ function SessionDetail({
                 ref={renameInput}
                 value={renameTitle}
                 maxlength={SESSION_TITLE_MAX}
-                placeholder={detail.session.title}
+                placeholder={session.title}
                 onInput={(event) => onRenameTitle(event.currentTarget.value)}
                 onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onCancelRename(); } }}
               />
@@ -1477,7 +1486,7 @@ function SessionDetail({
               </ul>
             </div>
           ) : null}
-          <p>Created <time dateTime={detail.session.createdAt}>{formatDateTime(detail.session.createdAt)}</time> · updated <time dateTime={detail.session.updatedAt}>{formatDateTime(detail.session.updatedAt)}</time></p>
+          <p>Created <time dateTime={session.createdAt}>{formatDateTime(session.createdAt)}</time> · updated <time dateTime={session.updatedAt}>{formatDateTime(session.updatedAt)}</time></p>
         </div>
         <div class="session-library-actions">
           <button type="button" onClick={onStartRename} disabled={mutationBlocked || renaming} aria-expanded={renaming}>Rename</button>
@@ -1492,7 +1501,7 @@ function SessionDetail({
               holding a pasted credential could only be removed by destroying
               the whole Vault. */}
           <button type="button" onClick={onRequestArchive} disabled={mutationBlocked}>
-            {detail.session.archived ? "Restore" : "Archive"}
+            {session.archived ? "Restore" : "Archive"}
           </button>
           <button class="small-button danger" type="button" onClick={onRequestDelete} disabled={mutationBlocked}>
             {/* `warning` rather than a bin: the icon set has no bin, and the
@@ -1519,21 +1528,21 @@ function SessionDetail({
         </button>
         <div class="session-integrity__body" id={bodyId} hidden={!expanded}>
           <div class="session-integrity__scope">
-            <strong>{detail.history.status === "consistent" ? "Journal structure passed" : detail.history.label}</strong>
+            <strong>{history.status === "consistent" ? "Journal structure passed" : history.label}</strong>
             {/* "Unfinished" beside "8 of 8 events inspected" reads as a
                 contradiction until the verdict names what produced it. The
                 observations themselves stay in their own list below. */}
-            <small>{detail.history.checkedEvents} of {detail.history.totalEvents} events inspected · {detail.history.turnCount} turn{detail.history.turnCount === 1 ? "" : "s"}{detail.history.issues.length ? ` · ${detail.history.issues.length} structural observation${detail.history.issues.length === 1 ? "" : "s"} below` : ""}</small>
+            <small>{structure.detail}{history.issues.length ? ` · ${observations} below` : ""}</small>
           </div>
 
           <section class="session-library-continuity" aria-label="Conversation continuity">
-            <div class={`session-library-lifecycle ${detail.transcript.lifecycle.state}`}>
+            <div class={`session-library-lifecycle ${lifecycle.state}`}>
               <span aria-hidden="true" />
-              <strong>{detail.transcript.lifecycle.label}</strong>
-              <small>{detail.transcript.lifecycle.turnId ? `turn ${shortSessionId(detail.transcript.lifecycle.turnId)}` : "no turn has started"}</small>
+              <strong>{lifecycle.label}</strong>
+              <small>{lifecycle.turnId ? `turn ${shortSessionId(lifecycle.turnId)}` : "no model turn in this view"}</small>
             </div>
-            <div><span>Model pin</span><strong title={`${detail.pins.providerId} · ${detail.pins.model}`}>{detail.pins.model}</strong></div>
-            <div><span>Journal head</span><strong>{sessionEventCount(detail.session.headSequence)}</strong></div>
+            <div><span>Model pin</span><strong title={`${pins.providerId} · ${pins.model}`}>{pins.model}</strong></div>
+            <div><span>Journal head</span><strong>{sessionEventCount(session.headSequence)}</strong></div>
           </section>
 
           <section class="session-receipt-trace" aria-labelledby={receiptHeadingId}>
@@ -1557,7 +1566,7 @@ function SessionDetail({
                 ))}
               </ol>
             ) : (
-              <p class="session-receipt-trace__empty">No receipt record is present in this bounded materialization.</p>
+              <p class="session-receipt-trace__empty">No receipts in this view.</p>
             )}
           </section>
 
@@ -1587,7 +1596,7 @@ function SessionDetail({
               <p>{quarantine.reason}</p>
               <p>{quarantine.historyVerified
                 ? "The local digest check passed and every event is intact. This runtime could not rebuild the transcript from them, so this conversation was not resumed and the rest of the vault was adopted without it."
-                : "This runtime could not rebuild the transcript, and the local digest check did not complete, so nothing here establishes whether the stored events are intact. The conversation was not resumed and the rest of the vault was adopted without it."}</p>
+                : "Stored events could not be checked. This chat was not resumed; the rest of the Vault opened."}</p>
             </section>
           ) : null}
 
@@ -1597,13 +1606,13 @@ function SessionDetail({
             // below itself; what this panel owns is the reasons behind it.
             <section class={`session-library-compatibility ${compatibility.action}`} aria-labelledby="session-compatibility-title">
               <div><span id="session-compatibility-title">Why the runtime decided that</span></div>
-              {compatibility.reasons.length ? <ReasonList reasons={requirement.reasons} /> : <p>Provider, model, posture, tool manifest, workspace, and profile digests match the active runtime.</p>}
+              {compatibility.reasons.length ? <ReasonList reasons={requirement.reasons} /> : <p>The runtime passed the resume checks.</p>}
               {/* The fork contract is stated once, where the decision is made —
                   in the fork panel. Here it only says what is required. */}
               {forkPrimary ? <p>Continuing here requires a fork.</p> : null}
             </section>
           ) : (
-            <section class="session-library-compatibility unavailable"><div><span>Why the runtime decided that</span></div><p>Inspection remains available, but this component cannot authorize a resume.</p></section>
+            <section class="session-library-compatibility unavailable"><div><span>Why the runtime decided that</span></div><p>Review only. Resume unavailable.</p></section>
           )}
         </div>
       </section>
@@ -1635,7 +1644,7 @@ function SessionDetail({
             ) : null}
           </div>
           <label><span>Fork title</span><input value={forkTitle} maxlength={SESSION_TITLE_MAX} onInput={(event) => onForkTitle(event.currentTarget.value)} /></label>
-          <div class="session-library-fork-note"><Icon name="lock" size={16} /><span>{forkUsesActiveManifest ? "The host supplied the active runtime manifest for this fork." : "The fork keeps the source runtime pins; only its conversation identity and lineage change."}</span></div>
+          <div class="session-library-fork-note"><Icon name="lock" size={16} /><span>{forkUsesActiveManifest ? "Uses the active runtime." : "Keeps the original runtime settings."}</span></div>
           {/* At the control that was pressed, and scrolled to — the pane-wide
               alert this used to use rendered above the visible area with no
               page scroll that could reach it, so the button read as inert. */}
@@ -1660,14 +1669,15 @@ function SessionDetail({
           summary states its size: "Manifest pins and transcript" alone gave a
           returning reader no reason to believe their messages were in there. */}
       <details class="session-library-technical">
-        <summary><span>Runtime record</span><strong>Manifest pins and transcript · {detail.transcript.messages.length} message{detail.transcript.messages.length === 1 ? "" : "s"}{detail.transcript.truncated ? ` of ${detail.transcript.messages.length + detail.transcript.omittedMessages}` : ""}</strong></summary>
+        <summary><span>Runtime record</span><strong>{sessionTranscriptSummary(transcript)}</strong></summary>
         <div class="session-library-detail-grid">
         <section class="session-library-panel transcript" aria-labelledby="session-transcript-title">
           <div class="session-library-panel-heading"><span>Bounded local materialization</span><strong id="session-transcript-title">Transcript</strong></div>
-          {detail.transcript.truncated ? <p class="session-library-truncation"><Icon name="warning" size={15} />Showing a bounded tail. {detail.transcript.omittedMessages} message{detail.transcript.omittedMessages === 1 ? "" : "s"} omitted.</p> : null}
-          {detail.transcript.messages.length ? (
+          {local ? <p><code>{local.command}</code>. Commands and results stay out of model context.</p> : null}
+          {transcript.truncated ? <p class="session-library-truncation"><Icon name="warning" size={15} />Showing a bounded tail. {omittedMessages} message{omittedMessages === 1 ? "" : "s"} omitted.</p> : null}
+          {messages.length ? (
             <ol class="session-library-transcript">
-              {detail.transcript.messages.map((message) => (
+              {messages.map((message) => (
                 <li class={message.role} key={`${message.id}:${message.sequence}`}>
                   <div><strong>{message.role === "user" ? "You" : "Agent"}</strong><span>{message.phase === "tool-call" ? "tool phase · " : ""}event {message.sequence}</span></div>
                   <p>{message.content}</p>
@@ -1688,7 +1698,7 @@ function SessionDetail({
                 </li>
               ))}
             </ol>
-          ) : <div class="session-library-empty compact"><Icon name="chat" size={20} /><strong>No user or assistant messages</strong><p>Tool payloads and internal events are intentionally not rendered here.</p></div>}
+          ) : local ? null : <div class="session-library-empty compact"><Icon name="chat" size={20} /><strong>No messages found in this view</strong><p>Tool data and internal events are hidden.</p></div>}
         </section>
         {/* Below the transcript, and closed. Six sha256 digests with Copy
             buttons are the answer to "prove this conversation is what it
@@ -1703,22 +1713,22 @@ function SessionDetail({
           <section class="session-library-panel" aria-labelledby="session-pins-title">
           <div class="session-library-panel-heading"><span>Immutable manifest</span><strong id="session-pins-title">Runtime pins</strong></div>
           <dl class="session-library-pins">
-            <div><dt>Provider</dt><dd>{detail.pins.providerId}</dd></div>
-            <div><dt>Model</dt><dd>{detail.pins.model}</dd></div>
-            <div><dt>Inference path</dt><dd>{postureLabel(detail.pins.posture.value)}<small>{postureBasis(detail.pins.posture.basis)}</small></dd></div>
-            <div><dt>Initial page tier</dt><dd>{detail.pins.capabilityTier}</dd></div>
-            <div><dt>Workspace</dt><dd title={detail.pins.workspaceId}>{detail.pins.workspaceId}</dd></div>
-            <div><dt>Profile</dt><dd>{detail.pins.profile?.profileId ?? "Unbound"}{detail.pins.profile ? <small>revision {shortDigest(detail.pins.profile.profileRevision)}</small> : null}</dd></div>
+            <div><dt>Provider</dt><dd>{pins.providerId}</dd></div>
+            <div><dt>Model</dt><dd>{pins.model}</dd></div>
+            <div><dt>Inference path</dt><dd>{postureLabel(pins.posture.value)}<small>{postureBasis(pins.posture.basis)}</small></dd></div>
+            <div><dt>Initial page tier</dt><dd>{pins.capabilityTier}</dd></div>
+            <div><dt>Workspace</dt><dd title={pins.workspaceId}>{pins.workspaceId}</dd></div>
+            <div><dt>Profile</dt><dd>{profile?.profileId ?? "Unbound"}{profile ? <small>revision {shortDigest(profile.profileRevision)}</small> : null}</dd></div>
           </dl>
           <div class="session-library-digests">
-            <Digest label="System prompt" value={detail.pins.systemPromptDigest} />
-            <Digest label="Tool manifest" value={detail.pins.toolManifestDigest} />
-            {detail.pins.profile ? <>
-              <Digest label="Profile resolution" value={detail.pins.profile.resolutionDigest} />
-              <Digest label="Theme" value={detail.pins.profile.themeDigest} />
-              <Digest label="Resolved skills" value={detail.pins.profile.skillSetDigest} />
+            <Digest label="System prompt" value={pins.systemPromptDigest} />
+            <Digest label="Tool manifest" value={pins.toolManifestDigest} />
+            {profile ? <>
+              <Digest label="Profile resolution" value={profile.resolutionDigest} />
+              <Digest label="Theme" value={profile.themeDigest} />
+              <Digest label="Resolved skills" value={profile.skillSetDigest} />
             </> : null}
-            <Digest label={`Journal head · ${detail.session.headSequence}`} value={detail.session.headDigest} />
+            <Digest label={`Journal head · ${session.headSequence}`} value={session.headDigest} />
           </div>
           {lineage ? <div class="session-library-lineage"><Icon name="branch" size={16} /><span><strong>Forked from {shortSessionId(lineage.sourceSessionId)}</strong><small>source head {lineage.sourceHeadSequence} · {shortDigest(lineage.sourceHeadDigest)}</small></span></div> : null}
         </section>
@@ -1727,10 +1737,10 @@ function SessionDetail({
         </div>
       </details>
 
-      {detail.history.issues.length ? (
+      {history.issues.length ? (
         <details class="session-library-issues">
-          <summary>{detail.history.issues.length} structural observation{detail.history.issues.length === 1 ? "" : "s"}</summary>
-          <ul>{detail.history.issues.map((issue, index) => <li class={issue.severity} key={`${issue.code}:${issue.sequence ?? index}`}><strong>{issue.code.replaceAll("_", " ")}</strong><span>{issue.message}{issue.sequence ? ` Event ${issue.sequence}.` : ""}</span></li>)}</ul>
+          <summary>{observations}</summary>
+          <ul>{history.issues.map((issue, index) => <li class={issue.severity} key={`${issue.code}:${issue.sequence ?? index}`}><strong>{issue.code.replaceAll("_", " ")}</strong><span>{issue.message}{issue.sequence ? ` Event ${issue.sequence}.` : ""}</span></li>)}</ul>
         </details>
       ) : null}
     </article>
@@ -1783,7 +1793,7 @@ function SessionReconnectCard({ plan, reasons, disabled, onFork }: {
           against reintroducing that older, blanker claim. What a person asking
           "will forking bring my conversation" needs to know is the middle
           clause. */}
-      <small>Continue creates a new conversation on the active model. It carries a bounded copy of the context with its digest recorded — not this transcript — and leaves this one untouched.</small>
+      <small>Continue starts a chat on the active model with bounded context and its digest. This transcript stays here.</small>
       <details class="session-library-reconnect__delta">
         <summary>{plan.disclosureLabel}</summary>
         {plan.deltas.length ? (
@@ -1896,5 +1906,5 @@ function formatDateTime(value: string): string {
  * release-gate classification change for a string this route is already given.
  */
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "The conversation operation could not be completed.";
+  return error instanceof Error ? error.message : "Conversation action failed.";
 }

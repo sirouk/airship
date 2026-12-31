@@ -256,7 +256,7 @@ export function EditorView(props: EditorViewProps) {
  * down the ladder instead of zero rungs and a hover.
  */
 function WorkbenchDurabilityChip({ state, detail }: Readonly<{ state: DurabilityState; detail: string }>) {
-  const label = durabilityLabel(state);
+  const label = state === "ephemeral" ? "Chat · clears on reload" : `Chat · ${durabilityLabel(state)}`;
   const mark: StatusMarkState = durabilityStatusMark(state);
   return (
     // `role="status"` is kept from the retired pill: adopting a vault while
@@ -264,11 +264,14 @@ function WorkbenchDurabilityChip({ state, detail }: Readonly<{ state: Durability
     <span class="workbench-durability" role="status">
       <Popover
         class="workbench-durability__popover"
-        label={`Workspace durability. ${label}. ${detail}`}
-        heading="Workspace durability"
+        label={`Chat and workspace storage. ${label}. ${detail}`}
+        heading="Chat and workspace storage"
         trigger={<StatusMark state={mark} density="chip" label={label} />}
       >
         <p class="workbench-durability__detail">{detail}</p>
+        <p class="workbench-durability__detail">
+          {state === "ephemeral" ? "Workspace files clear on reload." : "Workspace files use the connected Vault."} Files in an attached device folder stay in that folder.
+        </p>
         <p class="workbench-durability__detail">
           Open tabs and layout are remembered for this profile in this browser tab. Unsaved drafts stay in this page and profile only — closing or reloading discards them.
         </p>
