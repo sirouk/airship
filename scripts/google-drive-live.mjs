@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { chromium } from "playwright";
 import { createServer } from "vite";
-import { isolateDriveRun } from "./google-drive-live-scope.mjs";
+import { driveDemoReply, isolateDriveRun } from "./google-drive-live-scope.mjs";
 
 // Standalone, not a Playwright Test project: never save a trace, screenshot,
 // browser state, request dump, or failure context from the consent ceremony.
@@ -102,7 +102,7 @@ async function journey(reopen, address) {
     await page.getByRole("combobox", { name: "Message Airship" }).fill(marker);
     const before = { ...counts };
     await page.getByRole("button", { name: "Send message" }).click();
-    await page.locator(".message.assistant").filter({ hasText: "deterministic demo provider" }).last().waitFor({ timeout });
+    await driveDemoReply(page).waitFor({ timeout });
     requireCheck(counts.uploads > before.uploads && counts.indexCommits > before.indexCommits);
   }
   await page.locator(".message.user").filter({ hasText: marker }).waitFor({ timeout });

@@ -1,6 +1,6 @@
 import { expect, test, type BrowserContext, type Page, type Route } from "@playwright/test";
 import { linkPasskey, preparePasskey } from "./support/vault-passkey";
-import { isolateDriveRun } from "../scripts/google-drive-live-scope.mjs";
+import { driveDemoReply, isolateDriveRun } from "../scripts/google-drive-live-scope.mjs";
 
 const TOKEN = "google-browser-acceptance-token";
 const REQUIRED_SCOPES = ["openid", "email", "profile", "https://www.googleapis.com/auth/drive.file"];
@@ -122,8 +122,7 @@ test("real browser UI adopts and recovers the encrypted Google Drive vault throu
   await page.goto("/#chat");
   await page.getByRole("combobox", { name: "Message Airship" }).fill(marker);
   await page.getByRole("button", { name: "Send message" }).click();
-  await expect(page.locator(".message.assistant").filter({ hasText: "This demo can’t answer questions" }).last())
-    .toBeVisible({ timeout: 60_000 });
+  await expect(driveDemoReply(page)).toBeVisible({ timeout: 60_000 });
   await expect(page.locator(".message.user").filter({ hasText: marker })).toBeVisible();
   const address = page.url();
   expect(address).toMatch(/#chat\/[0-9a-f-]{36}$/u);

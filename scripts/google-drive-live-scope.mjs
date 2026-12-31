@@ -1,3 +1,8 @@
+// Keep the live round trip and the two-browser Drive test on the same reply.
+export function driveDemoReply(page) {
+  return page.locator(".message.assistant").filter({ hasText: "This demo can’t answer questions" }).last();
+}
+
 // Only let the opt-in browser exercise folders and objects that this run
 // created. A user can still change the setup form or paste a different key.
 export function isolateDriveRun(folder, marker) {

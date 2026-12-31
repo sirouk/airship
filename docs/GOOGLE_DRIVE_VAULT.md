@@ -247,9 +247,10 @@ not prove exposure of ETag or enforcement of conditional updates.
 A synthetic ID enables the UI only. This makes no OAuth request,
 does not open an account, and does not create or read Drive files.
 
-To run the **writing** test, install Google Chrome, register
-`http://localhost:4193` as an authorized JavaScript origin, enable the Drive
-API, and authorize a dedicated test account on the OAuth consent screen.
+To run the **writing** test, install Google Chrome and register both
+`http://localhost` and `http://localhost:4193` as authorized JavaScript
+origins on the Web application client, as [Google recommends for local testing](https://developers.google.com/identity/oauth2/web/guides/get-google-api-clientid).
+Enable the Drive API and allow a dedicated test account on the OAuth consent screen.
 Supply only the public Web client ID in the shell environment, not a client
 secret or an access token:
 
