@@ -774,6 +774,8 @@ function withoutWelcome(rows: UiMessage[]): UiMessage[] {
  * this one string so the three surfaces cannot drift.
  */
 const COMPOSER_TRANSITION_WAIT = "Wait for the active model or storage transition. Your prompt remains in the composer.";
+const PROVIDER_TRANSITION_WAIT = "Wait for the provider change to finish.";
+const PROVIDERS_NOT_READY = "Provider connections are not ready.";
 // The stale success and stale failure exits report the same operation outcome.
 const PROFILE_OPERATION_REPLACED = "A newer profile operation replaced this switch.";
 
@@ -4211,7 +4213,7 @@ export function App() {
 
   function requireProviderAvailabilityTool(): InspectInferenceConnectionsTool {
     const tool = providerAvailabilityTool.current;
-    if (!tool) throw new Error("The inference connection directory is still starting.");
+    if (!tool) throw new Error(PROVIDERS_NOT_READY);
     return tool;
   }
 
@@ -7832,7 +7834,7 @@ export function App() {
   async function changeVaultProvider(next: VaultBackend): Promise<void> {
     if (vaultProviderSwitchingRef.current || next === preferences.vaultBackend) return;
     if (inferenceRouteChanging.current) {
-      setRuntimeStatus("Finish the current inference route change before switching storage");
+      setRuntimeStatus(PROVIDER_TRANSITION_WAIT);
       return;
     }
     // Feasibility is checked before authority is released, not after. The
@@ -7881,7 +7883,7 @@ export function App() {
   async function disconnectVaultSafely(): Promise<void> {
     if (vaultProviderSwitchingRef.current) return;
     if (inferenceRouteChanging.current) {
-      setRuntimeStatus("Finish the current inference route change before disconnecting storage");
+      setRuntimeStatus(PROVIDER_TRANSITION_WAIT);
       return;
     }
     vaultContextPublication.current?.abort(new DOMException("Vault is disconnecting.", "AbortError"));
@@ -7943,17 +7945,17 @@ export function App() {
     callerSignal?: AbortSignal,
   ): Promise<T> {
     if (inferenceRouteChanging.current) {
-      throw new Error("Another inference route is already being activated.");
+      throw new Error(PROVIDER_TRANSITION_WAIT);
     }
     if (
       vaultProviderSwitchingRef.current
       || catalogAuthorityChanging.current
       || localDeviceBusy
     ) {
-      throw new Error("Wait for the active storage transition before changing inference.");
+      throw new Error("Wait for the storage change to finish.");
     }
     if (sessionNavigationChanging.current) {
-      throw new Error("A conversation or profile transition is still being committed.");
+      throw new Error("Wait for the chat or profile change to finish.");
     }
     inferenceRouteChanging.current = true;
     setModelSwitching(true);
@@ -8044,7 +8046,7 @@ export function App() {
         runtime.current !== priorRuntime
         || fabric.preflight(route.pin).transport !== route.transport
       ) {
-        throw new Error("The inference connection directory changed before activation committed.");
+        throw new Error("The connection changed before activation.");
       }
       const reconnectSelection = reconnectSession && reconnectIntent
         ? await selectPreparedReconnectSession(reconnectSession, reconnectIntent, candidateRuntime, reconnectSignal)
@@ -8126,9 +8128,9 @@ export function App() {
     return runInferenceRouteTransition(async (signal) => {
       const fabric = inferenceFabric.current;
       const conversationRuntime = runtime.current;
-      if (!fabric || !conversationRuntime) throw new Error("The inference connection directory is not ready.");
+      if (!fabric || !conversationRuntime) throw new Error(PROVIDERS_NOT_READY);
       if (activeExternalRouteRef.current !== expectedRoute || activeSessionIdentity.current !== targetSessionId) {
-        throw new Error("The conversation or provider route changed before the model switch began.");
+        throw new Error("The chat or connection changed before switching models.");
       }
       const route = await fabric.activate(
         expectedRoute.pin.connection.id,
@@ -8143,7 +8145,7 @@ export function App() {
         || route.pin.connection.id !== expectedRoute.pin.connection.id
         || route.pin.connection.generation !== expectedRoute.pin.connection.generation
       ) {
-        throw new Error("The conversation or provider authority changed while model access was checked.");
+        throw new Error("The chat or connection changed during the access check.");
       }
       sessionNavigationChanging.current = true;
       try {
@@ -8156,7 +8158,7 @@ export function App() {
           || activeSessionIdentity.current !== targetSessionId
           || fabric.preflight(route.pin).transport !== route.transport
         ) {
-          throw new Error("The model change was recorded, but the live provider route changed before presentation committed.");
+          throw new Error("Model change recorded, but the connection changed before this view updated.");
         }
         activeExternalRouteRef.current = route;
         setActiveExternalRoute(route);
@@ -8179,7 +8181,7 @@ export function App() {
    */
   async function selectStandbyExternalModel(selectionId: string): Promise<void> {
     const fabric = inferenceFabric.current;
-    if (!fabric) throw new Error("The inference connection directory is still starting.");
+    if (!fabric) throw new Error(PROVIDERS_NOT_READY);
     const selected = fabric.list()
       .flatMap((entry) => entry.models.map((model) => ({ entry, model })))
       .find(({ entry, model }) => externalModelSelectionId(entry.connection.id, model.id) === selectionId);
@@ -8193,10 +8195,10 @@ export function App() {
 
   async function disconnectExternalInference(connectionId: string): Promise<void> {
     if (inferenceRouteChanging.current) {
-      throw new Error("Wait for the current inference route change before disconnecting this provider.");
+      throw new Error(PROVIDER_TRANSITION_WAIT);
     }
     const fabric = inferenceFabric.current;
-    if (!fabric) throw new Error("The inference connection directory is still starting.");
+    if (!fabric) throw new Error(PROVIDERS_NOT_READY);
     const activeRoute = activeExternalRouteRef.current;
     const disconnectsActive = activeRoute?.pin.connection.id === connectionId;
     if (disconnectsActive) {
@@ -10516,7 +10518,7 @@ async function createProfileSessionManifest(
   // A pinned binding names a storage authority the person typed, so it is
   // compared against the storage ID rather than the Profile-suffixed view.
   if (pin.workspaceBinding.kind === "workspace-id" && pin.workspaceBinding.workspaceId !== runtime.storageId) {
-    throw new Error("This profile is pinned to a different workspace. Select that workspace before starting a conversation.");
+    throw new Error("Select the workspace pinned to this profile before starting a chat.");
   }
   const availableTools = new Set(installedTools.map((tool) => tool.name));
   for (const resolved of pin.resolvedSkills) {
@@ -10657,7 +10659,7 @@ function requireCurrentReconnectIntent(intent: AccessReconnectIntent): void {
     ? undefined
     : parseAccessReconnectIntent(window.location.hash);
   if (!reconnectIntentsEqual(current, intent)) {
-    throw new Error("The return request was abandoned or changed. The conversation and inference route were left unchanged.");
+    throw new Error("Return cancelled or changed. The chat and connection are unchanged.");
   }
 }
 

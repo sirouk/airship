@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import type { SessionManifest } from "../core/contracts";
 import { browserInferenceFabric, type ActivatedInferenceRoute, type BrowserInferenceConnection } from "../inference/fabric";
@@ -114,8 +115,6 @@ const LOCAL_PROVIDERS: readonly Readonly<{
   Object.freeze({ kind: "lm-studio" as const, label: "LM Studio", defaultEndpoint: LM_STUDIO_DEFAULT_ENDPOINT }),
 ]);
 
-const LOCAL_PROVIDER_DETAIL = "Reads the service's live model catalog and only displays capabilities reported by that catalog.";
-
 /* Cloud setup cards carry the vendor's own mark, the same one the connect
    lanes and the Account tab show, so a person meets one picture per company. */
 const CLOUD_PROVIDER_BRANDS: Readonly<Record<string, BrandLogoName>> = Object.freeze({
@@ -124,6 +123,15 @@ const CLOUD_PROVIDER_BRANDS: Readonly<Record<string, BrandLogoName>> = Object.fr
   xai: "xai",
   chutes: "chutes",
 });
+
+const PRESET_DETAIL: Record<string, string> = {
+  openai: "API billing",
+  anthropic: "Claude API",
+  xai: "Grok API",
+  chutes: "Encrypted",
+  venice: "Text only",
+  phala: "TDX gateway",
+};
 
 const MODEL_CAPABILITY_LABELS: Readonly<Record<ModelCapability, string>> = Object.freeze({
   "text-input": "Text input",
@@ -154,6 +162,10 @@ export function ProviderConnectionsView({
   const planConfirmation = useRef<HTMLDialogElement>(null);
   const planSupported = supportsChatGPTPlan(location.origin, import.meta.env.BASE_URL);
   const [chutesLogin, setChutesLogin] = useState(false);
+  const [preset, setPreset] = useState(reconnectIntent?.providerId);
+  useEffect(() => {
+    if (reconnectIntent) setPreset(reconnectIntent.providerId);
+  }, [reconnectIntent?.providerId, reconnectIntent?.returnSessionId]);
   useEffect(() => {
     const probe = new AbortController();
     void chutesLoginAvailable(probe.signal).then((ready) => {
@@ -281,10 +293,10 @@ export function ProviderConnectionsView({
           {connections.length ? (
             <p>Each conversation keeps its original connection and model. Reloading disconnects providers.</p>
           ) : (
-            <p class="provider-fabric__empty">No provider is connected. Add any cloud or local provider below.</p>
+            <p class="provider-fabric__empty">Reloading disconnects providers.</p>
           )}
         </div>
-        <span class="provider-fabric__count">{providerConnectionCountLabel(connections.length)}</span>
+        {connections.length ? <span class="provider-fabric__count">{providerConnectionCountLabel(connections.length)}</span> : null}
       </header>
 
       {fabricReconnectIntent ? (
@@ -370,9 +382,8 @@ export function ProviderConnectionsView({
           </div>
           {planSupported ? (
             <article class="provider-setup-card provider-plan-card">
-              <header><BrandLogo name="openai" size={18} /><h4>Use your ChatGPT plan</h4></header>
-              <p>Uses your plan or credits. No extension needed on local preview.</p>
-              <details class="provider-auth-contract"><summary>What stays here</summary><p>Tokens stay in this tab. The browser remembers only the public registration.</p></details>
+              <header><BrandLogo name="openai" size={20} /><h4>Use your ChatGPT plan or credits</h4></header>
+              <details class="provider-auth-contract"><summary>What stays here</summary><p>No extension needed on local preview. Tokens stay in this tab. The browser remembers only the public registration.</p></details>
               {busyConnection === "chatgpt-plan" ? (
                 <button type="button" onClick={() => {
                   abort.current?.abort();
@@ -398,7 +409,7 @@ export function ProviderConnectionsView({
                     }
                   }, true, "setup");
                 }}>
-                  <BrandLogo name="openai" size={18} /> Continue with ChatGPT
+                  Continue with ChatGPT
                 </button>
               )}
               {error?.connectionId === "chatgpt-plan" ? <p class="provider-fabric__error" role="alert">{error.message}</p> : null}
@@ -421,6 +432,8 @@ export function ProviderConnectionsView({
                   <CloudProviderCard
                     key={provider.id}
                     cardId={`provider-setup-${provider.id}`}
+                    expanded={preset === provider.id}
+                    onChoose={setPreset}
                     provider={provider}
                     online={online}
                     connected={connected}
@@ -504,9 +517,10 @@ export function ProviderConnectionsView({
 
         <section aria-labelledby="local-provider-setup-title">
           <div class="provider-fabric__subheading">
-            <div><span>On this machine</span><h3 id="local-provider-setup-title">Local model servers</h3></div>
+            <h3 id="local-provider-setup-title">Local model servers</h3>
             <small>No remote account</small>
           </div>
+          <p class="provider-custom-lifetime">Check the models and capabilities your local server reports.</p>
           <div class="provider-fabric__local-grid">
             {LOCAL_PROVIDERS.map((provider) => (
               <LocalProviderCard
@@ -514,7 +528,6 @@ export function ProviderConnectionsView({
                 id={provider.kind}
                 label={provider.label}
                 defaultEndpoint={provider.defaultEndpoint}
-                detail={LOCAL_PROVIDER_DETAIL}
                 connected={connections.some((entry) => entry.provider.id === provider.kind)}
                 busy={busyConnection === provider.kind}
                 disabled={Boolean(busyConnection)}
@@ -564,6 +577,10 @@ function showDetails(details: HTMLDetailsElement | null) {
   details.querySelector("summary")?.focus();
 }
 
+function providerDetail(label: string, value: ComponentChildren) {
+  return <div><dt>{label}</dt><dd>{value}</dd></div>;
+}
+
 function PhalaReceipt({ connectionId, evidence }: { connectionId: string; evidence: PhalaEvidence }) {
   const [check, setCheck] = useState<{ reply: PhalaEvidence; result: PhalaAudit | "pending" | "failed" }>();
   const request = useMemo(() => new AbortController(), [evidence]);
@@ -589,11 +606,11 @@ function PhalaReceipt({ connectionId, evidence }: { connectionId: string; eviden
               {result.upstreamRequestDiffers && <p>Gateway forwarded a different request body.</p>}
               <p>Phala reports:</p>
               <dl>
-                <div><dt>GPU</dt><dd>{[result.gpuArch, result.gpuMode].filter(Boolean).join(" · ") || "Not reported"}</dd></div>
-                {result.gpuCount != null && <div><dt>GPUs</dt><dd>{result.gpuCount}</dd></div>}
-                {result.switchCount != null && <div><dt>NVSwitches</dt><dd>{result.switchCount}</dd></div>}
-                <div><dt>Accelerator coverage</dt><dd>{{ asserted: "Reported complete", refuted: "Reported incomplete", unknown: "Unconfirmed" }[result.acceleratorStatus]}</dd></div>
-                <div><dt>Source</dt><dd>{result.acceleratorSource ? PHALA_SOURCE[result.acceleratorSource] : "Not reported"}</dd></div>
+                {providerDetail("GPU", [result.gpuArch, result.gpuMode].filter(Boolean).join(" · ") || "Not reported")}
+                {result.gpuCount != null && providerDetail("GPUs", result.gpuCount)}
+                {result.switchCount != null && providerDetail("NVSwitches", result.switchCount)}
+                {providerDetail("Accelerator coverage", { asserted: "Reported complete", refuted: "Reported incomplete", unknown: "Unconfirmed" }[result.acceleratorStatus])}
+                {providerDetail("Source", result.acceleratorSource ? PHALA_SOURCE[result.acceleratorSource] : "Not reported")}
               </dl>
               <p>Airship does not independently verify GPUs or NVLink.</p>
             </>
@@ -699,11 +716,11 @@ function ConnectedProvider({
       <details ref={details} class="provider-auth-contract">
         <summary>{routeHost} · Connection details</summary>
         <dl>
-          <div><dt>Connection</dt><dd>{entry.connection.label}</dd></div>
-          <div><dt>Transport</dt><dd>{providerBoundaryLabel(entry.provider.transportBoundary)}</dd></div>
-          <div><dt>Credential</dt><dd>{entry.connection.authKind === "local-none" ? "None · loopback" : "Page memory only"}</dd></div>
+          {providerDetail("Connection", entry.connection.label)}
+          {providerDetail("Transport", providerBoundaryLabel(entry.provider.transportBoundary))}
+          {providerDetail("Credential", entry.connection.authKind === "local-none" ? "None · loopback" : "Page memory only")}
           {checkedAt ? (
-            <div><dt>Catalog</dt><dd><time dateTime={checkedAt}>{new Date(checkedAt).toLocaleString()}</time></dd></div>
+            providerDetail("Catalog", <time dateTime={checkedAt}>{new Date(checkedAt).toLocaleString()}</time>)
           ) : null}
         </dl>
       </details>
@@ -715,13 +732,13 @@ function ConnectedProvider({
           <summary>{evidence ? "Last encrypted reply · details" : "Encrypted only · no reply yet"}</summary>
           {evidence && "instanceId" in evidence ? (
             <dl>
-              <div><dt>Model</dt><dd>{evidence.model}</dd></div>
-              <div><dt>Instance</dt><dd>{evidence.instanceId}</dd></div>
-              <div><dt>Intel TDX</dt><dd>Key bound · runtime matched</dd></div>
-              <div><dt>Checked at</dt><dd><time dateTime={evidence.checkedAt}>{new Date(evidence.checkedAt).toLocaleString()}</time></dd></div>
-              <div><dt>NVIDIA</dt><dd>{evidence.gpuSignatures} device signature{evidence.gpuSignatures === 1 ? "" : "s"} matched</dd></div>
-              <div><dt>Quote SHA-256</dt><dd>{evidence.quoteDigest}</dd></div>
-              <div><dt>Decrypted</dt><dd>{evidence.decryptedChunks} chunks</dd></div>
+              {providerDetail("Model", evidence.model)}
+              {providerDetail("Instance", evidence.instanceId)}
+              {providerDetail("Intel TDX", "Key bound · runtime matched")}
+              {providerDetail("Checked at", <time dateTime={evidence.checkedAt}>{new Date(evidence.checkedAt).toLocaleString()}</time>)}
+              {providerDetail("NVIDIA", <>{evidence.gpuSignatures} device signature{evidence.gpuSignatures === 1 ? "" : "s"} matched</>)}
+              {providerDetail("Quote SHA-256", evidence.quoteDigest)}
+              {providerDetail("Decrypted", <>{evidence.decryptedChunks} chunks</>)}
             </dl>
           ) : null}
           <p>{CHUTES_CHECK_POLICY}</p>
@@ -732,12 +749,12 @@ function ConnectedProvider({
           <summary>{evidence ? "Last encrypted reply · verification details" : "Encryption checks · awaiting encrypted reply"}</summary>
           {evidence && "signingAddress" in evidence ? (
             <dl>
-              <div><dt>Model</dt><dd>{evidence.model}</dd></div>
-              <div><dt>Checked</dt><dd>{new Date(evidence.checkedAt).toLocaleString()}</dd></div>
-              <div><dt>Intel TDX</dt><dd>Signature, challenge and key binding passed. Platform current at the time of the check.</dd></div>
-              <div><dt>Messages</dt><dd>{evidence.encryptedMessages} encrypted · {evidence.decryptedChunks} reply chunk{evidence.decryptedChunks === 1 ? "" : "s"} decrypted</dd></div>
-              <div><dt>Key address</dt><dd>{evidence.signingAddress}</dd></div>
-              <div><dt>MR TD</dt><dd>{evidence.mrTd}</dd></div>
+              {providerDetail("Model", evidence.model)}
+              {providerDetail("Checked", new Date(evidence.checkedAt).toLocaleString())}
+              {providerDetail("Intel TDX", "Signature, challenge and key binding passed. Platform current at the time of the check.")}
+              {providerDetail("Messages", <>{evidence.encryptedMessages} encrypted · {evidence.decryptedChunks} reply chunk{evidence.decryptedChunks === 1 ? "" : "s"} decrypted</>)}
+              {providerDetail("Key address", evidence.signingAddress)}
+              {providerDetail("MR TD", evidence.mrTd)}
             </dl>
           ) : null}
           <p>Each request requires a fresh Intel TDX report. The GPU, exact software build and response signer are not independently verified.</p>
@@ -747,11 +764,11 @@ function ConnectedProvider({
           <summary>{evidence ? "Last reply · TDX gateway details" : "Public catalog · no encrypted reply yet"}</summary>
           {evidence && "composeHash" in evidence ? (
             <dl>
-              <div><dt>Requested model</dt><dd>{evidence.model}</dd></div>
-              <div><dt>Checked at</dt><dd><time dateTime={evidence.checkedAt}>{new Date(evidence.checkedAt).toLocaleString()}</time></dd></div>
-              <div><dt>MR TD</dt><dd>{evidence.mrTd}</dd></div>
-              <div><dt>Gateway compose SHA-256</dt><dd>{evidence.composeHash}</dd></div>
-              <div><dt>Decrypted events</dt><dd>{evidence.decryptedChunks}</dd></div>
+              {providerDetail("Requested model", evidence.model)}
+              {providerDetail("Checked at", <time dateTime={evidence.checkedAt}>{new Date(evidence.checkedAt).toLocaleString()}</time>)}
+              {providerDetail("MR TD", evidence.mrTd)}
+              {providerDetail("Gateway compose SHA-256", evidence.composeHash)}
+              {providerDetail("Decrypted events", evidence.decryptedChunks)}
             </dl>
           ) : null}
           <p>{PHALA_SCOPE} No signed conversation.</p>
@@ -1102,6 +1119,8 @@ function OpenAiCompatibleProviderCard({
 
 function CloudProviderCard({
   cardId,
+  expanded = true,
+  onChoose,
   provider,
   online,
   connected,
@@ -1112,6 +1131,8 @@ function CloudProviderCard({
   onConnect,
 }: Readonly<{
   cardId: string;
+  expanded?: boolean;
+  onChoose?(id?: string): void;
   provider: InferenceProviderDescriptor;
   online: boolean;
   connected: boolean;
@@ -1138,19 +1159,37 @@ function CloudProviderCard({
 
   if (!apiKeyMethod || apiKeyMethod.kind !== "api-key") return null;
 
-  return (
-    <article id={cardId} class="provider-setup-card" tabIndex={0}
-      {...contextActions(() => [
-        { label: gateway ? "Enter gateway key" : "Enter API key", run: () => {
-          setPreferKey(true);
-          requestAnimationFrame(() => keyInput.current?.focus());
-        }, disabled: disabled || connected },
-        { label: "Setup & privacy", run: () => showDetails(details.current) },
-      ], cardId)}>
+  const mark = Object.hasOwn(CLOUD_PROVIDER_BRANDS, provider.id)
+    ? <BrandLogo name={CLOUD_PROVIDER_BRANDS[provider.id]} size={18} />
+    : <Icon name={provider.contentEncryption ? "lock" : "model"} size={18} />;
+  const actions = () => [
+    { label: gateway ? "Enter gateway key" : "Enter API key", run: () => {
+      onChoose?.(provider.id);
+      setPreferKey(true);
+      requestAnimationFrame(() => keyInput.current?.focus());
+    }, disabled: disabled || connected },
+    { label: "Setup & privacy", run: () => {
+      onChoose?.(provider.id);
+      requestAnimationFrame(() => showDetails(details.current));
+    }, disabled },
+  ];
+  // Keep drafts in their original fields. Changing the visible preset must
+  // never copy a key or its acknowledgement into another provider's card.
+  return <>
+    {onChoose ? <button class="provider-choice" type="button" aria-expanded={expanded}
+      aria-controls={cardId} disabled={disabled} {...contextActions(actions, cardId)}
+      onClick={() => {
+        onChoose(expanded ? undefined : provider.id);
+        if (!expanded) requestAnimationFrame(() => document.getElementById(cardId)?.scrollIntoView({ block: "nearest" }));
+      }}>
+      {mark}
+      <span>{provider.label}<small>{connected ? "Catalog loaded" : connectionError ? "Check setup"
+        : login ? "Sign in or key" : PRESET_DETAIL[provider.id]}</small></span>
+    </button> : null}
+    <article id={cardId} class="provider-setup-card" tabIndex={0} hidden={!expanded}
+      {...contextActions(actions, cardId)}>
       <header>
-        {Object.hasOwn(CLOUD_PROVIDER_BRANDS, provider.id)
-          ? <BrandLogo name={CLOUD_PROVIDER_BRANDS[provider.id]} size={18} />
-          : <Icon name={provider.contentEncryption ? "lock" : "model"} size={18} />}
+        {mark}
         <div><h4>{provider.label}</h4><span>{gateway ? "Local gateway" : showLogin ? "OAuth · local preview" : "API key · page memory"}</span></div>
       </header>
       {gateway ? (
@@ -1268,7 +1307,7 @@ function CloudProviderCard({
         </p>
       ) : null}
     </article>
-  );
+  </>;
 }
 
 /**
@@ -1290,7 +1329,6 @@ function LocalProviderCard({
   id,
   label,
   defaultEndpoint,
-  detail,
   connected,
   busy,
   disabled,
@@ -1299,7 +1337,6 @@ function LocalProviderCard({
   id: string;
   label: string;
   defaultEndpoint: string;
-  detail: string;
   connected: boolean;
   busy: boolean;
   disabled: boolean;
@@ -1312,7 +1349,6 @@ function LocalProviderCard({
   return (
     <article class="provider-setup-card local" data-provider={id}>
       <header><Icon name="terminal" size={18} /><div><h4>{label}</h4></div></header>
-      <p>{detail}</p>
       {/* `.provider-key-field` is the cloud card's field layout: one caption
           over one full-width control at `--density-control` height. Reused
           rather than reinvented so the two setup cards do not grow two answers

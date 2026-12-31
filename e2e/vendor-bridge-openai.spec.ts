@@ -53,6 +53,7 @@ test("openai responses lane: tool call docks for approval before the memory writ
   await expect(page.getByRole("heading", { name: "Cloud and local models", exact: true, level: 2 })).toBeVisible({ timeout: 30_000 });
   await page.keyboard.press("Escape");
   const setup = page.locator("#provider-setup-openai");
+  await page.locator('button[aria-controls="provider-setup-openai"]').click();
   await setup.scrollIntoViewIfNeeded();
   await setup.locator('input[type="password"]').fill("sk-e2e-bridge-lane");
   const acknowledgement = setup.locator('input[type="checkbox"]');

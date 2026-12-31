@@ -1,7 +1,13 @@
 .vault-view {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-3);
   color: var(--ink);
+}
+
+.vault-view:has(.vault-view__state[data-state="ephemeral"]) {
+  max-width: 50rem;
+  margin-inline: auto;
 }
 
 .vault-route .vault-setup-slot { margin-top: var(--sp-3); padding: 0; border: 0; }
@@ -42,7 +48,7 @@
  */
 .vault-view__phase {
   display: flex;
-  flex: none;
+  max-width: 100%;
   align-items: center;
   margin-inline-start: auto;
 }
@@ -244,6 +250,8 @@
 .vault-view__state-copy { display: grid; gap: var(--sp-1); min-width: 0; }
 .vault-view__state strong { font-size: var(--fs-lead); }
 .vault-view__state p { margin: 0; color: var(--ink-muted); line-height: 1.5; }
+.vault-view__state[data-state="ephemeral"] p { font-size: var(--fs-meta); }
+.vault-view__state[data-state="ephemeral"] .vault-view__attached { font-size: var(--fs-meta); }
 
 .vault-view__state-actions {
   align-items: center;
@@ -349,7 +357,7 @@
 
 .vault-provider-selector {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(15rem, 22rem);
+  grid-template-columns: minmax(0, 16rem) minmax(0, 22rem);
   align-items: center;
   gap: var(--sp-1) var(--sp-4);
   padding-block: var(--sp-1);
@@ -636,9 +644,9 @@
 .vault-view__state-actions > button {
   min-height: 44px;
   padding: var(--sp-2) var(--sp-4);
-  border: 1px solid var(--accent);
+  border: 1px solid var(--accent-bright);
   border-radius: var(--radius-control);
-  background: var(--accent);
+  background: var(--accent-bright);
   color: var(--ground);
   font: inherit;
   font-weight: var(--fw-title);
@@ -652,7 +660,7 @@
   color: var(--ink-disabled);
   cursor: not-allowed;
 }
-.vault-view .vault-view__button--secondary { background: transparent; color: var(--ink); }
+.vault-view .vault-view__button--secondary { border-color: var(--line-control); background: transparent; color: var(--ink); }
 .vault-view .vault-view__button--quiet { border-color: transparent; background: transparent; color: var(--ink-muted); }
 .vault-view__actions > button:focus-visible,
 .vault-view__state-actions > button:focus-visible,
@@ -662,6 +670,19 @@
 
 @media (max-width: 900px) {
   .vault-view__readiness { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (min-width: 681px) {
+  .vault-view__state[data-state="ephemeral"] {
+    grid-template-columns: auto minmax(0, 1fr) minmax(12rem, auto);
+  }
+  .vault-view__state[data-state="ephemeral"] .vault-view__state-actions {
+    grid-column: 3;
+    grid-row: 1 / 3;
+    align-self: center;
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 
 @media (max-width: 680px) {

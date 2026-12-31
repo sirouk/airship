@@ -76,6 +76,7 @@ async function mockAnthropic(page: Page): Promise<void> {
 
 async function connectOpenAiCredential(page: Page, apiKey: string): Promise<void> {
   const setup = page.locator("#provider-setup-openai");
+  if (!await setup.isVisible()) await page.locator('button[aria-controls="provider-setup-openai"]').click();
   await setup.scrollIntoViewIfNeeded();
   await setup.locator('input[type="password"]').fill(apiKey);
   const acknowledgement = setup.locator('input[type="checkbox"]');
@@ -107,6 +108,7 @@ async function connectAndActivateAnthropic(page: Page): Promise<void> {
   await expect(page.getByRole("heading", { name: "Cloud and local models", exact: true, level: 2 })).toBeVisible();
   await page.keyboard.press("Escape");
   const setup = page.locator("#provider-setup-anthropic");
+  if (!await setup.isVisible()) await page.locator('button[aria-controls="provider-setup-anthropic"]').click();
   await setup.scrollIntoViewIfNeeded();
   await setup.locator('input[type="password"]').fill("sk-ant-return-current-page-memory");
   await setup.locator('input[type="checkbox"]').check();

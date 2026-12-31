@@ -360,6 +360,7 @@ test("spoken setup failures only retry an unchanged draft on request and resume 
   });
   await page.goto("/#connection");
   const card = page.locator("#provider-setup-chutes");
+  await page.locator('button[aria-controls="provider-setup-chutes"]').click();
   await card.locator("input[type=password]").fill("test-only");
   await card.getByRole("checkbox").check();
   await card.getByRole("button", { name: "Connect Chutes", exact: true }).click();

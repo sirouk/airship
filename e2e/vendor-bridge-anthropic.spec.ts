@@ -55,6 +55,7 @@ test("anthropic messages lane: tool call docks for approval before the memory wr
   await expect(page.getByRole("heading", { name: "Cloud and local models", exact: true, level: 2 })).toBeVisible({ timeout: 30_000 });
   await page.keyboard.press("Escape");
   const setup = page.locator("#provider-setup-anthropic");
+  await page.locator('button[aria-controls="provider-setup-anthropic"]').click();
   await setup.scrollIntoViewIfNeeded();
   await setup.locator('input[type="password"]').fill("sk-ant-e2e-bridge-lane");
   const acknowledgement = setup.locator('input[type="checkbox"]');

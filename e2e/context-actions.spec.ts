@@ -200,7 +200,7 @@ test("profile actions address the chosen card and honor draft cancellation", asy
 test("provider setup and vault actions reveal existing controls without credentials", async ({ page }) => {
   await page.goto("/#connection");
   const provider = page.locator("#provider-setup-openai");
-  await provider.press("Shift+F10");
+  await page.locator('button[aria-controls="provider-setup-openai"]').press("Shift+F10");
   await item(page, "Setup & privacy").click();
   await expect(provider.locator("details")).toHaveAttribute("open", "");
   await provider.press("Shift+F10");

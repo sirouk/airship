@@ -929,7 +929,6 @@ export function MemoryView({
          * the fold could never carry.
          */
         notes={<>
-          <p>Updates every loaded scope. Each corpus keeps its own scores.</p>
           <p>The agent and interface share one revision-checked service; each corpus keeps independent scores.</p>
           <p>Recall follows the selected storage mode. Remote Vaults can serve encrypted ranges; Local Device and Ephemeral keep recall on-device. Routing and ranking stay in-browser, and this graph derives only from current page inputs.</p>
         </>}
@@ -977,7 +976,7 @@ export function MemoryView({
               spellcheck={false}
               aria-describedby="memory-query-help"
               aria-controls="memory-results memory-relationships memory-index"
-              placeholder="Search messages, notes and files"
+              placeholder="Search memory"
               onInput={(event) => setQuery(event.currentTarget.value)}
             />
             {query ? <button class="search-field__clear" type="button" aria-label="Clear memory query" onClick={() => setQuery("")}><span aria-hidden="true">✕</span></button> : null}
@@ -1052,20 +1051,20 @@ export function MemoryView({
           * route carried the answers with the questions missing.
           */}
         {/* The posture *band* is telemetry at minimal, with one sharp
-          * answer protected: "records live …" is the route's reply to "what
+          * answer protected: "Storage" is the route's reply to "what
           * will persist" — one of the six sharp questions — so it renders at
           * every density while anything is unsynced, unsettled or page-memory
           * only, and quiets only once the record is durably held or synced. */}
         <dl class="memory-posture">
           {densityAllows("telemetry", density) ? (
           <div>
-            <dt>Recall runs</dt>
+            <dt>Search</dt>
             <dd><StatusMark state="none" density="chip" label="Private · on-device" detail="Recall, ranking and graph derivation all run inside this browser tab." /></dd>
           </div>
           ) : null}
           {(densityAllows("telemetry", density) || (recallDurability.state !== "synced" && recallDurability.state !== "local")) ? (
           <div>
-            <dt>Records live</dt>
+            <dt>Storage</dt>
             <dd><StatusMark
               state={durabilityStatusMark(recallDurability.state)}
               density="chip"
@@ -1112,7 +1111,7 @@ export function MemoryView({
         onToggle={(event) => setRelationshipsExpanded(event.currentTarget.open)}
       >
         <summary>
-          <span><Icon name="memory" size={18} /><span><small>Graph</small><strong>Explore relationships</strong></span></span>
+          <span><Icon name="memory" size={18} /><strong>Relationship graph</strong></span>
           {/* Number and unit are separate elements so the phone can shed the
               unit into the accessibility tree instead of deleting the fact —
               `font-size: 0` used to remove both below 620px. */}
@@ -1256,7 +1255,7 @@ export function MemoryView({
         onToggle={(event) => openIndex(event.currentTarget.open)}
       >
         <summary>
-          <span><Icon name="context" size={18} /><span><small>Workspace index</small><strong>Sources and index health</strong></span></span>
+          <span><Icon name="context" size={18} /><strong>Workspace index</strong></span>
           <span class="memory-summary-meta">{workspace ? <><b>{files.length}</b><small>workspace source{files.length === 1 ? "" : "s"}</small></> : <small>Workspace unavailable</small>}<i aria-hidden="true" /></span>
         </summary>
         <div class="memory-disclosure-body">
@@ -1458,8 +1457,8 @@ function FederatedMemorySearch({ state, graphMatchCount, onShowGraphMatches, onO
       * dead end below them becomes the one thing there is to do, built from
       * terms this page can already prove it holds.
       */}
-    {!state.query ? <div class="memory-scopes">{lanes.map((lane) =>
-      <span key={lane.id} title={lane.scope}>{lane.title}</span>)}</div> : null}
+    {!state.query ? <div class="memory-scopes">Searches: {lanes.map((lane, index) =>
+      <>{index ? ", " : ""}<span key={lane.id} title={lane.scope}>{lane.title}</span></>)}</div> : null}
     {!state.query && (starters.length || recent.length)
       ? <MemoryStarters starters={starters} onStart={onStart} recent={recent} onForgetSearches={onForgetSearches} />
       : null}
@@ -1667,7 +1666,7 @@ function AmbientRecallPanel({ workspace }: Readonly<{
   return (
     <details id="memory-ambient-recall" class="memory-disclosure" open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary>
-        <span><Icon name="memory" size={18} /><span><small>Ambient recall</small><strong>Conversation excerpts</strong></span></span>
+        <span><Icon name="chat" size={18} /><strong>Conversation excerpts</strong></span>
         <span class="memory-summary-meta"><b>{document ? excerpts.length : "—"}</b><small>excerpt{excerpts.length === 1 ? "" : "s"}</small><i aria-hidden="true" /></span>
       </summary>
       <div class="memory-disclosure-body memory-records">
@@ -1788,7 +1787,7 @@ function MemoryRecords({ page, error, commit, durability, profileName, onCommitt
   return (
     <details id="memory-records" class="memory-disclosure" open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary>
-        <span><Icon name="memory" size={18} /><span><small>Profile notes</small><strong>What {profileName} remembers</strong></span></span>
+        <span><Icon name="profiles" size={18} /><strong>Notes for {profileName}</strong></span>
         <span class="memory-summary-meta"><b>{error ? "Unavailable" : page ? total : "—"}</b><small>record{total === 1 ? "" : "s"}</small><i aria-hidden="true" /></span>
       </summary>
       <div class="memory-disclosure-body memory-records">

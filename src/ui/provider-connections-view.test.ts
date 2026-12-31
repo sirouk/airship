@@ -60,7 +60,8 @@ describe("provider connection presentation", () => {
   it("distinguishes Chutes check time from per-request encryption and Venice's per-request report", () => {
     expect(source).toContain("Each request uses a new lease and is encrypted separately.");
     expect(source).toContain("up to 2 minutes from the challenge");
-    expect(source).toContain("<dt>Checked at</dt><dd><time dateTime={evidence.checkedAt}>");
+    expect(source).toContain("<dt>{label}</dt><dd>{value}</dd>");
+    expect(source).toContain('providerDetail("Checked at", <time dateTime={evidence.checkedAt}>');
     expect(source).not.toMatch(/Fresh quote|requires a fresh Intel TDX quote/iu);
     expect(source).toContain("Each request requires a fresh Intel TDX report.");
   });

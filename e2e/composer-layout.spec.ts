@@ -292,7 +292,7 @@ test("the approval policy opens inside the phone viewport, reads whole, and take
     await connectModel.press("Enter");
     await expect(page).toHaveURL(/#connection$/u);
     await expect(page.getByRole("heading", { name: "Cloud and local models", level: 2 })).toBeVisible();
-    await expect(page.locator(".provider-fabric__empty")).toHaveText("No provider is connected. Add any cloud or local provider below.");
+    await expect(page.locator(".provider-fabric__empty")).toHaveText("Reloading disconnects providers.");
     await expect(page.locator(".provider-setup-card--custom .provider-custom-lifetime")).toContainText(
       "Endpoint settings and credentials last for this page only.",
     );

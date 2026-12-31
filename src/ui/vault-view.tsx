@@ -1,5 +1,5 @@
 import { formatBytes } from "../core/bytes";
-import { useId, useRef, useState } from "preact/hooks";
+import { useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { isDeployableGoogleOAuthClientId } from "../storage/google-drive-configuration";
 import { EPHEMERAL_RETENTION_DISCLOSURE } from "./chat/return-ledger";
 import { isGoogleDriveConfiguration, type VaultSnapshot } from "../vault/coordinator";
@@ -323,6 +323,15 @@ export function VaultView({
     vaultBackendUnavailableReason(backend, googleClientId, location, localLabEnabled);
   const selectedProviderUnavailable = providerUnopenableReason(provider);
   const providerControl = useRef<HTMLDivElement>(null);
+  const [returnToPicker, setReturnToPicker] = useState(false);
+  // MenuSelect normally restores focus on the next frame. A storage switch
+  // can keep its trigger disabled past that frame; never steal focus back if
+  // the user has already moved on to another field.
+  useLayoutEffect(() => {
+    if (!returnToPicker || providerSwitching) return;
+    setReturnToPicker(false);
+    if (document.activeElement === document.body) providerControl.current?.querySelector("button")?.focus();
+  }, [returnToPicker, providerSwitching]);
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
 
   const state = vaultState({
@@ -344,7 +353,7 @@ export function VaultView({
   const driveSetup = starting && provider === "google-drive" && !driveUnavailable;
   const storageChoice = (
       <div class="vault-provider-selector" ref={providerControl}>
-        <div><strong>{starting ? "1. Choose where to save" : "Storage provider"}</strong>
+        <div><strong>{starting && !ephemeral ? "1. Choose where to save" : "Storage provider"}</strong>
           {!ephemeral && <span>Airship encrypts your work before saving it.</span>}</div>
         <MenuSelect
           className="vault-provider-selector__menu"
@@ -358,7 +367,10 @@ export function VaultView({
             label: profile.title,
             description: profile.description,
           }))}
-          onChange={(value) => onProviderChange(value as VaultBackend)}
+          onChange={(value) => {
+            setReturnToPicker(true);
+            onProviderChange(value as VaultBackend);
+          }}
         />
         {providerSwitching ? <span role="status">Moving the active runtime safely…</span> : null}
         {selectedProviderUnavailable ? <p class="vault-view__warning" role="alert">{selectedProviderUnavailable}</p> : null}
@@ -426,7 +438,6 @@ export function VaultView({
         </span>
       </div>
 
-      {starting ? storageChoice : null}
       {usage && !ephemeral ? (
         <dl class="vault-usage" data-connected="true" aria-label={`${providerProfileForBackend(provider).title} usage`}>
           {usage.bytes !== undefined || usage.quotaBytes !== undefined ? <div class="vault-usage__cell">
@@ -464,7 +475,7 @@ export function VaultView({
               below states what the step costs and what it does not do. */}
           <strong>{locked ? `${localDevice ? "Local Device" : "Google Drive"} · locked` : localDevice
             ? localDeviceStatus ? "Local Device · encrypted and offline" : "Keep this browser’s work on this device"
-            : ephemeral ? "Temporary workspace"
+            : ephemeral ? last ? "Temporary workspace" : "Keep future work"
             : driveSetup ? "Keep your work in Google Drive"
             : adoptedDrive ? "Google Drive · encrypted"
             : runtimeAdopted ? "Encrypted object store · runtime adopted"
@@ -576,7 +587,7 @@ export function VaultView({
         </ul>
       ) : null}
 
-      {!starting ? storageChoice : null}
+      {storageChoice}
 
       {localDevice ? (
         <>

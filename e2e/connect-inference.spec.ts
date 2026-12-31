@@ -48,7 +48,13 @@ test("Providers exposes six API-key presets and a separate local ChatGPT plan op
   const localPlan = new URL(page.url()).origin === "http://127.0.0.1:4173";
   await expect(main.getByRole("button", { name: "Continue with ChatGPT" })).toHaveCount(localPlan ? 1 : 0);
   await expect(page.locator(".provider-fabric__cloud-grid > .provider-setup-card")).toHaveCount(STOCK_CLOUD_PROVIDERS.length);
+  await expect(page.locator(".provider-fabric__cloud-grid input:visible")).toHaveCount(0);
   for (const [id, label] of STOCK_CLOUD_PROVIDERS) {
+    const choice = page.locator(`button[aria-controls="provider-setup-${id}"]`);
+    await expect(choice).toContainText(label);
+    await choice.click();
+    await expect(choice).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator(".provider-fabric__cloud-grid input[type=password]:visible")).toHaveCount(1);
     const card = page.locator(`#provider-setup-${id}`);
     await expect(card.getByRole("heading", { name: label, level: 4, exact: true })).toBeVisible();
     const keyLabel = id === "venice" ? "Venice" : label;
@@ -122,6 +128,7 @@ test("Phala keeps optional serving claims separate from gateway verification", a
       }` }));
   await openProviders(page);
   const form = page.locator("#provider-setup-phala");
+  await page.locator('button[aria-controls="provider-setup-phala"]').click();
   await form.getByLabel(/Phala API key/u).fill("test-only");
   await form.getByRole("checkbox").check();
   await form.getByRole("button", { name: "Connect Phala" }).click();
@@ -268,6 +275,7 @@ test("local provider discovery keeps the full provider setup surface available",
   const connected = connections.locator("article.provider-connection").filter({ hasText: "Ollama" });
   await expect(connected.getByRole("heading", { name: "Ollama", level: 3 })).toBeVisible();
   await expect(connected).toContainText("This machine · loopback");
+  await page.locator('button[aria-controls="provider-setup-openai"]').click();
   await expect(page.locator("#provider-setup-openai")).toBeVisible();
   await expect(page.locator(".provider-custom-disclosure > summary")).toBeVisible();
 
@@ -295,12 +303,32 @@ test("local provider discovery keeps the full provider setup surface available",
   await expect(capabilities).not.toContainText("did not report capabilities");
 });
 
+test("switching provider forms isolates credentials and acknowledgements", async ({ page }) => {
+  await openProviders(page);
+  const openAi = page.locator('button[aria-controls="provider-setup-openai"]');
+  await openAi.click();
+  const first = page.locator("#provider-setup-openai");
+  const second = page.locator("#provider-setup-anthropic");
+  await first.locator("input[type=password]").fill("test-draft");
+  await first.getByRole("checkbox").check();
+  await page.locator('button[aria-controls="provider-setup-anthropic"]').click();
+  await expect(first).toBeHidden();
+  await expect(second.locator("input[type=password]")).toHaveValue("");
+  await expect(second.getByRole("checkbox")).not.toBeChecked();
+  await openAi.click();
+  await expect(second).toBeHidden();
+  await expect(first.locator("input[type=password]")).toHaveValue("test-draft");
+  await expect(first.getByRole("checkbox")).toBeChecked();
+  await openAi.click();
+  await expect(first).toBeHidden();
+});
+
 test("every cloud provider form is reachable by keyboard alone", async ({ page }) => {
   await openProviders(page);
 
   const expected = ["custom", ...STOCK_CLOUD_PROVIDERS.map(([id]) => `provider-setup-${id}`)];
   const reached = new Set<string>();
-  await page.locator("#provider-setup-openai input[type=password]").focus();
+  await page.locator(".provider-choice").first().focus();
 
   for (let step = 0; step < 60 && reached.size < expected.length; step += 1) {
     const card = await page.evaluate(() => {
@@ -308,7 +336,8 @@ test("every cloud provider form is reachable by keyboard alone", async ({ page }
       if (!owner) return "";
       return owner.id || (owner.classList.contains("provider-setup-card--custom") ? "custom" : "");
     });
-    if (card) reached.add(card);
+    if (card && await page.locator("input:focus").count()) reached.add(card);
+    if (await page.locator(".provider-choice:focus").count()) await page.keyboard.press("Enter");
     if (await page.locator(".provider-custom-disclosure > summary:focus").count()) await page.keyboard.press("Enter");
     await page.keyboard.press("Tab");
   }
@@ -324,7 +353,7 @@ test("the Providers setup stays contained and its actions keep the pointer-appro
   const geometry = await page.evaluate(() => {
     const surface = document.querySelector<HTMLElement>(".provider-fabric");
     const grid = document.querySelector<HTMLElement>(".provider-fabric__cloud-grid");
-    const cards = [...document.querySelectorAll<HTMLElement>(".provider-fabric__cloud-grid > .provider-setup-card, .provider-setup-card--custom")];
+    const cards = [...document.querySelectorAll<HTMLElement>(".provider-choice, .provider-setup-card--custom")];
     return {
       documentOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       surfaceOverflow: surface ? surface.scrollWidth - surface.clientWidth : Number.POSITIVE_INFINITY,
@@ -339,15 +368,26 @@ test("the Providers setup stays contained and its actions keep the pointer-appro
   expect(geometry.documentOverflow).toBeLessThanOrEqual(1);
   expect(geometry.surfaceOverflow).toBeLessThanOrEqual(1);
   expect(geometry.gridOverflow).toBeLessThanOrEqual(1);
-  expect(geometry.cards).toHaveLength(6);
+  expect(geometry.cards).toHaveLength(STOCK_CLOUD_PROVIDERS.length + 1);
   for (const [index, card] of geometry.cards.entries()) {
     expect(card.left, `cloud card ${index} stays inside the viewport`).toBeGreaterThanOrEqual(-1);
     expect(card.right, `cloud card ${index} stays inside the viewport`).toBeLessThanOrEqual(321);
     expect(card.width, `cloud card ${index} has a measurable width`).toBeGreaterThan(0);
   }
 
-  const actions = page.locator(".provider-fabric__cloud-grid > .provider-setup-card > button, .provider-setup-card--custom > button");
-  await expect(actions).toHaveCount(6);
+  for (const [id] of STOCK_CLOUD_PROVIDERS) {
+    await page.locator(`button[aria-controls="provider-setup-${id}"]`).click();
+    const card = page.locator(`#provider-setup-${id}`);
+    const box = await card.boundingBox();
+    expect(box!.width).toBeGreaterThan(0);
+    expect(box!.x).toBeGreaterThanOrEqual(-1);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(321);
+    expect(await card.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    const action = await card.getByRole("button", { name: /^Connect /u }).boundingBox();
+    expect(action!.height).toBeGreaterThanOrEqual(await page.evaluate(() => matchMedia("(pointer: coarse)").matches ? 44 : 40));
+  }
+  const actions = page.locator(".provider-choice, .provider-setup-card--custom > button");
+  await expect(actions).toHaveCount(STOCK_CLOUD_PROVIDERS.length + 1);
   const controlFloor = await page.evaluate(() => matchMedia("(pointer: coarse)").matches ? 44 : 40);
   for (let index = 0; index < await actions.count(); index += 1) {
     const box = await actions.nth(index).boundingBox();

@@ -98,6 +98,7 @@ for (const appOrigin of [origin, numeric]) test(`local Chutes sign-in cancels, h
     if (appOrigin === numeric) await expect(page.getByRole("button", { name: "Continue with ChatGPT" })).toBeVisible();
     await expect.poll(() => calls[0]).toBe("available:204");
     const card = page.locator("#provider-setup-chutes");
+    await page.locator('button[aria-controls="provider-setup-chutes"]').click();
     const signIn = card.getByRole("button", { name: "Sign in to Chutes" });
     await expect(signIn).toBeEnabled();
     await checkStockWorker();

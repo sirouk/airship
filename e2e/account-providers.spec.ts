@@ -53,6 +53,7 @@ test("OpenAI discovery creates a current Providers connection without an account
   await openProviders(page);
 
   const card = page.locator("#provider-setup-openai");
+  await page.locator('button[aria-controls="provider-setup-openai"]').click();
   const key = card.getByLabel("OpenAI API key · page memory only", { exact: true });
   const acknowledgement = card.getByRole("checkbox", { name: /I accept this browser-direct credential boundary/u });
   await key.fill("sk-openai-current-product");
@@ -94,6 +95,7 @@ test("a refused stock credential remains editable and clears only after successf
   await openProviders(page);
 
   const card = page.locator("#provider-setup-openai");
+  await page.locator('button[aria-controls="provider-setup-openai"]').click();
   const key = card.getByLabel("OpenAI API key · page memory only", { exact: true });
   const acknowledgement = card.getByRole("checkbox", { name: /I accept this browser-direct credential boundary/u });
   const connect = card.getByRole("button", { name: "Connect OpenAI", exact: true });
@@ -135,6 +137,7 @@ test("device recording stops before transcription and Cancel never uploads", asy
   });
   await openProviders(page);
   const card = page.locator("#provider-setup-openai");
+  await page.locator('button[aria-controls="provider-setup-openai"]').click();
   await card.getByLabel("OpenAI API key · page memory only", { exact: true }).fill("sk-openai-current-product");
   await card.getByRole("checkbox", { name: /I accept this browser-direct credential boundary/u }).check();
   await card.getByRole("button", { name: "Connect OpenAI", exact: true }).click();
