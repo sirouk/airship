@@ -32,8 +32,8 @@ Airship keeps the browser boundary honest:
   model that produced every turn. Changing a session's model is an in-place
   override for the next turn, not a hidden fork.
 - **Use any provider.** One **Providers** surface covers OpenAI, Anthropic,
-  xAI, Chutes, Venice, Phala, custom OpenAI-compatible endpoints, CCS / CLIProxy,
-  and local Ollama or LM Studio.
+  xAI, Chutes, Venice, Phala, local Ollama or LM Studio, and optional custom
+  endpoints.
 - **Let the agent work.** The runtime combines chat, workspace tools,
   approvals, hybrid memory/context retrieval, browser Nodecode Lisp cells,
   and up to four joined worker conversations. New profiles start on
@@ -120,10 +120,10 @@ Then open **Providers** and connect one of these:
 | Phala | TEE models via an encrypted gateway | `https://inference.phala.com/v1` |
 | Ollama | loopback local | `http://127.0.0.1:11434` |
 | LM Studio | loopback local | `http://127.0.0.1:1234` |
-| CCS / CLIProxy | gateway, may forward remotely | `http://127.0.0.1:8317/v1` |
 | Custom | OpenAI-compatible | your base URL |
 
-For cloud providers, you can paste an API key. For local providers, connect the
+Hosted Airship uses API keys for cloud providers. The Chutes and ChatGPT
+sign-in buttons below are local preview options only. For local model servers, connect the
 loopback server: Airship dials only its shipped allowlist — `127.0.0.1` and
 `localhost` on ports 11434-11436 and 1234-1236 — and refuses any other host,
 including a private-LAN address, before the request leaves the page. A custom
@@ -135,20 +135,26 @@ For [local Chutes sign-in](docs/INFERENCE_PROVIDER_REGISTRY.md#local-chutes-sign
 build with `npm run build`, then run `npm run preview:chutes` instead of the
 regular preview. Supply `AIRSHIP_CHUTES_CLIENT_SECRET` only to that preview
 process, with `AIRSHIP_CHUTES_CLIENT_ID` for your own registration. Open
-`http://localhost:4173/#connection` and choose **Sign in to Chutes**. The
+`http://127.0.0.1:4173/#connection` and choose **Sign in to Chutes**. The
 grant requests `profile` and `chutes:invoke`. Never put the secret in a
 `VITE_` variable or the provider card.
 
-For a [CCS / CLIProxy gateway](docs/INFERENCE_PROVIDER_REGISTRY.md#ccs--cliproxy-gateway),
-use its dedicated gateway key, not a provider login or management secret. The
-gateway can forward requests off-device. Choose **Text only** before connecting
-if its upstream model does not support tools.
+To [use your ChatGPT plan](docs/INFERENCE_PROVIDER_REGISTRY.md#local-chatgpt-plan),
+run `npm run build` and `npm run preview`, open `http://127.0.0.1:4173/#connection`,
+and choose **Continue with ChatGPT**. No extension or API key is required.
+This sign-in is local only; requests count toward your plan or credits.
+To use both sign-ins in the same tab, run only the configured
+`npm run preview:chutes` preview and use that numeric address.
 
 Use **localhost** for passkeys; local storage belongs to the exact origin.
-The [ChatGPT plan flow](docs/INFERENCE_PROVIDER_REGISTRY.md#local-chatgpt-plan)
-is a separate local option on supported numeric loopback origins, not a
-hosted-site sign-in. [GitHub sign-in](docs/BROWSER_GIT.md#github-sign-in-and-repository-picker)
+[GitHub sign-in](docs/BROWSER_GIT.md#github-sign-in-and-repository-picker)
 requires a matching GitHub App and Companion. Public snapshots do not.
+
+**Providers → Optional local gateway** connects to an existing
+[CCS / CLIProxy endpoint](docs/INFERENCE_PROVIDER_REGISTRY.md#ccs--cliproxy-gateway)
+at `http://127.0.0.1:8317/v1`. It does not sign you in to any provider.
+Use only a dedicated gateway key. The gateway can forward requests off-device.
+Choose **Text only** before connecting if its upstream model does not support tools.
 
 **Microphone** → **Speak** adds a transcript to the draft. Nothing is sent
 to chat until you send it. **Waveform** → **Start voice** starts a conversation

@@ -110,14 +110,16 @@ test("the real Chromium companion reports, computes, and stores only after opt-i
   }
 });
 
-test("local ChatGPT sign-in uses the Companion only for public keys and asks again after identity-only consent",
-  async ({ baseURL }, testInfo) => {
-    test.skip(testInfo.project.name !== "desktop-chromium", "Requires the Chromium development Companion.");
+for (const companion of [true, false]) {
+  const source = companion ? "the Companion" : "local preview without an extension";
+  test(`local ChatGPT sign-in uses ${source} only for public keys and asks again after identity-only consent`, async ({ baseURL }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop-chromium", "Compare both local signing key sources on Chromium.");
     test.setTimeout(60_000);
     const origin = new URL(baseURL!).origin;
-    const context = await launchCompanion(testInfo.outputPath("sign-in-profile"));
+    const profile = testInfo.outputPath("sign-in-profile");
+    const context = companion ? await launchCompanion(profile) : await chromium.launchPersistentContext(profile);
     try {
-      if (!context.serviceWorkers().length) await context.waitForEvent("serviceworker", { timeout: 10_000 });
+      if (companion && !context.serviceWorkers().length) await context.waitForEvent("serviceworker", { timeout: 10_000 });
       const page = await context.newPage();
       const keys = await generateKeyPair("RS256");
       const jwk = await exportJWK(keys.publicKey);
@@ -129,12 +131,21 @@ test("local ChatGPT sign-in uses the Companion only for public keys and asks aga
       };
       let auth: URLSearchParams;
       let launches = 0, signingKeys = 0, exchanges = 0, catalogs = 0, revokes = 0;
+      await context.route(origin + "/auth/chatgpt/keys", route => {
+        expect(route.request().method()).toBe("GET");
+        expect(route.request().headers().authorization).toBeUndefined();
+        // A static loopback host has no Vite public-key route.
+        if (companion) return route.fulfill({ status: 404 });
+        signingKeys++;
+        return route.fulfill({ json: { keys: [jwk] } });
+      });
       // Cover both the extension worker and the sign-in popup; no live account or network.
       await context.route(/^https:\/\/(auth|api)\.openai\.com\//u, async route => {
         const request = route.request();
         const url = new URL(request.url());
         if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
         if (url.href === issuer + "/.well-known/jwks.json") {
+          expect(companion).toBe(true);
           expect(request.serviceWorker()?.url()).toMatch(/^chrome-extension:/u);
           expect(request.headers().authorization).toBeUndefined();
           signingKeys++;
@@ -189,6 +200,7 @@ test("local ChatGPT sign-in uses the Companion only for public keys and asks aga
       await context.close();
     }
   });
+}
 
 async function companionRequest(page: Page, fields: Record<string, unknown>): Promise<Record<string, unknown>> {
   return page.evaluate(async (requestFields) => {

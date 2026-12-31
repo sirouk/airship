@@ -1,17 +1,19 @@
 import { isRecord } from "../../core/records";
+import { LOCAL_PLAN_ORIGIN } from "./chatgpt-callback";
 
 const root = "/auth/chutes/";
-const origin = "http://localhost:4173";
+const localPreview = () => import.meta.env.BASE_URL === "/"
+  && (location.origin === "http://localhost:4173" || location.origin === LOCAL_PLAN_ORIGIN);
 const options = { credentials: "omit", cache: "no-store", redirect: "error", mode: "same-origin" } as const;
 
 export async function chutesLoginAvailable(signal: AbortSignal) {
-  if (location.origin !== origin || import.meta.env.BASE_URL !== "/" || !globalThis.BroadcastChannel) return false;
+  if (!localPreview() || !globalThis.BroadcastChannel) return false;
   const result = await fetch(root + "available", { ...options, method: "HEAD", signal }).catch(() => undefined);
   return result?.status === 204 && result.headers.get("X-Airship-Chutes") === "1";
 }
 
 export async function signInChutes(signal: AbortSignal) {
-  if (location.origin !== origin) throw new Error("Chutes sign-in requires local Airship.");
+  if (!localPreview()) throw new Error("Chutes sign-in requires local Airship.");
   const popup = window.open("about:blank", "_blank", "popup,width=520,height=740");
   if (!popup) throw new Error("Allow the Chutes sign-in window and try again.");
   popup.opener = null;

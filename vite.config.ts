@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 // The test block below is vitest config, not vite config; vitest extends the
 // vite type so both live in this object.
 import { defineConfig } from "vitest/config";
+import { chatGPTPlanKeys } from "./scripts/chatgpt-plan-keys";
 import { airshipPyodideAssets } from "./scripts/pyodide-assets";
 import { airshipSemanticPackAssets, readVerifiedSemanticPack } from "./scripts/semantic-pack-assets";
 import speechManifest from "./src/indexing/speech-artifact-manifest.json";
@@ -300,6 +301,19 @@ export default defineConfig({
     airshipPyodideAssets(),
     airshipSemanticPackAssets(VERIFIED_SEMANTIC_PACK && [...VERIFIED_SEMANTIC_PACK, ...SPEECH_PACK ?? []]),
     airshipLocalLabComposition(LOCAL_LAB_ENABLED),
+    {
+      name: "airship-local-chatgpt-keys",
+      configureServer(server) {
+        if (server.config.base === "/" && server.config.server.host === "127.0.0.1") {
+          server.middlewares.use(chatGPTPlanKeys);
+        }
+      },
+      configurePreviewServer(server) {
+        if (server.config.base === "/" && server.config.preview.host === "127.0.0.1") {
+          server.middlewares.use(chatGPTPlanKeys);
+        }
+      },
+    },
     {
       name: "airship-local-development-csp",
       apply: "serve",

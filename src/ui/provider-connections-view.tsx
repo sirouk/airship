@@ -371,7 +371,7 @@ export function ProviderConnectionsView({
           {planSupported ? (
             <article class="provider-setup-card provider-plan-card">
               <header><BrandLogo name="openai" size={18} /><h4>Use your ChatGPT plan</h4></header>
-              <p>Uses your plan or credits. Requires the development Companion for public signing keys.</p>
+              <p>Uses your plan or credits. No extension needed on local preview.</p>
               <details class="provider-auth-contract"><summary>What stays here</summary><p>Tokens stay in this tab. The browser remembers only the public registration.</p></details>
               {busyConnection === "chatgpt-plan" ? (
                 <button type="button" onClick={() => {
@@ -409,26 +409,6 @@ export function ProviderConnectionsView({
               </dialog>
             </article>
           ) : null}
-          <details class="provider-fabric__cloud-disclosure provider-gateway-disclosure">
-            <summary>
-              <span>CCS / CLIProxy gateway</span>
-              <small>Claude · Grok · OpenAI, if configured</small>
-            </summary>
-            <CloudProviderCard
-              cardId="provider-setup-ccs-cliproxy"
-              provider={LOOPBACK_PROXY}
-              online={online}
-              connected={connections.some((entry) => entry.provider.id === LOOPBACK_PROXY.id)}
-              busy={busyConnection === LOOPBACK_PROXY.id}
-              disabled={Boolean(busyConnection)}
-              connectionError={error?.connectionId === LOOPBACK_PROXY.id ? error.message : undefined}
-              onConnect={(gatewayKey, textOnly) => run(LOOPBACK_PROXY.id, async (signal) => {
-                const connected = await browserInferenceFabric.connectGateway({ gatewayKey, textOnly, acknowledgeForwarding: true, signal });
-                newlyConnected.current = connected.connection.id;
-                setNotice("Gateway connected. Choose a model advertised by your gateway.");
-              }, true, "setup")}
-            />
-          </details>
           <details class="provider-fabric__cloud-disclosure" open>
             <summary>
               <span>{chutesLogin ? "Cloud connections" : "Configure cloud API keys"}</span>
@@ -498,6 +478,26 @@ export function ProviderConnectionsView({
                 newlyConnected.current = connected.connection.id;
                 setNotice(`${connected.provider.label} is connected in page memory with ${connected.models.length} reported model${connected.models.length === 1 ? "" : "s"}. Select one to create a pinned conversation; access is checked on the first turn.`);
               }, true, "setup", (caught) => customProviderErrorRoute(caught, provider))}
+            />
+          </details>
+          <details class="provider-fabric__cloud-disclosure provider-gateway-disclosure">
+            <summary>
+              <span>Optional local gateway · CCS / CLIProxy</span>
+              <small>May forward remotely</small>
+            </summary>
+            <CloudProviderCard
+              cardId="provider-setup-ccs-cliproxy"
+              provider={LOOPBACK_PROXY}
+              online={online}
+              connected={connections.some((entry) => entry.provider.id === LOOPBACK_PROXY.id)}
+              busy={busyConnection === LOOPBACK_PROXY.id}
+              disabled={Boolean(busyConnection)}
+              connectionError={error?.connectionId === LOOPBACK_PROXY.id ? error.message : undefined}
+              onConnect={(gatewayKey, textOnly) => run(LOOPBACK_PROXY.id, async (signal) => {
+                const connected = await browserInferenceFabric.connectGateway({ gatewayKey, textOnly, acknowledgeForwarding: true, signal });
+                newlyConnected.current = connected.connection.id;
+                setNotice("Gateway connected. Choose a model advertised by your gateway.");
+              }, true, "setup")}
             />
           </details>
         </section>
@@ -1154,7 +1154,7 @@ function CloudProviderCard({
         <div><h4>{provider.label}</h4><span>{gateway ? "Local gateway" : showLogin ? "OAuth · local preview" : "API key · page memory"}</span></div>
       </header>
       {gateway ? (
-        <p>Connect your own gateway at <strong>{new URL(provider.baseUrl).host}</strong>. It lists the models you configured, such as Claude, Grok or OpenAI. Use a gateway key only, never a provider key, sign-in token or admin secret.</p>
+        <p>Use a gateway key for <strong>{new URL(provider.baseUrl).host}</strong>, never a provider key, sign-in token or admin secret. This does not sign you in to any provider.</p>
       ) : provider.contentEncryption === "chutes-e2ee-v1" ? (
         <p>Encrypted only. Requires an Intel TDX quote bound to the encryption key and signed GPU reports.</p>
       ) : provider.contentEncryption === "venice-e2ee-v1" ? (
@@ -1187,13 +1187,13 @@ function CloudProviderCard({
         <details ref={details} class="provider-auth-contract">
           <summary>Gateway setup and privacy</summary>
           <p>Start your gateway on this device and allow this site through CORS. Airship uses Authorization: Bearer to read models and stream chat. Reloading clears the key.</p>
-          <p>The gateway sees your requests and chooses the upstream provider. Use only authorized API access. This does not enable Claude or Grok subscription sign-in.</p>
+          <p>The gateway sees your requests and chooses the upstream provider. Use only authorized API access.</p>
         </details>
       ) : <details ref={details} class="provider-auth-contract">
         <summary>Why a page-memory API key?</summary>
         <p>This card accepts an API key, keeps it only in this page, and sends it directly to the provider when needed.</p>
         {provider.id === "openai" ? (
-          <p>ChatGPT plan sign-in requires local Airship at 127.0.0.1:4173 or :8080 and the development Companion.</p>
+          <p>ChatGPT plan sign-in requires local Airship at 127.0.0.1:4173 or :8080.</p>
         ) : provider.contentEncryption === "chutes-e2ee-v1" ? (
           <p>{CHUTES_CHECK_POLICY} No plaintext fallback.</p>
         ) : provider.contentEncryption === "venice-e2ee-v1" ? (

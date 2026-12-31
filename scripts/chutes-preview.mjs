@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
 const origin = "http://localhost:4173";
+const numeric = "http://127.0.0.1:4173";
 const redirect = origin + "/auth/chutes/callback";
 const issuer = "https://api.chutes.ai/idp/";
 const scope = "profile chutes:invoke";
@@ -24,8 +25,9 @@ export function chutesLogin(secret, clientId = "cid_n2tusjazqmkkwon12jy3bo3u", e
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(body));
     };
-    if (req.headers.host !== "localhost:4173" || !["127.0.0.1", "::1"].includes(req.socket.remoteAddress)) return reply(403);
-    const url = new URL(req.url, origin);
+    const source = "http://" + req.headers.host;
+    if ((source !== origin && source !== numeric) || !["127.0.0.1", "::1"].includes(req.socket.remoteAddress)) return reply(403);
+    const url = new URL(req.url, source);
     if (url.pathname === "/auth/chutes/available" && req.method === "HEAD") {
       res.setHeader("X-Airship-Chutes", "1");
       return reply(204);
@@ -36,18 +38,28 @@ export function chutesLogin(secret, clientId = "cid_n2tusjazqmkkwon12jy3bo3u", e
       res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
       res.writeHead(200, { "Content-Type": "text/javascript;charset=UTF-8" });
       return res.end(`history.replaceState(null, "", location.pathname);
-        const state = document.currentScript.dataset.state;
-        if (state) {
+        const { state, relay } = document.currentScript.dataset;
+        if (state && relay) {
+          location.replace("${numeric}/auth/chutes/return?state=" + state);
+        } else if (state) {
           const ch = new BroadcastChannel("airship-chutes-" + state);
           ch.onmessage = () => window.close();
           ch.postMessage("returned");
         }`);
     }
-    if (url.pathname === "/auth/chutes/callback" && req.method === "GET") {
+    const callback = url.pathname === "/auth/chutes/callback";
+    if ((callback || url.pathname === "/auth/chutes/return") && req.method === "GET") {
+      if (source !== (callback ? origin : numeric)) return reply(403);
       const params = url.searchParams;
       const state = params.get("state");
       const flow = flows.get(state);
-      const pending = flow && flow.code === undefined && params.getAll("state").length === 1;
+      // Only localhost handles the registered callback. A numeric opener
+      // needs a same-origin BroadcastChannel, not the code or an opener link.
+      const pending = flow && (callback
+        ? flow.code === undefined && params.getAll("state").length === 1
+        : flow.source === numeric && flow.code !== undefined && !flow.returned
+          && req.url === "/auth/chutes/return?state=" + state);
+      const relay = pending && callback && flow.source === numeric;
       const csp = nonce();
       res.writeHead(pending ? 200 : 400, {
         "Content-Type": "text/html;charset=UTF-8",
@@ -55,21 +67,24 @@ export function chutesLogin(secret, clientId = "cid_n2tusjazqmkkwon12jy3bo3u", e
       });
       const page = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
         <title>Airship sign-in</title>
-        <script nonce="${csp}" src="/auth/chutes/return.js" data-state="${pending ? state : ""}"></script>`;
+        <script nonce="${csp}" src="/auth/chutes/return.js" data-state="${pending ? state : ""}"${relay ? ' data-relay="1"' : ""}></script>`;
       if (!pending) return res.end(page + `<h1>Sign-in expired or cancelled</h1>
         <p>Close this window. To try again, return to Providers in Airship and choose Sign in to Chutes.</p>`);
-      const code = params.get("code");
-      flow.code = !params.has("error") && params.getAll("code").length === 1 && code?.length <= 4096 ? code : null;
+      if (callback) {
+        const code = params.get("code");
+        flow.code = !params.has("error") && params.getAll("code").length === 1 && code?.length <= 4096 ? code : null;
+      }
+      flow.returned = !relay;
       return res.end(page + "Return to Airship to check sign-in.");
     }
-    if (req.method !== "POST" || req.headers.origin !== origin || req.headers["x-airship-login"] !== "1"
+    if (req.method !== "POST" || req.headers.origin !== source || req.headers["x-airship-login"] !== "1"
       || req.headers["sec-fetch-site"] !== "same-origin") return reply(403);
     if (req.url === "/auth/chutes/start") {
       if (flows.size >= 16) return reply(429);
       const state = nonce(), verifier = nonce(), handle = nonce();
       const timer = setTimeout(() => flows.delete(state), 300_000);
       timer.unref();
-      flows.set(state, { verifier, handle, timer });
+      flows.set(state, { source, verifier, handle, timer });
       const authorize = new URL(issuer + "authorize");
       authorize.search = new URLSearchParams({
         client_id: clientId, redirect_uri: redirect, scope, state, response_type: "code",
@@ -79,12 +94,12 @@ export function chutesLogin(secret, clientId = "cid_n2tusjazqmkkwon12jy3bo3u", e
     }
     const state = req.headers["x-airship-state"];
     const flow = flows.get(state);
-    if (!flow || flow.handle !== req.headers["x-airship-handle"]) return reply(403);
+    if (!flow || flow.source !== source || flow.handle !== req.headers["x-airship-handle"]) return reply(403);
     if (req.url !== "/auth/chutes/cancel" && req.url !== "/auth/chutes/finish") return reply(404);
     flows.delete(state);
     clearTimeout(flow.timer);
     if (req.url === "/auth/chutes/cancel") return reply(204);
-    if (!flow.code) return reply(400);
+    if (!flow.returned || !flow.code) return reply(400);
     try {
       const issued = Date.now();
       const response = await exchange(issuer + "token", {
@@ -121,6 +136,6 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       configurePreviewServer(server) { server.middlewares.use(middleware); },
     }],
   });
-  console.log("Airship with local Chutes sign-in: " + origin + "/#connection");
+  console.log("Airship with local Chutes and ChatGPT sign-in: " + numeric + "/#connection");
   server.bindCLIShortcuts({ print: false });
 }

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { chutesLogin } from "./chutes-preview.mjs";
 
 const origin = "http://localhost:4173";
+const numeric = "http://127.0.0.1:4173";
 const callback = origin + "/auth/chutes/callback";
 const client = "cid_airship_test_only";
 const secret = "csc_" + "x".repeat(32);
@@ -14,12 +15,12 @@ const grant = {
 function fixture(result = grant) {
   const exchange = vi.fn(async () => Response.json(result));
   const login = chutesLogin(secret, client, exchange);
-  async function request(path, { method = "POST", flow, headers = {}, remoteAddress = "127.0.0.1" } = {}) {
+  async function request(path, { method = "POST", flow, headers = {}, remoteAddress = "127.0.0.1", source = origin } = {}) {
     const req = {
       method, url: "/auth/chutes/" + path, socket: { remoteAddress },
       headers: {
-        host: "localhost:4173",
-        ...(method === "POST" ? { origin, "x-airship-login": "1", "sec-fetch-site": "same-origin" } : {}),
+        host: new URL(source).host,
+        ...(method === "POST" ? { origin: source, "x-airship-login": "1", "sec-fetch-site": "same-origin" } : {}),
         ...(flow ? { "x-airship-state": flow.state, "x-airship-handle": flow.handle } : {}),
         ...headers,
       },
@@ -50,8 +51,42 @@ describe("loopback Chutes preview", () => {
     for (const options of [
       { remoteAddress: "192.0.2.1" }, { headers: { host: "localhost:4174" } },
       { headers: { origin: "http://127.0.0.1:4173" } }, { headers: { "sec-fetch-site": "cross-site" } },
+      { source: numeric, headers: { origin } }, { source: "http://127.0.0.1:8080" },
       { headers: { "x-airship-login": undefined } },
     ]) expect((await request("start", options)).status).toBe(403);
+  });
+
+  it("keeps the registered callback on localhost and binds return, finish and cancel to the initiating host", async () => {
+    const { request, returned, exchange } = fixture();
+    const fromNumeric = { source: numeric };
+    const get = { ...fromNumeric, method: "GET" };
+    expect((await request("available", { ...fromNumeric, method: "HEAD" })).status).toBe(204);
+    const flow = JSON.parse((await request("start", fromNumeric)).body);
+    expect(new URL(flow.url).searchParams.get("redirect_uri")).toBe(callback);
+    const path = "return?state=" + flow.state;
+    expect((await request(path, get)).status).toBe(400);
+    expect((await request("callback?code=fixture-approved&state=" + flow.state, get)).status).toBe(403);
+    const bridge = await returned(flow);
+    expect(bridge.status).toBe(200);
+    expect(bridge.body).toContain("data-relay");
+    expect(bridge.headers["Referrer-Policy"]).toBe("no-referrer");
+    expect((await request(path, { method: "GET" })).status).toBe(403);
+    expect((await request(path + "&code=fixture-approved", get)).status).toBe(400);
+    expect((await request(path + "&state=" + flow.state, get)).status).toBe(400);
+    const result = await request(path, get);
+    expect(result.status).toBe(200);
+    expect(result.body).not.toContain("data-relay");
+    for (const value of [flow.handle, "fixture-approved", secret]) {
+      expect([bridge.body, result.body].join("")).not.toContain(value);
+    }
+    expect((await request("cancel", { flow })).status).toBe(403);
+    expect((await request("finish", { flow })).status).toBe(403);
+    expect(exchange).not.toHaveBeenCalled();
+    expect((await request("finish", { ...fromNumeric, flow })).status).toBe(200);
+    expect(exchange.mock.calls[0][1].body.get("redirect_uri")).toBe(callback);
+    expect((await request(path, get)).status).toBe(400);
+    expect((await request("finish", { ...fromNumeric, flow })).status).toBe(403);
+    expect(exchange).toHaveBeenCalledOnce();
   });
 
   it("binds one callback to one pending tab, exchanges once and returns only the short-lived grant", async () => {

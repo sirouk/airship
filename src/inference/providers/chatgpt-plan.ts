@@ -13,6 +13,7 @@ const AUTHORIZE = ISSUER + "/api/accounts/authorize";
 const TOKEN = ISSUER + "/api/accounts/oauth/token";
 const REVOKE = ISSUER + "/api/accounts/oauth/revoke";
 const API = "https://api.openai.com/v1";
+const REQUEST = { credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store" } as const;
 const NEW_CLIENT = "dynamic_agent_client";
 const SCOPES = ["openid", "profile", "email", "offline_access", "resource.invoke", "chatgpt.tokens.use.direct"];
 const HOST_KEY = "airship.chatgpt.host.v1";
@@ -91,7 +92,7 @@ function registration() {
 async function requestTokens(params: Record<string, string>, signal: AbortSignal) {
   const response = await fetch(TOKEN, {
     method: "POST", body: new URLSearchParams({ ...params, resource: API }),
-    credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
+    ...REQUEST,
     signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
   });
   if (response.status !== 200) {
@@ -143,7 +144,7 @@ export async function revokeChatGPT(clientId: string, refresh: string): Promise<
     const result = await fetch(REVOKE, {
       method: "POST",
       body: new URLSearchParams({ token: refresh, token_type_hint: "refresh_token", client_id: clientId }),
-      credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
+      ...REQUEST,
       signal: AbortSignal.timeout(5000),
     }).catch(() => undefined);
     if (result && result.status < 500) return result.status === 200;
@@ -180,19 +181,26 @@ function waitForCallback(popup: Window, url: URL, state: string, signal: AbortSi
   });
 }
 
-/** Dynamic registration under OpenAI's local OSS program. The extension may
- * read the exact public JWKS only. All credentials stay in this page realm. */
+/** Dynamic registration under OpenAI's local OSS program. Only public keys
+ * pass through the preview server or Companion. Grants stay in this page. */
 export async function authorizeChatGPT(popup: Window, signal: AbortSignal): Promise<ChatGPTGrant> {
   if (!supportsChatGPTPlan(location.origin, import.meta.env.BASE_URL) || window.top !== window) {
     throw new Error("ChatGPT plan sign-in requires the local Airship build on 127.0.0.1.");
   }
   const lifetime = AbortSignal.any([signal, AbortSignal.timeout(5 * 60 * 1000)]);
-  const keys = await pageExtensionBridge()?.fetch({
-    provider: "openai-jwks", url: ISSUER + "/.well-known/jwks.json",
-    method: "GET", headers: {}, stream: false, signal: lifetime,
+  let keys = await fetch("/auth/chatgpt/keys", {
+    ...REQUEST, signal: AbortSignal.any([lifetime, AbortSignal.timeout(10_000)]),
   }).catch(() => undefined);
+  lifetime.throwIfAborted();
+  // Static loopback hosts may return their HTML shell instead of a 404.
+  if (keys?.status !== 200 || !keys.headers.get("content-type")?.includes("application/json")) {
+    keys = await pageExtensionBridge()?.fetch({
+      provider: "openai-jwks", url: ISSUER + "/.well-known/jwks.json",
+      method: "GET", headers: {}, stream: false, signal: lifetime,
+    }).catch(() => undefined);
+  }
   if (keys?.status !== 200) {
-    throw new Error("Enable the local development Airship Companion with OpenAI key access, then try again.");
+    throw new Error("OpenAI keys unavailable. Use npm run preview or the development Companion.");
   }
   const jwks = await readJson(keys, 128 * 1024, "OpenAI signing keys");
   if (!isRecord(jwks) || !Array.isArray(jwks.keys) || !jwks.keys.length) {

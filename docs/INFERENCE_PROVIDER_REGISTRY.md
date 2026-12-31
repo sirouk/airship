@@ -46,7 +46,11 @@ using a personal key in this tab requires accepting the browser risk.
 - [xAI inference](https://docs.x.ai/developers/rest-api-reference/inference/responses)
   uses API keys here. The [xAI authorization server](https://auth.x.ai/.well-known/openid-configuration)
   advertises device authorization, but that does not provide an Airship client
-  registration or permission to use a Grok subscription.
+  registration or permission to use a Grok subscription. The separate
+  [Grok Build OAuth application flow](https://docs.grok.com/build/agents-window/security/oauth-applications#scopes)
+  requires a client secret and uses `cursor.com` for authorization and
+  `api2.cursor.sh` for tokens, not `auth.x.ai`. Its scopes exclude Grok Build
+  CLI and SDK sign-in, Grok Bot use, and viewing or managing model access.
 - Local providers are explicit loopback connections.
 - Inference API keys and access tokens stay in page memory. They are not
   written to session storage, durable vaults, logs, or URLs. The optional
@@ -69,15 +73,19 @@ required. Standard previews and hosted builds retain the Chutes API-key card.
    to the matching public ID for your own registration; omitting it selects
    the Airship registration and requires its matching secret. Never put the
    secret in source, browser settings, a build variable or a `VITE_` variable.
-3. Run `npm run preview:chutes`. Open `http://localhost:4173/#connection`
-   (not the numeric loopback address), select **Sign in to Chutes** and
-   approve in the popup. Choose a model from the connected card. To connect
-   without OAuth, select **Use an API key instead**.
+3. Run `npm run preview:chutes`. Open `http://127.0.0.1:4173/#connection`,
+   select **Sign in to Chutes** and approve in the popup. Choose a model
+   from the connected card. **Continue with ChatGPT** works in this same
+   tab. If you already use `http://localhost:4173`, Chutes still works there;
+   that origin has its own vault and drafts. To connect without OAuth,
+   select **Use an API key instead**.
 
 The preview binds only to IPv4 loopback. It keeps the PKCE verifier and
-pending callback in memory for at most five minutes. The callback clears
-the query from the popup address and signals the initiating tab; only that
-tab can finish the exchange. If you cancel, close any remaining Chutes
+pending callback in memory for at most five minutes. The registered callback
+stays on `localhost` for both addresses. It clears the popup query and, for
+a numeric opener, returns only the random state to `127.0.0.1:4173`. The
+authorization code stays with the preview. Only the initiating tab can finish
+the exchange. If you cancel, close any remaining Chutes
 window. A late return cannot finish a cancelled flow.
 
 The preview discards refresh tokens. The page uses the access token for
@@ -88,15 +96,22 @@ that a specific endpoint can supply the required attestation evidence.
 
 ## Local ChatGPT plan
 
-Use a root-path local build at `http://127.0.0.1:4173` or
-`http://127.0.0.1:8080` with the **development** Companion and a host serving
-the Airship document at `/auth/callback`. From the root build on
+Run `npm run build` and `npm run preview`, then open
+`http://127.0.0.1:4173/#connection` and choose **Continue with ChatGPT**.
+No extension or API key is needed. The same numeric address works with
+`npm run preview:chutes` when that preview is configured. From the root build on
 `http://localhost:4173`, the OpenAI card can open setup in a new tab at the
 numeric address. Its vault and drafts are separate; the original tab is unchanged.
-Choose **Continue with ChatGPT** in
-Providers. This uses [OpenAI's local OSS protocol](https://developers.openai.com/siwc/token-sharing-open-source/sign-in),
-not a first-party client ID. The companion retrieves only the public OpenAI
-signing keys. A one-use same-origin channel returns the authorization code;
+
+This uses [OpenAI's local OSS protocol](https://developers.openai.com/siwc/token-sharing-open-source/sign-in),
+not a first-party client ID. On root-path Vite development and preview servers
+bound to `127.0.0.1` on port 4173 or 8080, a same-origin GET to
+`/auth/chatgpt/keys` retrieves only the issuer’s public signing keys. It
+does not forward browser headers, accept credentials, follow redirects,
+cache keys, or relay token exchanges or inference. Other local static
+hosts on these origins need the **development** Companion for key lookup
+and must serve the Airship document at `/auth/callback`. Hosted builds do
+not enable this flow. A one-use same-origin channel returns the authorization code;
 the page handles S256 PKCE, signed ID-token checks and plan permission checks.
 The public installation ID, issued registration ID and a digest of its verified
 subject binding survive reload. Access and rotating refresh tokens do not.
@@ -136,7 +151,8 @@ The provider remains responsible for browser CORS support.
 
 ## CCS / CLIProxy gateway
 
-Open **Providers → CCS / CLIProxy gateway** if you already run a trusted
+Open **Providers → Optional local gateway · CCS / CLIProxy**, below the
+custom endpoint, if you already run a trusted
 [CLIProxyAPI](https://help.router-for.me/configuration/basic) instance or the
 [CCS gateway](https://github.com/kaitranntt/ccs/blob/main/docker/README.md)
 on the browser's own device. Bind it to `127.0.0.1:8317`, configure permitted

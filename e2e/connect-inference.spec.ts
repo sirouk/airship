@@ -71,6 +71,24 @@ test("Providers exposes six API-key presets and a separate local ChatGPT plan op
   })).toBeVisible();
 });
 
+test("the optional local gateway follows cloud presets and custom endpoints, without a provider sign-in", async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 500 });
+  await openProviders(page);
+  const gateway = page.locator(".provider-gateway-disclosure");
+  const summary = gateway.locator("summary").first();
+  const form = gateway.locator("#provider-setup-ccs-cliproxy");
+  await expect(form).toBeHidden();
+  await expect(page.locator(".provider-custom-disclosure + .provider-gateway-disclosure")).toHaveCount(1);
+  await expect(summary).toContainText("Optional local gateway · CCS / CLIProxy");
+  await summary.click();
+  await expect(form.getByLabel("Gateway key · page memory only")).toHaveAttribute("type", "password");
+  await expect(form).toContainText("This does not sign you in to any provider");
+  await expect(form.getByRole("checkbox", { name: /Text only/u })).not.toBeChecked();
+  await expect(form.getByRole("checkbox", { name: /can forward prompts and files/u })).not.toBeChecked();
+  await expect(form.getByRole("button", { name: "Connect CCS / CLIProxy" })).toBeDisabled();
+  expect(await gateway.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+});
+
 test("Phala keeps optional serving claims separate from gateway verification", async ({ page, isMobile }) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 500 });
   // Replace only the encrypted channel. Keep the real fabric, transport, run record and UI.

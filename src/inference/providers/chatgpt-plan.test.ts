@@ -39,6 +39,7 @@ function scenario() {
   const tokens: URLSearchParams[] = [];
   const revocations: URLSearchParams[] = [];
   const requests: { url: string; headers: Headers; body: unknown }[] = [];
+  const keyRequests: RequestInit[] = [];
   let mode = "";
   let now = Date.now();
   const popup = {
@@ -62,6 +63,12 @@ function scenario() {
     },
   } as unknown as Window;
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url === "/auth/chatgpt/keys") {
+      keyRequests.push(init);
+      if (mode === "static") return new Response("<html>", { headers: { "content-type": "text/html" } });
+      if (mode === "invalid-keys") return Response.json({ keys: [] });
+      return Response.json({ keys: [jwk] });
+    }
     if (url === issuer + "/api/accounts/oauth/revoke") {
       revocations.push(init.body as URLSearchParams);
       return new Response(null, { status: 200 });
@@ -104,15 +111,15 @@ function scenario() {
   });
   const fabric = new BrowserInferenceFabric({ now: () => now });
   return {
-    fabric, authorizations, requests, storage, tokens, revocations,
+    fabric, authorizations, requests, storage, tokens, revocations, keyRequests,
     advance(seconds = 3550) {
       now += seconds * 1000;
       return now;
     },
     recover() { mode = ""; },
-    signIn(value = "") {
+    signIn(value = "", signal = AbortSignal.timeout(4000)) {
       mode = value;
-      return fabric.connectChatGPT(popup, AbortSignal.timeout(4000));
+      return fabric.connectChatGPT(popup, signal);
     },
   };
 }
@@ -127,14 +134,33 @@ describe("ChatGPT local OSS sign-in", () => {
     expect(supportsChatGPTPlan(origin, "/airship/")).toBe(false);
   });
 
-  it("requires the extension's public signing keys before opening OpenAI authorization", async () => {
+  it("requires public signing keys before opening OpenAI authorization", async () => {
     const run = scenario();
     publicLookup.mockRejectedValueOnce(new Error("missing"));
-    await expect(run.signIn()).rejects.toThrow("Companion");
+    await expect(run.signIn("static")).rejects.toThrow("Companion");
     expect(run.authorizations).toHaveLength(0);
   });
 
-  it("binds PKCE, state, account and issuer; only public keys travel through the bridge", async () => {
+  it("does not start authorization after cancellation or an invalid key set", async () => {
+    const run = scenario();
+    await expect(run.signIn("static", AbortSignal.abort())).rejects.toThrow();
+    await expect(run.signIn("invalid-keys")).rejects.toThrow("signing keys");
+    expect(publicLookup).not.toHaveBeenCalled();
+    expect(run.authorizations).toHaveLength(0);
+  });
+
+  it("supports the development Companion on static loopback hosts without routing grants through it", async () => {
+    const run = scenario();
+    await run.signIn("static");
+    expect(publicLookup).toHaveBeenCalledTimes(1);
+    expect(publicLookup).toHaveBeenCalledWith({
+      provider: "openai-jwks", url: issuer + "/.well-known/jwks.json",
+      method: "GET", headers: {}, stream: false, signal: expect.any(AbortSignal),
+    });
+    expect(run.tokens).toHaveLength(1);
+  });
+
+  it("binds PKCE, state, account and issuer without a Companion on local preview", async () => {
     const run = scenario();
     const { connected, firstSignIn } = await run.signIn("bad-state-first");
     expect(firstSignIn).toBe(true);
@@ -152,11 +178,11 @@ describe("ChatGPT local OSS sign-in", () => {
     const verifier = new TextEncoder().encode(params.get("code_verifier")!);
     const hash = base64url.encode(new Uint8Array(await crypto.subtle.digest("SHA-256", verifier)));
     expect(auth.searchParams.get("code_challenge")).toBe(hash);
-    expect(publicLookup).toHaveBeenCalledTimes(1);
-    expect(publicLookup).toHaveBeenCalledWith({
-      provider: "openai-jwks", url: issuer + "/.well-known/jwks.json",
-      method: "GET", headers: {}, stream: false, signal: expect.any(AbortSignal),
-    });
+    expect(publicLookup).not.toHaveBeenCalled();
+    expect(run.keyRequests).toEqual([{
+      credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
+      signal: expect.any(AbortSignal),
+    }]);
     expect(connected.connection.authKind).toBe("oauth-public-pkce");
     expect(connected.models.map((entry) => entry.label)).toEqual(["GPT test", "Second"]);
     const route = await run.fabric.activate(connected.connection.id, model);
