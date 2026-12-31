@@ -225,15 +225,15 @@ export const RELEASE_BUDGETS = Object.freeze({
   // reviewed variant and prevents a successful resend leaving a duplicate send armed.
   //
   // Class 1 — startup: the one module a browser must have before anything renders.
-  // Reviewed reading (GitHub-App-configured): 388,477 B raw / 121,835 B gzip.
-  // Reviewed reading (Pages Google-Drive-configured): 388,705 B raw / 121,938 B gzip.
-  // Reviewed reading (Google-Drive-configured): 388,689 B raw / 121,934 B gzip.
-  // Reviewed reading (Pages): 388,498 B raw / 121,848 B gzip.
-  // Reviewed reading (Docker defaults): 388,470 B raw / 121,839 B gzip.
-  // Reviewed reading (canonical config-free): 388,477 B raw / 121,837 B gzip.
-  // Previous reading: 384,551 B raw / 119,390 B gzip.
+  // Reviewed reading (GitHub-App-configured): 387,978 B raw / 121,792 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 388,206 B raw / 121,902 B gzip.
+  // Reviewed reading (Google-Drive-configured): 388,190 B raw / 121,881 B gzip.
+  // Reviewed reading (Pages): 387,999 B raw / 121,793 B gzip.
+  // Reviewed reading (Docker defaults): 387,971 B raw / 121,782 B gzip.
+  // Reviewed reading (canonical config-free): 387,978 B raw / 121,796 B gzip.
+  // Previous reading: 388,705 B raw / 121,938 B gzip.
   // Ceiling: the smallest whole-KiB steps above the reviewed peaks.
-  // Ceiling margin: 415 B raw / 942 B gzip.
+  // Ceiling margin: 914 B raw / 978 B gzip.
   entryJavaScript: Object.freeze({ raw: 380 * 1024, gzip: 120 * 1024 }),
   // Provider-neutral simplification removed the obsolete proof, attestation,
   // confidential-provider, and vendor-specific bootstrap graph from the
@@ -898,16 +898,16 @@ export const RELEASE_BUDGETS = Object.freeze({
   // moved, so this aggregate grew by exactly what the first-party one did.
   //
   // Class 2 — on demand: all installed JavaScript and workers.
-  // Reviewed reading (GitHub-App-configured): 3,170,986 B raw / 991,365 B gzip.
-  // Reviewed reading (Pages Google-Drive-configured): 3,164,971 B raw / 988,867 B gzip.
-  // Reviewed reading (Google-Drive-configured): 3,164,868 B raw / 988,898 B gzip.
-  // Reviewed reading (Pages): 3,164,476 B raw / 988,582 B gzip.
-  // Reviewed reading (Docker defaults): 3,164,341 B raw / 988,571 B gzip.
-  // Reviewed reading (canonical config-free): 3,164,368 B raw / 988,577 B gzip.
-  // Previous reading: 2,733,955 B raw / 832,093 B gzip.
-  // Grew 437,031 B raw in one change: verified provider, runtime, voice and vault changes and contextual, history and terminal controls, plus the lazy Phala gateway verifier and serving receipt checks.
-  // Ceiling: the largest of six builds plus one Class 2 reserve per measure, rounded up to whole KiB.
-  // Ceiling margin: 33,110 B raw / 33,659 B gzip.
+  // Reviewed reading (GitHub-App-configured): 3,170,106 B raw / 991,848 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 3,164,027 B raw / 989,368 B gzip.
+  // Reviewed reading (Google-Drive-configured): 3,163,980 B raw / 989,332 B gzip.
+  // Reviewed reading (Pages): 3,163,540 B raw / 989,090 B gzip.
+  // Reviewed reading (Docker defaults): 3,163,461 B raw / 988,992 B gzip.
+  // Reviewed reading (canonical config-free): 3,163,488 B raw / 989,075 B gzip.
+  // Previous reading: 3,170,986 B raw / 991,365 B gzip.
+  // Shared provider details and shorter workbench notices trimmed the installed scripts.
+  // Ceiling: unchanged within the Class 2 headroom band.
+  // Ceiling margin: 33,990 B raw / 33,176 B gzip.
   totalJavaScriptAndWorkers: Object.freeze({ raw: 3129 * 1024, gzip: 1001 * 1024 }),
   // The independently loaded offline shell worker is not application-bundle
   // startup cost. It weighed 6,216 B raw / 2,337 B gzip after credential and
@@ -2301,16 +2301,15 @@ export const RELEASE_BUDGETS = Object.freeze({
   // headroom rounded up to a whole KiB, leaving 43,308 B; 53 KiB gzip left 12,629 B.
   //
   // Class 2 — on demand: fetched when a provider surface or a session route opens.
-  // Reviewed reading (GitHub-App-configured): 422,338 B raw / 136,587 B gzip.
-  // Reviewed reading (Pages Google-Drive-configured): 422,360 B raw / 136,601 B gzip.
-  // Reviewed reading (Google-Drive-configured): 422,338 B raw / 136,597 B gzip.
-  // Reviewed reading (Pages): 422,360 B raw / 136,594 B gzip.
-  // Reviewed reading (Docker defaults): 422,338 B raw / 136,585 B gzip.
-  // Reviewed reading (canonical config-free): 422,338 B raw / 136,596 B gzip.
-  // Previous reading: 143,256 B raw / 41,710 B gzip.
-  // Grew 279,104 B raw in one change: Chutes sign-in, workload checks and background refresh, Venice private inference, Intel TDX and ChatGPT Plan connections, plus Phala gateway and serving receipt verification.
-  // Ceiling: the largest of six builds plus one Class 2 reserve per measure, rounded up to whole KiB.
-  // Ceiling margin: 33,320 B raw / 21,095 B gzip.
+  // Reviewed reading (GitHub-App-configured): 421,519 B raw / 136,751 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 421,485 B raw / 136,762 B gzip.
+  // Reviewed reading (Google-Drive-configured): 421,519 B raw / 136,749 B gzip.
+  // Reviewed reading (Pages): 421,485 B raw / 136,760 B gzip.
+  // Reviewed reading (Docker defaults): 421,519 B raw / 136,753 B gzip.
+  // Reviewed reading (canonical config-free): 421,519 B raw / 136,754 B gzip.
+  // Previous reading: 422,360 B raw / 136,601 B gzip.
+  // Ceiling: unchanged after the preset picker and shared provider detail rows.
+  // Ceiling margin: 34,161 B raw / 20,934 B gzip.
   optionalInferenceProviders: Object.freeze({ raw: 445 * 1024, gzip: 154 * 1024 }),
   // The prime runtime port weighed 88,098 B raw / 26,594 B gzip — the
   // claim states the floor across both build modes, with the origin-inlined
@@ -2494,16 +2493,16 @@ export const RELEASE_BUDGETS = Object.freeze({
   // The route keeps its 44px controls and adds 24 raw CSS bytes.
   //
   // Class 1 — startup: the one stylesheet a browser must have before anything renders.
-  // Reviewed reading (GitHub-App-configured): 152,555 B raw / 26,325 B gzip.
-  // Reviewed reading (Pages Google-Drive-configured): 152,555 B raw / 26,325 B gzip.
-  // Reviewed reading (Google-Drive-configured): 152,555 B raw / 26,325 B gzip.
-  // Reviewed reading (Pages): 152,555 B raw / 26,325 B gzip.
-  // Reviewed reading (Docker defaults): 152,555 B raw / 26,325 B gzip.
-  // Reviewed reading (canonical config-free): 152,555 B raw / 26,325 B gzip.
-  // Previous reading: 146,449 B raw / 25,159 B gzip.
-  // Ceiling: 26 KiB gzip would have left 299 B; allow one more step for build variation.
-  // Ceiling margin: 21 B raw / 1,323 B gzip.
-  entryCss: Object.freeze({ raw: 149 * 1024, gzip: 27 * 1024 }),
+  // Reviewed reading (GitHub-App-configured): 148,629 B raw / 25,776 B gzip.
+  // Reviewed reading (Pages Google-Drive-configured): 148,629 B raw / 25,776 B gzip.
+  // Reviewed reading (Google-Drive-configured): 148,629 B raw / 25,776 B gzip.
+  // Reviewed reading (Pages): 148,629 B raw / 25,776 B gzip.
+  // Reviewed reading (Docker defaults): 148,629 B raw / 25,776 B gzip.
+  // Reviewed reading (canonical config-free): 148,629 B raw / 25,776 B gzip.
+  // Previous reading: 152,555 B raw / 26,325 B gzip.
+  // Ceiling: tightest steps after profile-only styles moved to the deferred Profiles route.
+  // Ceiling margin: 875 B raw / 848 B gzip.
+  entryCss: Object.freeze({ raw: 146 * 1024, gzip: 26 * 1024 }),
   //
   // Class 2 — on demand: the largest individual provider WebAssembly download.
   // Reviewed reading (GitHub-App-configured): 1,078,140 B raw / 435,447 B gzip.

@@ -211,7 +211,7 @@ These families must remain absent from the HTML's module preloads.
 | Optional Companion observation | 2 | 7 KiB | 6 KiB |
 | Optional Local Device Vault | 2 | 99 KiB | 31 KiB |
 | Pinned same-origin Pyodide distribution | 2 | 16384 KiB | 8192 KiB |
-| HTML-referenced entry CSS | 1 | 149 KiB | 27 KiB |
+| HTML-referenced entry CSS | 1 | 146 KiB | 26 KiB |
 | Each general WASM artifact, excluding separately capped engine WASM | 2 | 1117 KiB | 490 KiB |
 | All general WASM, excluding separately capped engine WASM | 2 | 1379 KiB | 604 KiB |
 
