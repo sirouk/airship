@@ -1,6 +1,9 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
-import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -100,12 +103,83 @@ async function main() {
   const command = process.argv[2] ?? "help";
   if (command === "start") return start();
   if (command === "storage") return storage();
+  if (command === "native-storage") return nativeStorage(process.argv[3], process.argv[4]);
   if (command === "status") return status();
   if (command === "test") return test();
   if (command === "logs") return logs();
   if (command === "stop") return stop();
   help();
   if (command !== "help" && command !== "--help" && command !== "-h") process.exitCode = 2;
+}
+
+// Opt-in, foreground fallback when the Compose registry is unavailable. See
+// LOCAL_FULL_SYSTEM_LAB.md for the exact upstream darwin-arm64 release assets.
+async function nativeStorage(directory, uiPort = "4173") {
+  if (!directory || process.platform !== "darwin" || process.arch !== "arm64") {
+    throw new Error("native-storage requires a directory of verified Apple Silicon binaries.");
+  }
+  if (!/^\d{4,5}$/u.test(uiPort) || Number(uiPort) < 1024 || Number(uiPort) > 65535) {
+    throw new Error("Supply a loopback UI port between 1024 and 65535.");
+  }
+  for (const [name, expected] of [
+    ["minio", "7c3b3039b76e55a1b80935848ed83998d5e8d317374f87851f46a019ff5c0aa4"],
+    ["mc", "a877fd0c183409da9f20f9d6e1811987298bbbca1aa03428eebdffba79fb9445"],
+  ]) {
+    const digest = createHash("sha256").update(await readFile(resolve(directory, name))).digest("hex");
+    if (digest !== expected) throw new Error(`Unexpected ${name} binary. Check the documented release and SHA-256.`);
+  }
+
+  // Refuse an occupied endpoint before handing the fixed lab fixture to mc.
+  const endpoint = new URL(LOCAL_LAB.s3Endpoint);
+  await new Promise((ready, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(Number(endpoint.port), endpoint.hostname, () => probe.close(ready));
+  });
+  const scratch = await mkdtemp(resolve(tmpdir(), "airship-minio-"));
+  const env = { PATH: process.env.PATH, TMPDIR: scratch };
+  const server = spawn(resolve(directory, "minio"), [
+    "server", resolve(scratch, "data"), "--address", endpoint.host,
+    "--certs-dir", resolve(scratch, "certs"), "--quiet",
+  ], {
+    cwd: scratch, stdio: "ignore",
+    env: {
+      ...env, MINIO_BROWSER: "off", MINIO_UPDATE: "off",
+      MINIO_ROOT_USER: LOCAL_LAB.accessKeyId, MINIO_ROOT_PASSWORD: LOCAL_LAB.secretAccessKey,
+      MINIO_API_CORS_ALLOW_ORIGIN: `http://127.0.0.1:${uiPort},http://localhost:${uiPort}`,
+    },
+  });
+  const stopped = new Promise((done) => server.once("close", done));
+  let startupError;
+  server.once("error", (error) => { startupError = error; });
+  let stopping = false;
+  const stop = () => { stopping = true; server.kill("SIGTERM"); };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  try {
+    await waitFor("Native MinIO", async () => {
+      const result = await inspectMinio();
+      if (startupError) throw startupError;
+      if (stopping || server.exitCode !== null || server.signalCode) throw new Error("Native MinIO stopped before startup.");
+      return result;
+    }, (result) => result.ready, 30_000);
+    const alias = new URL(endpoint);
+    alias.username = LOCAL_LAB.accessKeyId;
+    alias.password = LOCAL_LAB.secretAccessKey;
+    await run(resolve(directory, "mc"), ["--config-dir", resolve(scratch, "mc"), "--quiet", "mb", "lab/" + LOCAL_LAB.bucket], {
+      cwd: scratch, stdio: "ignore", env: { ...env, MC_HOST_lab: alias.href, MC_DISABLE_UPDATE_CHECK: "1" },
+    });
+    await run("npm", ["run", "test:vault:live"], { env: labEnvironment() });
+    console.log(`Native MinIO ready for loopback UI port ${uiPort}. Ctrl+C stops it and removes its temporary store.`);
+    await stopped;
+    if (!stopping) throw new Error("Native MinIO exited unexpectedly.");
+  } finally {
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
+    stop();
+    await stopped;
+    await rm(scratch, { recursive: true, force: true });
+  }
 }
 
 async function start() {
@@ -354,7 +428,7 @@ async function run(command, args, options = {}) {
     const child = spawn(command, args, {
       cwd: options.cwd ?? root,
       env: options.env ?? process.env,
-      stdio: "inherit",
+      stdio: options.stdio ?? "inherit",
     });
     child.once("error", rejectRun);
     child.once("exit", (code, signal) => {
@@ -422,6 +496,7 @@ function help() {
 
   npm run lab:start   Start lab-owned loopback Airship and isolated MinIO
   npm run lab:storage Start isolated MinIO only; the caller owns the web server
+  node scripts/local-lab.mjs native-storage DIR [port]  Temporary Apple Silicon MinIO fallback
   npm run lab:status  Show authoritative UI/S3 readiness and Vault fields
   npm run lab:test    Run the web gates and the live S3 conformance suite
   npm run lab:logs    Show lab-owned Vite and MinIO logs

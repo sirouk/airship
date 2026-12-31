@@ -64,7 +64,11 @@ test("durability preference moves safely between encrypted S3 and ephemeral page
   await page.getByRole("button", { name: "Durability" }).click();
   await page.getByRole("option", { name: "Ephemeral content" }).click();
   await page.getByRole("button", { name: "Done" }).click();
-  await expect(page.locator(".runtime-line:not(.runtime-line--phone)")).toHaveAttribute("title", /Ephemeral mode/u, { timeout: 20_000 });
+  // The runtime line returns to ready after the switch; verify the committed
+  // choice and the active session's durability instead of a transient title.
+  await expect.poll(() => page.evaluate(() =>
+    JSON.parse(localStorage.getItem("airship.display-preferences.v1") ?? "null")?.vaultBackend,
+  ), { timeout: 20_000 }).toBe("ephemeral");
   await expect(page.getByText("Ephemeral mode is active.", { exact: false })).toBeVisible();
   const ephemeralStatus = page.locator(".session-status-chip");
   await expect(ephemeralStatus).toHaveAccessibleName(/Session\. Ephemeral · content not saved\./u);
@@ -193,19 +197,17 @@ test("a renamed conversation still adopts its vault, and the rename is on screen
   const namespace = isolatedNamespace(testInfo.project.name, "rename");
   const first = await openFreshVaultPage(browser, namespace);
   await first.goto(`/?airshipLabNamespace=${encodeURIComponent(namespace)}#sessions`);
-  await first.getByRole("button", { name: /encrypted vault/u }).first().click();
+  await first.getByRole("list", { name: "Available conversations" })
+    .getByRole("button", { name: /encrypted vault\..*active conversation/u }).click();
   await first.getByRole("button", { name: "Rename", exact: true }).first().click();
   const titleField = first.getByRole("textbox", { name: "Conversation title" });
   await expect(titleField).toBeVisible();
   await titleField.fill("Renamed before reload");
   await first.getByRole("button", { name: "Save rename" }).click();
-  // The durable appends are creation, the profile's active-conversation
-  // pointer, then the rename.
-  // (The detail heading keeps showing the pre-rename title until the list is
-  // refreshed — pre-existing, unrelated, and not what stranded the vault.)
-  // The third append is the rename, and it is journalled after the control
-  // returns — so this is the durable write, not the render. The default 5s is
-  // the render's budget, not a write's.
+  // Wait for the acknowledged rename itself. An unrelated journal append
+  // can also produce a three-event session.
+  await expect(first.getByText("Renamed conversation to Renamed before reload.", { exact: true }))
+    .toBeVisible({ timeout: 25_000 });
   await expect(first.getByText("3 events", { exact: true }).first()).toBeVisible({ timeout: 25_000 });
   await first.context().close();
 

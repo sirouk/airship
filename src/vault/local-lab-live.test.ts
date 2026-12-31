@@ -67,7 +67,7 @@ describe("live local S3 harness boundaries", () => {
   }, 15_000);
 
   it("reports the sweep the coordinator observed instead of a fixed no-deletion claim", () => {
-    // A non-reclaiming provider (no `trash`, as with S3ObjectStore).
+    // A non-reclaiming provider (no `trash`).
     expect(publicCleanupArtifacts(Object.freeze({
       deletionAvailableInRuntime: false,
       policy: "provider-lifecycle-or-out-of-band",
@@ -124,11 +124,13 @@ describe.skipIf(!liveEnabled)("opt-in loopback S3 conformance", () => {
 
     expect(evidence.result).toBe("verified");
     expect(evidence.readiness?.dataSynchronization).toBe("not-evaluated");
-    // Derived from the coordinator's observed sweep rather than asserted by the
-    // harness: an S3 store exposes no reclamation capability, so probe objects
-    // stay resident and this run is what proves it.
-    expect(evidence.artifacts.deletionAvailableInRuntime).toBe(false);
-    expect(evidence.artifacts.cleanup).toBe("provider-lifecycle-or-out-of-band");
+    // The disposable MinIO lab grants S3 DELETE. Every probe object must
+    // have a confirmed removal, not just an attempted sweep.
+    expect(evidence.artifacts.createdObjectCount).toBeGreaterThan(0);
+    expect(evidence.artifacts.deletionAvailableInRuntime).toBe(true);
+    expect(evidence.artifacts.cleanup).toBe("runtime-reclaimed");
+    expect(evidence.artifacts.reclaimedObjectCount).toBe(evidence.artifacts.createdObjectCount);
+    expect(evidence.artifacts.retainedObjectCount).toBe(0);
     for (const secret of secretValues) expect(emitted).not.toContain(secret);
   }, 120_000);
 });
