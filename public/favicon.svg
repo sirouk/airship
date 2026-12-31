@@ -1,7 +1,5 @@
 <svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Airship logo">
   <rect width="64" height="64" rx="14" fill="#0c1016"/>
-  <g transform="translate(5 5) scale(2.25)" stroke="#82ecda" stroke-width="1.6" stroke-linecap="round">
-    <ellipse cx="12" cy="10" rx="10.5" ry="5.45"/>
-    <path d="M3.2 9.6Q12 5.8 20.8 9.6M9 15.4l.8 3.3h4.4l.8-3.3"/>
-  </g>
+  <path transform="translate(4 4) scale(.56)" fill="#82ecda" fill-rule="evenodd"
+    d="M50 5C65 5 77 21 77 41S65 77 50 77 23 61 23 41 35 5 50 5Z M27 10Q30 9 28 12C13 27 13 55 28 70Q30 73 27 72C11 65 5 52 5 41S11 17 27 10Z M73 10Q70 9 72 12C87 27 87 55 72 70Q70 73 73 72C89 65 95 52 95 41S89 17 73 10Z M34 82Q50 85 66 82L61 93Q60 95 56 95H44Q40 95 39 93Z M32 33L38 27 51 40 38 53 32 47 39 40Z M51 45H65.5V53H51Z"/>
 </svg>

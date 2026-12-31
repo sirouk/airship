@@ -35,7 +35,7 @@ export type IconName =
   | "storage-ephemeral";
 
 const paths: Record<IconName, JSX.Element> = {
-  airship: <g><ellipse cx="12" cy="10" rx="10.5" ry="5.45"/><path d="M3.2 9.6Q12 5.8 20.8 9.6M9 15.4l.8 3.3h4.4l.8-3.3"/></g>,
+  airship: <path transform="scale(.24)" fill="currentColor" stroke="none" fill-rule="evenodd" d="M50 5C65 5 77 21 77 41S65 77 50 77 23 61 23 41 35 5 50 5Z M27 10Q30 9 28 12C13 27 13 55 28 70Q30 73 27 72C11 65 5 52 5 41S11 17 27 10Z M73 10Q70 9 72 12C87 27 87 55 72 70Q70 73 73 72C89 65 95 52 95 41S89 17 73 10Z M34 82Q50 85 66 82L61 93Q60 95 56 95H44Q40 95 39 93Z M32 33L38 27 51 40 38 53 32 47 39 40Z M51 45H65.5V53H51Z" />,
   mic: <g><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></g>,
   waveform: <path d="M3 10v4m4.5-9v14M12 2v20m4.5-15v10M21 9v6" />,
   chat: <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v7a2.5 2.5 0 0 1-2.5 2.5H10l-5 4v-4.7A2.5 2.5 0 0 1 4 12.5z" />,
