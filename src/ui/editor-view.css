@@ -293,12 +293,8 @@
 
 @media (max-width: 760px) {
   .editor-route__header .route-header__bar { gap: var(--sp-1); }
-  .editor-route__header .route-title { font-size: var(--fs-title); }
-  .editor-route__header .route-header__title-line { gap: var(--sp-1); }
-  .editor-route__header .route-header__about-trigger { min-width: var(--touch-target); }
-  .editor-route__header .route-header__about-word { display: none; }
   .editor-route__header .route-header__status { margin-left: auto; }
-  .local-folder { gap: 0; padding-block: 0 var(--sp-1); }
+  .local-folder { padding-block: 0 var(--sp-1); }
   .local-folder__actions > button,
   .local-folder__button:not(.primary) { padding-inline: var(--sp-2); }
   .source-tools-dialog { padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom); }

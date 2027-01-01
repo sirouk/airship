@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { waitForShellSettled } from "./support/settled";
+import { selectAskFirst } from "./support/approvals";
 
 /**
  * The four things a person has to be able to do with a decision: read it,
@@ -43,6 +44,62 @@ async function send(page: Page, text: string): Promise<void> {
   await box.fill(text);
   await page.getByRole("button", { name: "Send message" }).click();
 }
+
+test("Review later lets a touch user inspect a file before deciding once", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "mobile navigation and touch");
+  await page.goto("/#chat");
+  await waitForShellSettled(page);
+  await selectAskFirst(page);
+  const nav = page.getByRole("navigation", { name: "Mobile navigation" });
+  const dialog = approvalDialog(page);
+  for (const choice of ["Deny", "Allow once"]) {
+    await send(page, "/write README.md replacement-text");
+    await dialog.getByRole("button", { name: "Review later" }).tap();
+    await expect(dialog).toHaveCount(0);
+    await expect(deferredBar(page)).toContainText("1 decision waiting");
+    await expect(page.locator(".message.user").last()).toContainText("In progress");
+    await expect(page.locator(".message.user").last()).toContainText("Excluded from provider context");
+    await nav.getByRole("button", { name: "Workspace" }).tap();
+    await page.getByRole("treeitem", { name: /README\.md/u }).first().tap();
+    const original = page.getByRole("textbox", { name: "Edit README.md" });
+    await expect(original).toBeVisible();
+    await expect(original).not.toHaveValue(/replacement-text/u);
+    await deferredBar(page).getByRole("button").tap();
+    await expect(dialog.locator(".approval-diff")).toContainText("replacement-text");
+    await dialog.getByRole("button", { name: choice, exact: true }).tap();
+    await expect(deferredBar(page)).toHaveCount(0);
+    await nav.getByRole("button", { name: "Chat" }).tap();
+    const result = page.locator(".message.assistant").last();
+    await expect(result).toContainText(choice === "Deny" ? "Permission denied" : "Local result");
+    if (choice === "Deny") {
+      await expect(result.locator(".message-status")).toHaveText("Not run · excluded from model context");
+      await expect(result).not.toContainText(/completed turn/iu);
+    }
+    await expect(page.locator(".message.user").last()).not.toContainText("In progress");
+    await expect(page.locator(".runtime-line__text:visible").first()).not.toContainText("Reviewing local");
+    await expect(page.locator(".composer-approval-select")).toContainText("Ask First");
+  }
+  await send(page, "/read README.md");
+  await expect(page.locator(".message.assistant").last()).toContainText("replacement-text");
+});
+
+test("a deferred approval keeps its deadline and expiry is not a human denial", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/#chat");
+  await waitForShellSettled(page);
+  await selectAskFirst(page);
+  await send(page, "/write expired.txt never-written");
+  await approvalDialog(page).getByRole("button", { name: "Review later" }).click();
+  await page.clock.fastForward(240_000);
+  await deferredBar(page).getByRole("button").click();
+  await expect(approvalDialog(page)).toBeVisible();
+  await page.clock.fastForward(61_000);
+  await expect(approvalDialog(page)).toHaveCount(0);
+  await expect(page.locator(".runtime-line__text").first()).toContainText("expired");
+  await expect(page.locator(".message.assistant").last()).toContainText("expired");
+  await send(page, "/read expired.txt");
+  await expect(page.locator(".message.assistant").last()).toContainText("File not found");
+});
 
 test("a write approval claims only what its arguments carry", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "one browser proves the approval surface");
@@ -156,4 +213,15 @@ test("two unnamed conversations are told apart, and both waiting decisions are r
   await resumed.getByRole("button", { name: "Deny" }).click();
   await expect(deferredBar(page)).toContainText("1 decision waiting");
   await expect(deferredBar(page).getByRole("button")).toHaveCount(1);
+
+  // Resolving an older request in a different chat must not replace a
+  // newer operation's feedback in the one shared status line.
+  await expect(page.locator(".message.assistant").last()).toContainText("Permission denied");
+  await send(page, "/ls");
+  const status = page.locator(".runtime-line__text").first();
+  await expect(status).toContainText("Local command complete");
+  await deferredBar(page).getByRole("button").click();
+  await approvalDialog(page).getByRole("button", { name: "Deny" }).click();
+  await expect(approvalDialog(page)).toHaveCount(0);
+  await expect(status).toContainText("Local command complete");
 });

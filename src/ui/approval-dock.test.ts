@@ -308,7 +308,7 @@ describe("a decision that arrives without being asked for says so, once", () => 
     expect(source).toContain("const spokenFor = useRef(new Set<string>());");
     expect(source).toContain("const fresh = snapshot.deferred.filter((request) => !spokenFor.current.has(request.id));");
     // Escape marks its own before deferring, so its sentence is not doubled.
-    expect(source).toContain("spokenFor.current.add(current.id);\n                announce.current(approvalDeferralNotice(");
+    expect(source).toMatch(/spokenFor\.current\.add\(current\.id\);\s+announce\.current\(approvalDeferralNotice\(/u);
     // Rebuilt from the live snapshot, so the set cannot outgrow the queue.
     expect(source).toContain("spokenFor.current = new Set(snapshot.deferred.map((request) => request.id));");
   });

@@ -48,9 +48,16 @@ test("a disconnected phone can discover local tools before sending any message",
   await expect(intro).toContainText(/demo.*connect a model/i);
   const workspace = intro.getByRole("button", { name: "Open workspace" });
   const terminal = intro.getByRole("button", { name: "Terminal" });
-  for (const action of [workspace, terminal]) {
-    await expect(action).toBeVisible();
-    await expect(action).toBeInViewport({ ratio: 1 });
+  const shortcut = intro.getByRole("button", { name: /Insert \/help/u });
+  // A third stacked action was half hidden below the composer in landscape.
+  for (const size of [{ width: 641, height: 360 }, { width: 812, height: 375 }, { width: 320, height: 664 }]) {
+    await page.setViewportSize(size);
+    for (const action of [workspace, terminal, shortcut]) {
+      await expect(action).toBeVisible();
+      await expect(action).toBeInViewport({ ratio: 1 });
+      const bounds = (await action.boundingBox())!;
+      expect(Math.min(bounds.width, bounds.height)).toBeGreaterThanOrEqual(44);
+    }
   }
   await workspace.tap();
   await expect(page.getByRole("tree", { name: "Workspace files" })).toBeVisible();
@@ -62,6 +69,16 @@ test("a disconnected phone can discover local tools before sending any message",
   await expect(page.locator(".message.user")).toHaveCount(0);
   const composer = page.getByRole("combobox", { name: "Message Airship" });
   await expect(composer).toHaveAttribute("placeholder", "Message or type /");
+  const actionBounds = () => Promise.all([workspace.boundingBox(), terminal.boundingBox()]);
+  const emptyBounds = await actionBounds();
+  await shortcut.tap();
+  await expect(composer).toBeFocused();
+  await expect(composer).toHaveValue("/help ");
+  await expect(page.locator(".message.user")).toHaveCount(0);
+  await composer.fill("Don't replace my draft");
+  await expect(shortcut).toBeDisabled();
+  expect(await actionBounds()).toEqual(emptyBounds);
+  await expect(composer).toHaveValue("Don't replace my draft");
   await composer.tap();
   await composer.fill("/");
   const help = page.getByRole("listbox", { name: /Available slash commands/u }).getByRole("option", { name: /\/help/u });

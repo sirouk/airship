@@ -239,6 +239,11 @@ describe("menu-select names its controls by their field, and describes the rest"
     // No `aria-label`: the label is the option's own content, so the two cannot
     // drift apart the way an overriding attribute let them.
     expect(CARRIES_A_NAME.test(attributes)).toBe(false);
+    // A shortened conversation name is visual only. Keep the full text as
+    // the actual option content, not a duplicate aria-label or tooltip alone.
+    expect(attributes).toContain("title={option.shortLabel && option.label}");
+    expect(source).toContain('<strong aria-hidden="true">{option.shortLabel}</strong>');
+    expect(source).toContain('<strong class={option.shortLabel ? "sr-only" : undefined}>{option.label}</strong>');
     expect(attributes).toContain("aria-describedby={option.description ? `${listboxId}-${index}-description` : undefined}");
     /*
      * `aria-hidden` on the sentence, and this is the subtle half: a referenced

@@ -8,8 +8,6 @@ import {
   type Page,
 } from "@playwright/test";
 
-const LOCAL_DEVICE_PARTITION = "airship-workspace-v1";
-
 test.describe("Local Device Vault actual-app journey", () => {
   test("enrolls, adopts, publishes, backs up, reloads offline, and switches authorities safely", async ({ browser }, testInfo) => {
     test.skip(
@@ -37,32 +35,9 @@ test.describe("Local Device Vault actual-app journey", () => {
        * person now actually reads.
        */
       await expect(page.getByText("Keep this browser’s work on this device", { exact: false })).toBeVisible();
+      await expect(page.getByText(/copies saved workspace files and chat history.*Fork to continue/u)).toBeVisible();
 
-      await page.getByRole("button", { name: "Create new" }).click();
-      const recoveryOutput = page.locator(".local-device-vault__ceremony output");
-      await expect(recoveryOutput).toHaveText(/^airship-wrk-v1\.[A-Za-z0-9_-]{43}$/u);
-      const recoveryKey = (await recoveryOutput.textContent())!;
-      expect(await credentialPersistenceAudit(page, recoveryKey)).toEqual({
-        localStorage: false,
-        sessionStorage: false,
-      });
-
-      // Saving the key is what unlocks the claim about having saved it: the
-      // acknowledgement is disabled until the key has been copied, downloaded
-      // or written down, because the whole point of a one-time recovery key is
-      // that the claim is true. "By hand" needs no clipboard permission.
-      await page.getByRole("button", { name: "I wrote it down by hand" }).click();
-      // Acknowledgement intentionally removes the checkbox and secret in the
-      // same event, so click rather than waiting for a post-click checked state.
-      await page.getByLabel(/I saved this recovery key outside Airship/u).click();
-      await expect(recoveryOutput).toHaveCount(0);
-      await expect(page.getByText("Recovery key hidden", { exact: true })).toBeVisible();
-      expect((await page.locator("body").textContent())?.includes(recoveryKey)).toBe(false);
-
-      const createVault = page.getByRole("button", { name: "Create encrypted Vault" });
-      await expect(createVault).toBeEnabled();
-      await createVault.click({ timeout: 10_000 });
-      await expectLocalDeviceReady(page);
+      const recoveryKey = await enrollLocalDeviceVault(page);
       await expect(page.getByText("On-device index active", { exact: true })).toBeVisible();
 
       // The Sessions header must describe the adapter the runtime actually
@@ -96,17 +71,7 @@ test.describe("Local Device Vault actual-app journey", () => {
         /Persistent storage granted|normal eviction policy|does not expose a persistent-storage request/u,
       );
 
-      const downloadPromise = page.waitForEvent("download");
-      // Renamed with the recovery kit: the control says what the file is, and
-      // says it differently once one has been taken ("Download a fresh backup").
-      await page.getByRole("button", { name: /Download (encrypted backup|a fresh backup)/u }).click();
-      const download = await downloadPromise;
-      expect(download.suggestedFilename()).toMatch(/\.airship-vault$/u);
-      const backup = await downloadBytes(download);
-      expect(backup.byteLength).toBeGreaterThan(0);
-      const serializedBackup = new TextDecoder().decode(backup);
-      expect(serializedBackup).not.toContain(marker);
-      expect(serializedBackup).not.toContain(recoveryKey);
+      await downloadEncryptedBackup(page, marker, recoveryKey);
       await expect(persistenceNotice).toContainText(/Encrypted backup prepared/u);
 
       await page.reload();
@@ -375,32 +340,66 @@ async function expectInsideViewport(page: Page, locator: Locator): Promise<void>
   expect(top!.y, "its top cannot be scrolled into view").toBeGreaterThanOrEqual(-1);
 }
 
+async function enrollLocalDeviceVault(page: Page): Promise<string> {
+  await page.getByRole("button", { name: "Create new" }).click();
+  const recoveryOutput = page.locator(".local-device-vault__ceremony output");
+  await expect(recoveryOutput).toHaveText(/^airship-wrk-v1\.[A-Za-z0-9_-]{43}$/u);
+  const recoveryKey = (await recoveryOutput.textContent())!;
+  expect(await credentialPersistenceAudit(page, recoveryKey)).toEqual({
+    localStorage: false,
+    sessionStorage: false,
+  });
+
+  // Saving the key is what unlocks the claim about having saved it: the
+  // acknowledgement is disabled until the key has been copied, downloaded
+  // or written down, because the whole point of a one-time recovery key is
+  // that the claim is true. "By hand" needs no clipboard permission.
+  await page.getByRole("button", { name: "I wrote it down by hand" }).click();
+  // Acknowledgement intentionally removes the checkbox and secret in the
+  // same event, so click rather than waiting for a post-click checked state.
+  await page.getByLabel(/I saved this recovery key outside Airship/u).click();
+  await expect(recoveryOutput).toHaveCount(0);
+  await expect(page.getByText("Recovery key hidden", { exact: true })).toBeVisible();
+  expect((await page.locator("body").textContent())?.includes(recoveryKey)).toBe(false);
+
+  const createVault = page.getByRole("button", { name: "Create encrypted Vault" });
+  await expect(createVault).toBeEnabled();
+  await createVault.click({ timeout: 10_000 });
+  await expectLocalDeviceReady(page);
+  return recoveryKey;
+}
+
+async function downloadEncryptedBackup(page: Page, marker: string, recoveryKey: string): Promise<Uint8Array> {
+  const downloadPromise = page.waitForEvent("download");
+  // Renamed with the recovery kit: the control says what the file is, and
+  // says it differently once one has been taken ("Download a fresh backup").
+  await page.getByRole("button", { name: /Download (encrypted backup|a fresh backup)/u }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/\.airship-vault$/u);
+  const backup = await downloadBytes(download);
+  expect(backup.byteLength).toBeGreaterThan(0);
+  const serializedBackup = new TextDecoder().decode(backup);
+  expect(serializedBackup.includes(marker)).toBe(false);
+  expect(serializedBackup.includes(recoveryKey)).toBe(false);
+  return backup;
+}
+
 async function createEncryptedSourceBackup(
   browser: Browser,
   marker: string,
 ): Promise<Readonly<{ backup: Uint8Array; recoveryKey: string }>> {
-  const context = await browser.newContext();
-  const page = await context.newPage();
+  const context = await browser.newContext({ acceptDownloads: true });
   try {
-    await page.goto("/e2e/fixtures/provider-fabric-harness.html");
-    return await page.evaluate(async ({ marker, partition }) => {
-      const [{ WorkspaceRecoveryMaterial }, { openLocalDeviceVault }] = await Promise.all([
-        import("/src/vault/recovery.ts"),
-        import("/src/vault/local-device.ts"),
-      ]);
-      const material = await WorkspaceRecoveryMaterial.generate();
-      const recoveryKey = material.displayValue;
-      const handle = await openLocalDeviceVault({
-        partition,
-        workspaceKey: material.workspaceKey,
-        disposition: "create-new",
-      });
-      await handle.runtime.workspace.write("/workspace/source-marker.txt", marker);
-      const backup = await handle.exportEncryptedBackup();
-      handle.close();
-      material.clear();
-      return { backup, recoveryKey };
-    }, { marker, partition: LOCAL_DEVICE_PARTITION });
+    await seedPreferences(context, "ephemeral");
+    const page = await context.newPage();
+    await openActualVault(page);
+    await selectVaultProvider(page, "Local Device");
+    const recoveryKey = await enrollLocalDeviceVault(page);
+    await navigatePrimary(page, "Chat");
+    await runLocalCommand(page, `/write source-marker.txt "${marker}"`);
+    await navigatePrimary(page, "Vault");
+    const backup = await downloadEncryptedBackup(page, marker, recoveryKey);
+    return { backup, recoveryKey };
   } finally {
     await context.close();
   }

@@ -1,8 +1,7 @@
 import { useEffect, useId, useRef } from "preact/hooks";
 import { contextActions } from "./context-actions";
 import {
-  CANONICAL_DESTINATIONS,
-  canonicalParentForView,
+  destinationLabel as currentDestinationLabel,
   MOBILE_MORE_ENTRIES,
   MOBILE_PRIMARY_CONTROLS,
   mobilePrimaryControlForView,
@@ -223,7 +222,7 @@ export function MobileNavigation({
               closeMore();
               return;
             }
-            if (event.key === "Tab" && dialog.current) trapFocus(event, dialog.current);
+            if (event.key === "Tab") trapFocus(event, dialog.current);
           }}
         >
           <div
@@ -318,21 +317,7 @@ export function completedTurnLabel(count: number): string | undefined {
   return `${count} completed turn${count === 1 ? "" : "s"}`;
 }
 
-/**
- * What the live route is called, in the words the rest of the product uses.
- *
- * Read out of `MOBILE_MORE_ENTRIES` first, so the band and the sheet entry it
- * highlights can never disagree about a route's name. `context` has no entry of
- * its own — it is Memory's index tab — so it falls back to the canonical
- * parent's label rather than inventing a name only this file knows.
- */
-export function currentDestinationLabel(view: NavigationView): string | undefined {
-  for (const entry of MOBILE_MORE_ENTRIES) {
-    if (entry.kind === "route" && entry.view === view) return entry.label;
-  }
-  const parent = canonicalParentForView(view);
-  return CANONICAL_DESTINATIONS.find((destination) => destination.id === parent)?.label;
-}
+export { currentDestinationLabel };
 
 /**
  * The description a current control needs, or nothing when its label is already

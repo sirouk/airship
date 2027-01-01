@@ -17,7 +17,7 @@ const routes: readonly Route[] = Object.freeze([
   { hash: "editor", label: "Editor", heading: /^Editor$/i },
   { hash: "terminal", label: "Terminal", heading: /^Terminal$/i },
   { hash: "memory", label: "Memory", heading: /^Memory$/i, primaryMobile: true },
-  { hash: "context", label: "Context", heading: /^Memory$/i, deepLinkOnly: true },
+  { hash: "context", label: "Memory · Index", heading: /^Memory · Index$/i, deepLinkOnly: true },
   { hash: "profiles", label: "Profiles", heading: /^Profiles$/i },
   { hash: "capabilities", label: "Capabilities", heading: /^Capabilities$/i },
   { hash: "skills", label: "Skills", heading: /^Skills$/i },
@@ -42,6 +42,66 @@ test("every stock route remains usable in page memory", async ({ page }, testInf
 
 test("every stock route remains usable after Local Device enrollment", async ({ page }, testInfo) => {
   await auditRoutes(page, testInfo, "local-device");
+});
+
+test("stock Memory index keeps its identity and a readable summary at double text", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("/#context");
+  const summary = page.locator(".context-index-status__toggle");
+  await expect(summary).toBeVisible();
+  await expect(page).toHaveTitle("Airship — Memory · Index");
+  await expect(page.getByRole("heading", { level: 1, name: "Memory · Index" })).toBeVisible();
+  await expect(page.locator(".topbar-destination")).toHaveText("Memory · Index");
+  await expect(page.locator("#memory-index")).toHaveAttribute("open", "");
+  await expect(page.locator("main")).toHaveJSProperty("scrollTop", 0);
+  await page.evaluate(() => {
+    const root = document.documentElement;
+    root.style.fontSize = parseFloat(getComputedStyle(root).fontSize) * 2 + "px";
+  });
+  await summary.focus();
+  await expect(summary).toBeInViewport();
+  const counts = summary.locator("span:not([aria-hidden])");
+  expect(await counts.evaluate(el => el.clientWidth / parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(6);
+  const metrics = page.locator(".context-metric");
+  await expect(metrics).toHaveCount(5);
+  expect(await metrics.locator("> *").evaluateAll(items => items.every(el => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
+  await expect(page.getByRole("status", { name: "Shared Memory query in the workspace index" })).toBeEmpty();
+  expect(await page.locator("main").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+test("stock More sheet keeps keyboard focus through both boundaries and returns it on Escape", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/#chat");
+  const more = page.getByRole("button", { name: "More", exact: true });
+  await more.press("Enter");
+  const sheet = page.getByRole("dialog", { name: "More" });
+  await expect(sheet).toBeFocused();
+  for (const [key, name] of [["Shift+Tab", /^Settings/], ["Tab", /^Close$/], ["Tab", /Command Center/], ["Shift+Tab", /^Close$/]] as const) {
+    await page.keyboard.press(key);
+    await expect(sheet.getByRole("button", { name })).toBeFocused();
+  }
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await expect(more).toBeFocused();
+});
+
+test("stock Preferences scrolls to wrapped controls and keeps Tab inside the dialog", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/#chat");
+  const more = page.getByRole("button", { name: "More", exact: true });
+  await more.press("Enter");
+  await page.getByRole("dialog", { name: "More" }).getByRole("button", { name: /^Settings/ }).press("Enter");
+  const preferences = page.getByRole("dialog", { name: "Preferences" });
+  await expect(preferences).toBeFocused();
+  for (const [key, name] of [["Shift+Tab", "Reset preferences"], ["Tab", "Done"], ["Tab", "Manage in Profiles"], ["Shift+Tab", "Done"]] as const) {
+    await page.keyboard.press(key);
+    const stop = preferences.getByRole("button", { name, exact: true });
+    await expect(stop).toBeFocused();
+    await expect(stop).toBeInViewport();
+  }
+  await page.keyboard.press("Escape");
+  await expect(preferences).toBeHidden();
+  await expect(more).toBeFocused();
 });
 
 async function auditRoutes(page: Page, testInfo: TestInfo, backend: "ephemeral" | "local-device" | "local-lab") {

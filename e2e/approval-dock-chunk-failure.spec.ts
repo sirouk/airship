@@ -1,4 +1,6 @@
 import { expect, test, type Route } from "@playwright/test";
+import { selectAskFirst } from "./support/approvals";
+import { waitForShellSettled } from "./support/settled";
 
 function isApprovalChunk(route: Route): boolean {
   const pathname = new URL(route.request().url()).pathname;
@@ -6,34 +8,39 @@ function isApprovalChunk(route: Route): boolean {
     || /\/assets\/approval-dock-[^/]+\.js$/u.test(pathname);
 }
 
-test("a missing approval chunk denies the effect without locking the shell", async ({ page }, testInfo) => {
+test.beforeEach(async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "one browser proves the deferred-asset failure contract");
 
+  // The release worker installs all chunks before boot. Evict just this
+  // asset in the disposable test context; the worker's next fetch then goes
+  // through context.route. In dev there is no worker, so page requests go
+  // through that same route directly.
+  await page.goto("/#chat");
+  await waitForShellSettled(page);
+  await page.evaluate(async () => {
+    if (!navigator.serviceWorker.controller) return;
+    for (const name of await caches.keys()) {
+      if (!name.startsWith("airship-shell-")) continue;
+      const cache = await caches.open(name);
+      for (const request of await cache.keys()) {
+        if (/\/assets\/approval-dock-[^/]+\.js$/u.test(new URL(request.url).pathname)) await cache.delete(request);
+      }
+    }
+  });
+  await page.goto("about:blank");
+});
+
+test("a missing approval chunk denies the effect without locking the shell", async ({ page }) => {
   const pageErrors: string[] = [];
   let blockedChunkRequests = 0;
   page.on("pageerror", (error) => pageErrors.push(error.message));
-  await page.route("**/*", async (route) => {
-    const pathname = new URL(route.request().url()).pathname;
-    if (
-      pathname === "/src/ui/approval-dock.tsx"
-      || /\/assets\/approval-dock-[^/]+\.js$/u.test(pathname)
-    ) {
+  await page.context().route("**/*", async (route) => {
+    if (isApprovalChunk(route)) {
       blockedChunkRequests += 1;
       await route.abort("failed");
       return;
     }
     await route.continue();
-  });
-  await page.addInitScript(() => {
-    localStorage.setItem("airship.display-preferences.v1", JSON.stringify({
-      mode: "dark",
-      typeScale: "default",
-      density: "comfortable",
-      corners: "subtle",
-      bodyFont: "system-sans",
-      vaultBackend: "ephemeral",
-      approvalMode: "ask-first",
-    }));
   });
 
   await page.goto("/#chat");
@@ -45,10 +52,13 @@ test("a missing approval chunk denies the effect without locking the shell", asy
   await expect(page.getByRole("main")).not.toHaveAttribute("inert", "");
 
   const path = `approvals/chunk-failure-${crypto.randomUUID()}.txt`;
+  await selectAskFirst(page);
   await composer.fill(`/write ${path} should-not-run`);
   await page.getByRole("button", { name: "Send message" }).click();
 
-  await expect(page.getByText(/Permission denied for local \/write/u).last()).toBeVisible();
+  // The gate blocked the write, but nobody pressed Deny. The transcript
+  // should match the withdrawal recorded when the dialog could not load.
+  await expect(page.locator(".message.assistant").last()).toContainText("the page withdrew this request");
   await expect(failure).toContainText("The pending capability request was denied");
   await expect(failure).toContainText("Its effect did not run");
   await expect(page.getByRole("dialog", { name: /Allow write_file once/u })).toHaveCount(0);
@@ -85,26 +95,14 @@ test("a missing approval chunk denies the effect without locking the shell", asy
   expect(pageErrors).toEqual([]);
 });
 
-test("a successful approval-control retry returns focus to the working surface", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop-chromium", "one browser proves recovery focus");
+test("a successful approval-control retry returns focus to the working surface", async ({ page }) => {
   let blocked = true;
-  await page.route("**/*", async (route) => {
+  await page.context().route("**/*", async (route) => {
     if (blocked && isApprovalChunk(route)) {
       await route.abort("failed");
       return;
     }
     await route.continue();
-  });
-  await page.addInitScript(() => {
-    localStorage.setItem("airship.display-preferences.v1", JSON.stringify({
-      mode: "dark",
-      typeScale: "default",
-      density: "comfortable",
-      corners: "subtle",
-      bodyFont: "system-sans",
-      vaultBackend: "ephemeral",
-      approvalMode: "ask-first",
-    }));
   });
 
   await page.goto("/#chat");
@@ -120,14 +118,13 @@ test("a successful approval-control retry returns focus to the working surface",
   await expect(page.getByRole("main")).not.toHaveAttribute("inert", "");
 });
 
-test("a request during approval retry keeps its safe denial above the stale failure", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop-chromium", "one browser proves retry-state precedence");
+test("a request during approval retry keeps its safe denial above the stale failure", async ({ page }) => {
   let chunkRequest = 0;
   let release!: () => void;
   let reached!: () => void;
   const barrier = new Promise<void>((resolve) => { release = resolve; });
   const held = new Promise<void>((resolve) => { reached = resolve; });
-  await page.route("**/*", async (route) => {
+  await page.context().route("**/*", async (route) => {
     if (!isApprovalChunk(route)) {
       await route.continue();
       return;
@@ -141,17 +138,6 @@ test("a request during approval retry keeps its safe denial above the stale fail
     await barrier;
     await route.continue();
   });
-  await page.addInitScript(() => {
-    localStorage.setItem("airship.display-preferences.v1", JSON.stringify({
-      mode: "dark",
-      typeScale: "default",
-      density: "comfortable",
-      corners: "subtle",
-      bodyFont: "system-sans",
-      vaultBackend: "ephemeral",
-      approvalMode: "ask-first",
-    }));
-  });
 
   await page.goto("/#chat");
   const failure = page.getByRole("alert").filter({ hasText: "Approval controls unavailable" });
@@ -160,6 +146,7 @@ test("a request during approval retry keeps its safe denial above the stale fail
 
   const path = `approvals/retry-wait-${crypto.randomUUID()}.txt`;
   const composer = page.getByRole("combobox", { name: "Message Airship" });
+  await selectAskFirst(page);
   await composer.fill(`/write ${path} should-not-run`);
   await page.getByRole("button", { name: "Send message" }).click();
   const waiting = page.getByRole("status").filter({ hasText: "Approval controls are loading" });
@@ -176,30 +163,19 @@ test("a request during approval retry keeps its safe denial above the stale fail
   await expect(page.getByRole("alert").filter({ hasText: "Approval controls unavailable" })).toHaveCount(0);
 });
 
-test("a request arriving before approval controls load is visible and safely deniable", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop-chromium", "one browser proves the delayed approval boundary");
+test("a request arriving before approval controls load is visible and safely deniable", async ({ page }) => {
   let release!: () => void;
   const barrier = new Promise<void>((resolve) => { release = resolve; });
-  await page.route("**/*", async (route) => {
+  await page.context().route("**/*", async (route) => {
     if (isApprovalChunk(route)) await barrier;
     await route.continue();
-  });
-  await page.addInitScript(() => {
-    localStorage.setItem("airship.display-preferences.v1", JSON.stringify({
-      mode: "dark",
-      typeScale: "default",
-      density: "comfortable",
-      corners: "subtle",
-      bodyFont: "system-sans",
-      vaultBackend: "ephemeral",
-      approvalMode: "ask-first",
-    }));
   });
 
   await page.goto("/#chat");
   const composer = page.getByRole("combobox", { name: "Message Airship" });
   await expect(composer).toBeVisible();
   const path = `approvals/delayed-${crypto.randomUUID()}.txt`;
+  await selectAskFirst(page);
   await composer.fill(`/write ${path} must-not-run`);
   await page.getByRole("button", { name: "Send message" }).click();
 

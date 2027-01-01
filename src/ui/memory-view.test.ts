@@ -859,9 +859,9 @@ describe("memory as a corpus a person can act on", () => {
   it("says which section a deep link landed on, instead of re-rendering the page you were on", () => {
     expect(source).toContain('eyebrow={initialTab === "index" ? "Memory index · revision-bound local materialization"');
     expect(source).toContain("Opened at the on-device index:");
-    // At `tool` density the eyebrow and description are the ⓘ panel's, so the
-    // arrival also states itself where the link actually lands.
-    expect(source).toContain('<p class="memory-index-arrival" role="status">Opened from the Memory index destination.');
+    expect(source).toContain('const route = initialTab === "index" ? "context" : "memory"');
+    expect(source).toContain('title={destinationLabel(route)}');
+    expect(source).toContain('{initialTab === "index" ? indexSection : null}');
     /*
      * And it states itself in words, not by moving the page or the keyboard.
      * The arrival used to focus the section's own summary with

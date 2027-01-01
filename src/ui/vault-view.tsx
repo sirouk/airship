@@ -475,7 +475,7 @@ export function VaultView({
               below states what the step costs and what it does not do. */}
           <strong>{locked ? `${localDevice ? "Local Device" : "Google Drive"} · locked` : localDevice
             ? localDeviceStatus ? "Local Device · encrypted and offline" : "Keep this browser’s work on this device"
-            : ephemeral ? last ? "Temporary workspace" : "Keep future work"
+            : ephemeral ? last ? "Temporary workspace" : "Keep this tab’s files and chats"
             : driveSetup ? "Keep your work in Google Drive"
             : adoptedDrive ? "Google Drive · encrypted"
             : runtimeAdopted ? "Encrypted object store · runtime adopted"

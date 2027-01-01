@@ -727,5 +727,25 @@ describe("production service worker", () => {
     expect(offline.headers.get("Cross-Origin-Embedder-Policy")).toBe("credentialless");
     expect(offline.headers.get("Cross-Origin-Resource-Policy")).toBe("same-origin");
     expect(offline.headers.get("Content-Security-Policy")).toBe(EXACT_DOCUMENT_CONTENT_SECURITY_POLICY);
+
+    const offlineVisit = (path, cache = "default") => {
+      let result;
+      listeners.get("fetch")({
+        request: { ...navigationRequest, cache, url: navigationRequest.url + path },
+        respondWith(promise) { result = promise; },
+      });
+      return result;
+    };
+    expect(await (await offlineVisit("index.html")).text()).toContain("<title>Airship</title>");
+    expect((await offlineVisit("", "no-store")).type).toBe("error");
+    for (const path of ["extension/", "extension/privacy.html", "other.html"]) {
+      const page = await offlineVisit(path);
+      expect(page.status).toBe(503);
+      expect(page.headers.get("Content-Security-Policy")).toBe(EXACT_DOCUMENT_CONTENT_SECURITY_POLICY);
+      expect(page.headers.get("Cache-Control")).toBe("no-store");
+      const html = await page.text();
+      expect(html).toContain('href="">Retry');
+      expect(html).not.toContain("<title>Airship</title>");
+    }
   });
 });

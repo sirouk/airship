@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../icons";
 import { densityAllows, usePresentationDensity } from "../density";
 import { MenuSelect } from "../menu-select";
+import { middleTruncate } from "../middle-truncate";
 import type { ContextAction } from "../context-actions";
 import { Popover } from "../popover";
 import { RENAME_START_HINT, renameEditorKeyHandler, renameStartKeyHandler } from "../rename-interaction";
@@ -305,6 +306,7 @@ export function SessionBar({
               value: conversation.id,
               actions: conversation.actions,
               label: conversation.title,
+              shortLabel: middleTruncate(conversation.title, 32),
               description: `${conversation.preview} · ${formatTime(conversation.updatedAt)}`,
             })),
             { value: SESSION_SWITCH_ALL, label: "All conversations", description: "Search, filter and inspect every conversation" },

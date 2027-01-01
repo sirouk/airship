@@ -95,6 +95,39 @@ function expectApprovalAnchored(actual: ComposerGeometry, expected: ComposerGeom
   expectNear(actual.composer.bottom, expected.composer.bottom, `${phase}: composer bottom`);
 }
 
+test("large text and Voice leave Send above navigation without scrolling", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "touch navigation");
+  await page.goto("/#chat");
+  await expect(page.locator(".transcript-intro")).toContainText("/help");
+  await page.setViewportSize({ width: 640, height: 320 });
+  await page.locator(".composer-approval-select .menu-select-trigger").tap();
+  await page.getByRole("option", { name: "Ask First", exact: true }).tap();
+  await expect(page.locator(".composer-approval-select")).toContainText("Ask First");
+  const input = page.getByRole("combobox", { name: "Message Airship" });
+  const draft = "Today John typed big yellow glyphs. ".repeat(13);
+  await input.fill(draft);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  for (const [width, height] of [[812, 375], [640, 320], [641, 320], [320, 650]]) {
+    await page.setViewportSize({ width, height });
+    await input.press("End");
+    await page.getByRole("button", { name: "Voice conversation" }).tap();
+    await expect(page.locator(".voice-panel")).toBeVisible();
+    await readComposerGeometry(page);
+    expect(await input.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return parseFloat(style.lineHeight) > parseFloat(style.fontSize);
+    })).toBe(true);
+    const send = page.getByRole("button", { name: "Send message" });
+    expect(await send.evaluate((node) => {
+      const b = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2))
+        && b.bottom <= document.querySelector(".mobile-nav")!.getBoundingClientRect().top;
+    }), `${width} × ${height} initial touch target`).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(input).toHaveValue(draft);
+  }
+});
+
 test("composer focus, hover, and one-line typing do not move approval controls", async ({ page }) => {
   await page.goto("/#chat");
   const textarea = page.getByRole("combobox", { name: "Message Airship" });

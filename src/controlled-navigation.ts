@@ -22,7 +22,7 @@ export async function establishControlledNavigationBoundary({
   serviceWorkerPath,
 }: ControlledNavigationOptions): Promise<boolean> {
   if (!("serviceWorker" in navigator)) {
-    return refuseUncontrolledNavigation("This browser cannot establish Airship's protected navigation boundary.");
+    return refuseUncontrolledNavigation();
   }
 
   const workers = navigator.serviceWorker;
@@ -51,7 +51,7 @@ export async function establishControlledNavigationBoundary({
     try {
       sessionStorage.setItem(marker, href);
     } catch {
-      return refuseUncontrolledNavigation("Airship cannot validate a protected reload in this storage mode.");
+      return refuseUncontrolledNavigation();
     }
     location.reload();
     return false;
@@ -107,11 +107,18 @@ export async function establishControlledNavigationBoundary({
   });
 }
 
-function refuseUncontrolledNavigation(
-  message = "Airship could not establish its protected navigation boundary.",
-): false {
-  const app = document.getElementById("app");
-  if (app) app.textContent = message;
+function refuseUncontrolledNavigation(): false {
+  const app = document.getElementById("app")!;
+  if (self === top) {
+    app.textContent = "Airship couldn’t start safely. Check your connection and allow service workers and site storage for this site.";
+    const retry = document.createElement("button");
+    retry.textContent = "Retry";
+    retry.onclick = () => location.reload();
+    app.append(retry);
+  } else {
+    // Even the retry action stays out of an uncontrolled embedding page.
+    app.textContent = "This browser cannot establish Airship's protected navigation boundary.";
+  }
   document.documentElement.dataset.airshipNavigation = "refused";
   return false;
 }

@@ -34,6 +34,53 @@ async function createSkill(page: Page): Promise<void> {
   await expect(card(page)).toBeVisible();
 }
 
+test("new and edited drafts survive cancelled tab, Back and editor changes", async ({ page }) => {
+  await page.goto("/#capabilities");
+  const tabs = page.getByRole("navigation", { name: "Agent configuration" });
+  await tabs.getByRole("button", { name: "Skills", exact: true }).click();
+  const editor = page.locator(".skill-editor");
+  const instruction = editor.getByLabel("Instruction");
+  const next = tabs.getByRole("button", { name: "Capabilities" });
+  const create = page.getByRole("button", { name: "New skill", exact: true });
+  const prompts: string[] = [];
+  let discard = false;
+  page.on("dialog", async (dialog) => {
+    prompts.push(dialog.message());
+    if (discard) await dialog.accept();
+    else await dialog.dismiss();
+  });
+  await create.click();
+  await instruction.fill("Keep this draft");
+  await next.press("Enter");
+  await expect(instruction).toHaveValue("Keep this draft");
+  await page.goBack();
+  await expect(page).toHaveURL(/#skills$/u);
+  await expect(instruction).toHaveValue("Keep this draft");
+  await editor.getByRole("button", { name: "Create skill" }).click();
+  await expect(editor.getByRole("alert")).toBeVisible();
+  await editor.getByRole("button", { name: "Cancel" }).click();
+  await expect(instruction).toHaveValue("Keep this draft");
+  await editor.getByLabel("Name").fill(SKILL_NAME);
+  await editor.getByLabel("Description").fill("Reusable notes.");
+  await editor.getByRole("button", { name: "Create skill" }).click();
+  await expect(editor).toBeHidden();
+  await card(page).getByRole("button", { name: "Edit" }).click();
+  await instruction.fill("Unsaved revision");
+  await create.click();
+  await expect(instruction).toHaveValue("Unsaved revision");
+  await next.click();
+  await expect(instruction).toHaveValue("Unsaved revision");
+  discard = true;
+  await next.click();
+  await expect(page).toHaveURL(/#capabilities$/u);
+  await page.goBack();
+  await card(page).getByRole("button", { name: "Edit" }).click();
+  await expect(instruction).toHaveValue("Keep this draft");
+  await next.click();
+  await expect(page).toHaveURL(/#capabilities$/u);
+  expect(prompts).toEqual(Array(6).fill("Discard unsaved skill edits?"));
+});
+
 test("a skill can be written, revised and removed at global scope", async ({ page }) => {
   await openSkills(page, "skill-authoring-global");
   await createSkill(page);

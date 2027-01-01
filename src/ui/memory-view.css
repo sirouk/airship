@@ -313,17 +313,6 @@
   line-height: 1.5;
 }
 
-/* The one line that tells a deep-linked reader why this looks like the page
-   they were on. Sized as a caption, coloured as a fact, not as a warning. */
-.memory-index-arrival {
-  margin: 0 0 var(--sp-2);
-  padding-left: var(--sp-2);
-  border-left: 2px solid var(--accent);
-  color: var(--ink-muted);
-  font-size: var(--fs-caption);
-  line-height: 1.55;
-}
-
 .memory-records__notice,
 .memory-records__empty,
 .memory-records__count {
@@ -1023,6 +1012,7 @@
 
 .memory-view .memory-metrics .metric {
   display: grid;
+  overflow-wrap: anywhere;
   gap: var(--sp-1);
   align-content: start;
   min-height: 0;
@@ -1292,6 +1282,10 @@
   overscroll-behavior: contain;
 }
 
+.memory-detail .panel-heading {
+  flex-wrap: wrap;
+}
+
 .memory-overview {
   display: grid;
   gap: var(--sp-2);
@@ -1383,24 +1377,24 @@
  * underneath. The sentence is the part that carries a fact and the part the
  * live region announces; the query it is bound to is now named inside it.
  *
- * The full generation digest is inside this sentence, so a screen reader hears
- * every character. The visible row ellipsises it and the canonical, copyable
- * copy is the Index lineage panel below — which is what stops the same digest
- * being printed three times on one screen.
+ * Keep the status region mounted before its first announcement, without
+ * reserving space for an idle message.
  */
+.memory-view .context-shared-status:empty {
+  position: absolute;
+  border: 0;
+}
+
 .memory-view .context-shared-status {
   display: block;
   min-width: 0;
-  min-height: 24px;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   margin: 0;
   padding: 0 var(--sp-2);
   border-left: 2px solid var(--signal);
   color: var(--ink-muted);
   font-size: var(--fs-caption);
   line-height: 1.45;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .memory-view .context-shared-status > b {

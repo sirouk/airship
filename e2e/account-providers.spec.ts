@@ -43,6 +43,10 @@ test("the retired Account address resolves away and Setup exposes Providers inst
   await expect(main.getByRole("tablist")).toHaveCount(0);
   await expect(main.getByRole("heading", { name: "Cloud providers", level: 3 })).toBeVisible();
   await expect(main.getByText("Configure cloud API keys", { exact: true })).toBeVisible();
+  await main.getByRole("button", { name: /Local servers/u }).click();
+  await expect(main.getByRole("region", { name: "Local model servers" })).toBeFocused();
+  await expect(main.getByRole("heading", { name: "Local model servers" })).toBeInViewport();
+  await expect(page).toHaveURL(/#connection$/u);
 });
 
 test("OpenAI discovery creates a current Providers connection without an account tab", async ({ page }) => {

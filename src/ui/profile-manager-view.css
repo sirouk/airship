@@ -27,6 +27,21 @@
   font-size: var(--fs-caption);
 }
 
+/* Keep the two identities in sight without letting a long name occupy the form. */
+.profile-editor .panel-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+}
+.profile-editor .panel-heading [title] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile-editor :focus { scroll-margin-top: 5em; }
+
 .profile-card-list {
   display: grid;
   gap: var(--sp-1);

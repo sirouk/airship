@@ -509,7 +509,7 @@ function ProfileScopedWorkspaceView({
   const [context, setContext] = useState<Readonly<{ path: string; x: number; y: number }>>();
   const [dialog, setDialog] = useState<Dialog>();
   const [dialogValue, setDialogValue] = useState("");
-  const [notice, setNotice] = useState<WorkbenchNotice>();
+  const [notice, setNotice] = useState<WorkbenchNotice & { arrival?: boolean }>();
   const [busy, setBusy] = useState(false);
   const [repositories, setRepositories] = useState<readonly GitRepositorySnapshot[]>([]);
   const [repositoryId, setRepositoryId] = useState(restoredTabs.repositoryId ?? "");
@@ -890,6 +890,7 @@ function ProfileScopedWorkspaceView({
   const treeSelectedPath = activeDocument?.kind === "file" ? activeDocument.path : revealedPath;
   const buffer = activeDocument?.kind === "file" ? buffers[activeDocument.path] : undefined;
   useLayoutEffect(() => setFindMode(undefined), [activeId]);
+  useLayoutEffect(() => setNotice(n => n?.arrival ? undefined : n), [activeId, mode, mobilePane, dialog]);
   const diffBuffer = activeDocument?.kind === "diff" ? diffs[activeId] : undefined;
   const dirty = Boolean(buffer && buffer.draft !== buffer.content);
   const missingDraft = dirty && !files.some(file => file.path === buffer?.path);
@@ -918,14 +919,14 @@ function ProfileScopedWorkspaceView({
       ? resolveEditorLocation(pendingLocation, editor.value, !dirty && buffer.revision === pendingLocation.revision)
       : undefined;
     if (!position || !editor || !layer) {
-      setNotice(workbenchNotice("error", "This Memory passage is no longer unique or available in the open buffer. No line was selected. Search again to refresh."));
+      setNotice(workbenchNotice("error", "No unique match in the open file. No line selected. Search Memory again."));
       return;
     }
     editor.focus({ preventScroll: true });
     revealEditorRange(editor, layer, position.start, position.end);
     syncCodeScroll(editor);
-    setNotice(workbenchNotice("done", "Memory · " + buffer.path.replace("/workspace/", "") + ":" + position.line
-      + (dirty ? " · Unsaved edits preserved" : buffer.revision !== pendingLocation.revision ? " · Located in newer revision" : "")));
+    setNotice({ kind: "done", arrival: true, message: "Memory · " + buffer.path.replace("/workspace/", "") + ":" + position.line
+      + (dirty ? " · Unsaved edits preserved" : buffer.revision !== pendingLocation.revision ? " · Located in newer revision" : "") });
   }, [pendingLocation, buffer, dirty]);
   const gutterLines = buffer && !buffer.binary ? workspaceGutterLines(buffer.draft) : undefined;
   /**

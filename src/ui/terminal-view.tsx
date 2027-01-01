@@ -642,14 +642,14 @@ function ProfileScopedTerminalView({ workspace, git, reviewGit, onWorkspaceChang
         density="tool"
         title="Terminal"
         eyebrow="Workspace · browser process room"
-        description="Interactive page-local processes with profile-scoped, workspace-backed tab metadata, bounded transcripts, input history, and lineage."
+        description="Processes run in this page. Each profile’s workspace tracks tabs, recent output, input history and lineage."
         headingId="terminal-title"
         notes={<>
           {/* Checked against `manager.ts`, which spawns `jsh`, and against
               `execution-tools.ts`, where airship-sh is the agent's shell
               runtime. Neither claim is inferred from the other. */}
-          <p>Each tab tries to start an interactive <code>jsh</code> PTY in WebContainer. While Node starts or if it is unavailable, use airship-sh for workspace commands and Browser Git. Neither shell is host Bash.</p>
-          <p>{profileId ? `Owned by profile ${profileName ?? profileId}.` : "This app integration has not supplied a profile ID, so these are legacy unscoped tabs."} {threadId ? `Attached to conversation thread ${threadId}.` : "No conversation thread is attached to this route."}</p>
+          <p>Each tab tries WebContainer’s <code>jsh</code>. While Node starts or is unavailable, use airship-sh for workspace commands and Browser Git. Neither is host Bash.</p>
+          <p>{profileId ? `Profile: ${profileName ?? profileId}.` : "Legacy tabs without a profile."} {threadId ? `Conversation: ${threadId}.` : "No conversation attached."}</p>
         </>}
         actions={<div class="terminal-route__actions">
           {/* Enabled by the fact the manager actually holds — a mounted host
@@ -1044,13 +1044,13 @@ function TerminalPanel({ manager, session: initial, onNotice, durability, profil
         {session.status === "running" && !localShell ? <button key="interrupt" type="button" onClick={interrupt} aria-label="Interrupt process">⌃C <span>Interrupt</span></button>
           : (session.status === "idle" || session.status === "starting") && !stayLocal ? <button key="shell" type="button" onClick={() => setStayLocal(true)}>Use sh</button>
           : <span key="status" class="terminal-panel__starting" aria-live="polite">Node · {statusLabel(session)}</span>}
-        <button type="button" onClick={onNewHere} aria-label="New terminal at current directory" title={`New terminal at ${terminalShellPath(session.cwd)}`}><span aria-hidden="true">＋</span> <span>New here</span></button>
         {/* The word is in a span like every other control's, because the phone
             rule that sheds labels is written against `button span` — bare text
             survived it, so "Restart" alone stayed ~100px wide on a 390px bar
             and pushed the directory chip's two spellings off the row. */}
         <button type="button" onClick={restart} disabled={session.status === "starting"} aria-label={localShell ? "Restart Node" : "Restart"}><Icon name="branch" size={14} /> <span>{localShell ? "Restart Node" : "Restart"}</span></button>
-        <button type="button" onClick={close} aria-label="Close terminal tab">× <span>Close</span></button>
+        <button class="terminal-panel__new" type="button" onClick={onNewHere} aria-label="New terminal at current directory" title={`New terminal at ${terminalShellPath(session.cwd)}`}><span aria-hidden="true">＋</span> <span>New here</span></button>
+        <button class="terminal-panel__close" type="button" onClick={close} aria-label="Close terminal tab">× <span>Close</span></button>
       </div>
     </div>
 
@@ -1091,7 +1091,7 @@ function TerminalPanel({ manager, session: initial, onNotice, durability, profil
         <details>
           <summary>Input history · {session.history.length}</summary>
           <div class="terminal-panel__popover terminal-panel__history">
-            <p>Lines captured when submitted to the PTY. Shell-side editing and completion may differ; resulting bytes remain in the bounded transcript.</p>
+            <p>Submitted lines may differ after shell edits or completion. Check recent output in the transcript.</p>
             {session.history.length ? <ol>{session.history.slice().reverse().map((command, index) => <li key={`${index}-${command}`}><code>{command}</code><button type="button" disabled={session.status !== "running"} onClick={() => pasteInput(command)} aria-label={`Paste input: ${command}`}>Paste</button></li>)}</ol> : <p>No submitted input recorded for this session.</p>}
           </div>
         </details>

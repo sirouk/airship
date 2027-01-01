@@ -16,6 +16,16 @@ async function respondToDiscardPrompt(
   await Promise.all([prompt, action()]);
 }
 
+test("the scrolled profile editor identifies both edited and active agents", async ({ page }) => {
+  await page.goto("/#profiles");
+  await page.locator(".profile-card").filter({ hasText: "Trace" }).click();
+  const heading = page.locator(".profile-editor .panel-heading");
+  await expect(heading).toContainText("Editing Trace");
+  await expect(heading).toContainText("Active: Echo");
+  await page.getByRole("button", { name: "Switch to this profile" }).scrollIntoViewIfNeeded();
+  await expect(heading).toBeInViewport({ ratio: 0.95 });
+});
+
 test("sidebar, profile scope, and command palette navigation protect unsaved profile edits", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "desktop navigation surfaces");
   await page.goto("/#profiles");

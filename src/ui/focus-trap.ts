@@ -27,8 +27,8 @@ export const FOCUSABLE_LIMIT = 256;
 export type FocusTrapTarget = "first" | "last" | "container";
 
 /**
- * Decides where a Tab press must be redirected, or `undefined` to let the
- * browser move focus naturally. Kept free of the DOM so the wrap boundaries are
+ * Decides where a Tab press must wrap, or `undefined` for an adjacent stop.
+ * Kept free of the DOM so the wrap boundaries are
  * directly testable.
  *
  * `activeIndex` is the position of the focused element inside the container's
@@ -78,6 +78,8 @@ export function focusableWithin(container: HTMLElement): readonly HTMLElement[] 
   const found: HTMLElement[] = [];
   for (const candidate of container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)) {
     if (found.length >= FOCUSABLE_LIMIT) break;
+    if (candidate.tabIndex < 0 || candidate.matches(":disabled") || candidate.closest("[inert]")
+      || !candidate.getClientRects().length || getComputedStyle(candidate).visibility !== "visible") continue;
     const collapsed = candidate.closest("details:not([open])");
     if (!focusStopIncluded({
       hidden: candidate.hasAttribute("hidden"),
@@ -85,6 +87,15 @@ export function focusableWithin(container: HTMLElement): readonly HTMLElement[] 
       insideCollapsedDetails: collapsed !== null,
       ownSummaryOfCollapsedDetails: candidate.tagName === "SUMMARY" && collapsed === candidate.parentElement,
     })) continue;
+    // A named group is one Tab stop. Arrow keys still belong to the radios.
+    if (candidate instanceof HTMLInputElement && candidate.type === "radio" && candidate.name) {
+      const peer = found.findIndex(stop => stop instanceof HTMLInputElement && stop.type === "radio"
+        && stop.name === candidate.name && stop.form === candidate.form);
+      if (peer >= 0) {
+        if (!candidate.checked) continue;
+        found.splice(peer, 1);
+      }
+    }
     found.push(candidate);
   }
   return found;
@@ -92,17 +103,20 @@ export function focusableWithin(container: HTMLElement): readonly HTMLElement[] 
 
 /** Contains Tab within `container`; a null container leaves the event alone. */
 export function trapFocus(event: KeyboardEvent, container: HTMLElement | null): void {
-  if (!container) return;
+  if (!container || event.defaultPrevented) return;
   const focusable = focusableWithin(container);
   const active = document.activeElement;
+  const index = active instanceof HTMLElement ? focusable.indexOf(active) : -1;
   const target = focusTrapTarget({
     focusableCount: focusable.length,
-    activeIndex: active instanceof HTMLElement ? focusable.indexOf(active) : -1,
+    activeIndex: index,
     insideContainer: active instanceof Node && container.contains(active),
     shiftKey: event.shiftKey,
   });
-  if (!target) return;
+  // WebKit can skip buttons and leave a modal before reaching its last stop.
+  // Walk the same list in both directions and let focus scroll into view.
   event.preventDefault();
-  const destination = target === "container" ? container : target === "first" ? focusable[0] : focusable.at(-1);
-  destination?.focus({ preventScroll: true });
+  const destination = target === "container" ? container : target === "first" ? focusable[0]
+    : target === "last" ? focusable.at(-1) : focusable[index + (event.shiftKey ? -1 : 1)];
+  destination?.focus();
 }

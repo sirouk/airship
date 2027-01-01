@@ -4,7 +4,7 @@ import { expect, test, type Response } from "@playwright/test";
 // disagreed would fail as a boundary regression.
 import { ORIGIN, PUBLIC_BASE_PATH } from "../playwright.static-host.config";
 const LOAD_COUNTER = "airship.static-host-document-loads.v1";
-const EXACT_DOCUMENT_CONTENT_SECURITY_POLICY = "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src https://stackblitz.com https://accounts.google.com; object-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; img-src 'self' data: blob:; connect-src 'self' https: http://localhost:11434 http://127.0.0.1:11434 http://localhost:11435 http://127.0.0.1:11435 http://localhost:11436 http://127.0.0.1:11436 http://localhost:1234 http://127.0.0.1:1234 http://localhost:1235 http://127.0.0.1:1235 http://localhost:1236 http://127.0.0.1:1236; worker-src 'self' blob:; manifest-src 'self'; font-src 'self'; trusted-types default airship-static airship-worker airship-prime-kernel-worker airship-prime-kernel-worker-asset airship-semantic-worker airship-wasi-preview1-worker airship-opfs-worker airship-google-identity; require-trusted-types-for 'script'";
+const EXACT_DOCUMENT_CONTENT_SECURITY_POLICY = "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src https://stackblitz.com https://accounts.google.com; object-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; img-src 'self' data: blob:; connect-src 'self' https: http://localhost:11434 http://127.0.0.1:11434 http://localhost:11435 http://127.0.0.1:11435 http://localhost:11436 http://127.0.0.1:11436 http://localhost:1234 http://127.0.0.1:1234 http://localhost:1235 http://127.0.0.1:1235 http://localhost:1236 http://127.0.0.1:1236 http://127.0.0.1:8317; worker-src 'self' blob:; manifest-src 'self'; font-src 'self'; trusted-types default airship-static airship-worker airship-prime-kernel-worker airship-prime-kernel-worker-asset airship-semantic-worker airship-wasi-preview1-worker airship-opfs-worker airship-google-identity; require-trusted-types-for 'script'";
 
 type DocumentEvidence = Readonly<{
   fromServiceWorker: boolean;
@@ -20,6 +20,52 @@ function expectVersionedServiceWorker(rawUrl: string | undefined): void {
   expect([...workerUrl.searchParams.keys()]).toEqual(["revision"]);
   expect(workerUrl.searchParams.get("revision")).toMatch(/^index-[A-Za-z0-9_-]+\.js$/u);
 }
+
+test("blocked top-level boot explains the boundary and retries without starting the app", async ({ browser }) => {
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  try {
+    const page = await context.newPage();
+    await page.goto(ORIGIN + PUBLIC_BASE_PATH);
+    const retry = page.getByRole("button", { name: "Retry" });
+    await expect(page.locator("#app")).toContainText("allow service workers and site storage");
+    await expect(page.locator(".app-shell")).toHaveCount(0);
+    await expect(retry).toHaveCSS("min-height", "44px");
+    await Promise.all([page.waitForEvent("domcontentloaded"), retry.click()]);
+    await expect(retry).toBeVisible();
+    await expect(page.locator(".app-shell")).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
+test("Companion retries the requested document after an offline navigation", async ({ page, context }) => {
+  await page.setViewportSize({ width: 320, height: 650 });
+  await page.goto(PUBLIC_BASE_PATH);
+  await expect(page.locator(".topbar-destination")).toBeVisible();
+
+  for (const doc of ["index", "privacy"]) {
+    const url = `${ORIGIN}${PUBLIC_BASE_PATH}extension/${doc}.html`;
+    await page.goto(url);
+    const targets = page.locator(".local-actions a");
+    await expect(targets.first()).toBeVisible();
+    for (const target of await targets.all()) {
+      expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+    await context.setOffline(true);
+    const unavailable = await page.goto(url);
+    expect(unavailable?.status()).toBe(503);
+    expect(unavailable?.fromServiceWorker()).toBe(true);
+    await expect(page.getByRole("heading", { name: "Page unavailable" })).toBeVisible();
+    await context.setOffline(false);
+    const [restored] = await Promise.all([
+      page.waitForResponse(r => r.url() === url && r.request().isNavigationRequest()),
+      page.getByRole("link", { name: "Retry" }).click(),
+    ]);
+    expect(restored.status()).toBe(200);
+    await expect(targets.first()).toBeVisible();
+    await expect(page).toHaveURL(url);
+  }
+});
 
 test("a headerless static host becomes isolated once, then boots the browser terminal", async ({ page }) => {
   test.setTimeout(120_000);

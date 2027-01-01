@@ -81,7 +81,7 @@ const CLOUD_PROVIDER_IDS = Object.freeze([
   "phala",
 ] as const);
 
-const PHALA_SCOPE = "Airship checks the Intel TDX gateway release, not the upstream model, GPU or NVLink.";
+const PHALA_SCOPE = "Chat is encrypted to the gateway. Airship checks the Intel TDX gateway release, not the upstream model, GPU or NVLink.";
 const PHALA_SOURCE = {
   hardware_proven: "Hardware evidence",
   verifier_derived: "Verifier assessment",
@@ -160,6 +160,7 @@ export function ProviderConnectionsView({
   const [error, setError] = useState<ProviderOperationError>();
   const abort = useRef<AbortController>();
   const planConfirmation = useRef<HTMLDialogElement>(null);
+  const localServers = useRef<HTMLElement>(null);
   const planSupported = supportsChatGPTPlan(location.origin, import.meta.env.BASE_URL);
   const [chutesLogin, setChutesLogin] = useState(false);
   const [preset, setPreset] = useState(reconnectIntent?.providerId);
@@ -306,8 +307,8 @@ export function ProviderConnectionsView({
         >
           <span aria-hidden="true" />
           <p>{exactReconnectHeld
-            ? "The exact pinned connection is still held in this page. Only that route can continue the requested conversation."
-            : "Exact connection no longer held. A replacement provider credential or generation cannot continue the requested conversation, so it remains unchanged."}</p>
+            ? "Only the original connection can resume this chat. It’s still here."
+            : "Exact connection no longer held. A new key or connection can’t resume this chat. Nothing changed."}</p>
           {busyConnection
             ? <span class="provider-fabric__return-pending" aria-disabled="true">Connection change in progress</span>
             : <button class="provider-fabric__return-abandon" type="button" onClick={onAbandonReconnect}>Abandon return request</button>}
@@ -379,6 +380,10 @@ export function ProviderConnectionsView({
         <section aria-labelledby="cloud-provider-setup-title">
           <div class="provider-fabric__subheading">
             <h3 id="cloud-provider-setup-title">Cloud providers</h3>
+            <button type="button" onClick={() => {
+              localServers.current?.focus();
+              localServers.current?.scrollIntoView({ block: "start" });
+            }}>Local servers ↓</button>
           </div>
           {planSupported ? (
             <article class="provider-setup-card provider-plan-card">
@@ -515,7 +520,7 @@ export function ProviderConnectionsView({
           </details>
         </section>
 
-        <section aria-labelledby="local-provider-setup-title">
+        <section aria-labelledby="local-provider-setup-title" ref={localServers} tabIndex={-1}>
           <div class="provider-fabric__subheading">
             <h3 id="local-provider-setup-title">Local model servers</h3>
             <small>No remote account</small>
@@ -976,7 +981,7 @@ function OpenAiCompatibleProviderCard({
       }}
     >
       <header><Icon name="model" size={18} /><div><h4 id={titleId}>OpenAI-compatible endpoint</h4><span>Custom HTTPS provider · page memory</span></div></header>
-      <p>Connect any browser-reachable OpenAI-compatible chat-completions API. The endpoint must expose a model catalog and allow this Airship origin through CORS.</p>
+      <p>Use an OpenAI-compatible chat API with a model catalog and CORS access for this site.</p>
       <p class="provider-custom-lifetime">Endpoint settings and credentials last for this page only. Saved conversations retain the provider ID, model, and old connection generation, but never the URL or key. Re-enter the same settings after a reload to create a new connection.</p>
       <div class="provider-custom-fields">
         <label class="provider-key-field" for={nameId}>
@@ -1195,7 +1200,7 @@ function CloudProviderCard({
       {gateway ? (
         <p>Use a gateway key for <strong>{new URL(provider.baseUrl).host}</strong>, never a provider key, sign-in token or admin secret. This does not sign you in to any provider.</p>
       ) : provider.contentEncryption === "chutes-e2ee-v1" ? (
-        <p>Encrypted only. Requires an Intel TDX quote bound to the encryption key and signed GPU reports.</p>
+        <p>Chat is encrypted to the server. Airship checks that Intel TDX evidence matches the key and verifies signed GPU reports, not model weights.</p>
       ) : provider.contentEncryption === "venice-e2ee-v1" ? (
         <p>Encrypted text only. Venice sees metadata. No tools or images.</p>
       ) : provider.contentEncryption === "phala-ohttp-v3" ? (

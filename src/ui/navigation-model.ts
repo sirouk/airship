@@ -364,7 +364,7 @@ export function canonicalParentForView(view: NavigationView): CanonicalDestinati
  * enumerate, rather than left for its route file to invent.
  */
 const UNFILED_VIEW_LABELS: Readonly<Partial<Record<NavigationView, string>>> = Object.freeze({
-  context: "Context",
+  context: "Memory · Index",
 });
 
 /**

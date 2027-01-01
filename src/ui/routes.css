@@ -170,6 +170,24 @@
   font: var(--fs-micro) ui-monospace, monospace;
 }
 
+[data-airship-navigation="refused"] #app {
+  max-width: 34rem;
+  margin: auto;
+  padding: 2rem 1rem;
+  overflow: auto;
+  line-height: 1.5;
+}
+
+[data-airship-navigation="refused"] button {
+  display: block;
+  margin-top: 1rem;
+  min-height: var(--touch-target);
+  padding-inline: 1rem;
+  border-radius: var(--radius-control);
+  color: var(--ground);
+  background: var(--ink);
+}
+
 .small-button {
   display: inline-flex;
   gap: 5px;
@@ -2286,13 +2304,13 @@
   .composer { padding-block: 0; }
 
   /* `--fs-field` is the iOS zoom guard: anything smaller and focusing the
-     composer zooms the whole page. The 24px leading is shared with desktop so
-     the resting box is one line at both; the padding sheds the two blocks a
-     resting single line cannot tell apart. */
+     composer zooms the whole page. Let larger text raise both leading and
+     the resting height, leaving a full line even in a collapsed composer. */
   .composer textarea {
     padding: var(--sp-2) 13px 7px;
     font-size: var(--fs-field);
-    line-height: 24px;
+    line-height: max(24px, 1.3em);
+    min-height: max(44px, 1lh + 15px);
   }
 
   .slash-command-menu button {
@@ -2384,6 +2402,12 @@
     width: min(400px, 100%);
     max-width: none;
     max-height: min(420px, 60dvh);
+    /* Above the footer in landscape; above the whole composer would put
+       Ask First under the top bar even with a one-line input. */
+    @media (max-height: 500px) {
+      bottom: calc(var(--touch-target) + var(--sp-2));
+      max-height: calc(100dvh - 180px);
+    }
   }
 
   /*
@@ -2999,11 +3023,8 @@
   }
 
   /*
-   * With a word inside it the trigger is content-sized, and the square floor
-   * would only pad it wider. The touch promise is unchanged: `min-height`
-   * stays, and the pair measures ~64px across — comfortably past the 44px floor
-   * `pointer: coarse` asks for — because the word alone is broader than the
-   * glyph it stands beside.
+   * The word and glyph measure ~64px together. Keep the shared minimum width:
+   * compact headers such as Profiles show only the glyph.
    *
    * Every pixel here is taken from the heading beside it, which is the reason
    * the gap is 4px and there is no inline padding at all. Measured at
@@ -3018,7 +3039,6 @@
    */
   .route-header__about .route-header__about-trigger {
     gap: var(--sp-1);
-    min-width: 0;
     padding-inline: 0;
   }
 }

@@ -57,6 +57,7 @@
 .capability-device-card.failed { border-color: color-mix(in srgb, var(--danger) 30%, var(--line)); }
 .capability-device-card > header { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .45rem; }
 .capability-device-card .status-mark { max-width: 100%; padding-block: .2rem; }
+.capability-device-card .status-mark[data-state="none"] { color: var(--ink-muted); }
 .capability-device-card .status-mark__label { white-space: normal; line-height: 1.3; overflow-wrap: anywhere; }
 .capability-device-card h3 { margin: 0; font: var(--fw-title) var(--fs-body)/1.2 var(--font-body); }
 .capability-device-card header small { display: block; margin-top: .12rem; color: var(--ink-faint); font-size: var(--fs-micro); }
@@ -105,7 +106,7 @@
    card control it shares a recipe with rather than stretched across the row. */
 .capability-policy-row details li .capability-probe-action { flex: 0 0 auto; margin-top: .3rem; }
 .capability-policy-row details p { margin: .55rem 0 0; color: var(--ink-faint); font-size: var(--fs-micro); line-height: 1.45; }
-.capability-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--density-gap); }
+.capability-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--density-gap); margin-bottom: var(--density-gap); }
 .capability-runtime { display: grid; align-content: start; gap: .7rem; min-width: 0; padding: var(--density-panel-pad); border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface); }
 .capability-runtime.ready { border-color: color-mix(in srgb, var(--v-verified) 30%, var(--line)); }
 .capability-runtime.failed { border-color: color-mix(in srgb, var(--danger) 34%, var(--line)); }
@@ -125,7 +126,7 @@
    runtime, with its remedy on its own line: it is a paragraph, not a chip. */
 .capability-runtime__boundary { margin: 0; color: var(--ink-muted); font-size: var(--fs-caption); line-height: 1.45; }
 .capability-runtime__boundary span { display: block; margin-top: .2rem; color: var(--ink-faint); }
-.capability-extension { display: flex; gap: 1rem; align-items: center; justify-content: space-between; margin-top: var(--density-gap); padding: var(--density-panel-pad); }
+.capability-extension { display: flex; gap: 1rem; align-items: center; justify-content: space-between; margin-block: var(--density-gap); padding: var(--density-panel-pad); }
 .capability-extension h2 { margin: .2rem 0; font-family: var(--font-display); }
 .capability-extension p { margin: 0; color: var(--ink-muted); }
 .capability-extension > div:last-child { display: flex; flex-wrap: wrap; gap: .5rem; }

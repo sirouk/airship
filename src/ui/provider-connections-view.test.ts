@@ -401,7 +401,7 @@ describe("provider connection component contract", () => {
   });
 
   it("never invokes a local model as part of catalog discovery", () => {
-    const localSetup = source.slice(source.indexOf("<section aria-labelledby=\"local-provider-setup-title\">"));
+    const localSetup = source.slice(source.indexOf("<section aria-labelledby=\"local-provider-setup-title\""));
     expect(localSetup).not.toContain("browserInferenceFabric.activate(");
     expect(localSetup).toContain("browserInferenceFabric.connectLocal");
   });

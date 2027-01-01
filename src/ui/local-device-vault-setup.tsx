@@ -772,6 +772,7 @@ export function LocalDeviceVaultSetup({
           {!passkey?.linked && ceremony === "idle" ? <div class="local-device-vault__choice">
             <div>
               <strong>First time here?</strong>
+              <span>A new Vault copies saved workspace files and chat history from this tab. Choose “Fork to continue” in All conversations to resume an earlier chat.</span>
               <span>Save your key and confirm. After setup, choose “Download encrypted backup” here. Cancelling changes nothing.</span>
             </div>
             <button type="button" class={returning ? "local-device-vault__secondary" : "primary"} data-vault-create onClick={() => void beginEnrollment()} disabled={busy || replacementBusy}>

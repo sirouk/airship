@@ -163,12 +163,14 @@ export function EditorView(props: EditorViewProps) {
       route tabs, the mono eyebrow, a 47px serif H1, a two-line paragraph and a
       floating durability pill. Nothing is deleted — the eyebrow and the
       sentence are the ⓘ panel, verbatim, and the pill is the chip beside it.
+      The topbar already names this route; keep the h1 for the panel and AT.
     */}
     <RouteHeader
       class="editor-route__header"
       routeId={identity.routeId}
       density="tool"
       title={identity.title}
+      titleVisible={false}
       eyebrow={identity.eyebrow}
       description={identity.description}
       headingId="workbench-route-title"

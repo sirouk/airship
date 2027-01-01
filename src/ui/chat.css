@@ -657,11 +657,8 @@
   margin-top: var(--sp-3);
 }
 
-.launch-tools button {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  padding: 0 var(--sp-3);
+.launch-tools :where(button) {
+  padding: 0 var(--sp-2);
   min-height: var(--touch-target);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-control);
@@ -671,8 +668,7 @@
   cursor: pointer;
 }
 
-.launch-tools button:not(.primary) svg { color: var(--accent-bright); }
-.launch-tools button:not(.primary):hover { border-color: var(--accent); background: var(--surface-raised); }
+.launch-tools button:enabled:not(.primary):hover { border-color: var(--accent); background: var(--surface-raised); }
 .launch-tools button.primary {
   background: var(--accent-bright);
   border-color: var(--accent-bright);
@@ -1874,6 +1870,9 @@ button.runtime-posture {
 .composer textarea {
   display: block;
   width: 100%;
+  /* The fit pass reads the CSS cap immediately after clearing its inline
+     maximum. Even reduced-motion transitions can return the old frame. */
+  transition-property: none;
   min-height: 44px;
   max-height: 180px;
   padding: 10px var(--sp-4) var(--sp-2);
@@ -1977,7 +1976,7 @@ button.runtime-posture {
   gap: var(--sp-2);
   /* Leave the chat header, draft, composer tools and bottom navigation
      reachable on short landscape phones. Long disclosures scroll here. */
-  max-height: clamp(60px, 100dvh - 246px, 320px);
+  max-height: clamp(52px, 100dvh - 270px, 320px);
   overflow: auto;
   padding: var(--sp-3);
   border-bottom: 1px solid var(--line);
@@ -2033,12 +2032,23 @@ button.runtime-posture {
       align-self: center;
       max-width: 33vw;
     }
+    .launch-tools:has(:nth-child(3)) { grid-template-columns: auto auto; }
+    .launch-tools .primary { grid-column: 1 / -1; }
     .transcript-intro__unsaved { justify-content: flex-start; }
   }
   @media (max-width: 640px), (max-height: 355px) {
     .launch-tools { order: -1; }
   }
   .voice-panel { padding: var(--sp-1); }
+}
+
+/* Spend the short screen on Voice and the action row. The input still scrolls. */
+@media (max-height: 500px) {
+  .composer:has(.voice-panel) textarea { max-height: calc(1lh + 15px); }
+  .voice-panel:has(> [role=status]) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
 }
 
 .composer-tools {

@@ -17,6 +17,7 @@ import { ReceiptTraceDetails, receiptOriginLabel } from "./chat/run-details";
 import { Icon } from "./icons";
 import { MenuSelect } from "./menu-select";
 import { contextActions, type ContextAction } from "./context-actions";
+import { Fragment } from "preact";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import "./sessions-view.css";
 import { DurabilityIndicator, durabilityLabel, durabilityStatusMark, type DurabilityState } from "./durability-indicator";
@@ -624,30 +625,23 @@ export function SessionsView({
     setSort("updated-desc");
   }
 
-  async function setSessionFavorite(sessionId: string, title: string, next: boolean) {
+  async function updateFavorite(sessionId: string, title: string, change: boolean | { before?: string }) {
     setFavoriteBusy(sessionId);
     setError(undefined);
     try {
-      await library.setFavorite(sessionId, scopeProfileId, next);
-      const resolved = await library.favorites(scopeProfileId);
+      const move = typeof change !== "boolean";
+      if (!move) await library.setFavorite(sessionId, scopeProfileId, change);
+      const resolved = move
+        ? await library.moveFavoriteBefore(sessionId, scopeProfileId, change.before)
+        : await library.favorites(scopeProfileId);
+      // Moving even a keyed DOM node can blur it. Restore the same card only
+      // when the browser dropped focus, never after focus moved to a control.
+      const card = document.activeElement;
       setFavoriteState(Object.freeze({ profileId: scopeProfileId, favorites: resolved }));
-      setAnnouncement(`${title} ${next ? "added to" : "removed from"} favorites.`);
-      onChanged?.();
-      setRefresh((value) => value + 1);
-    } catch (caught) {
-      setError(errorMessage(caught));
-    } finally {
-      setFavoriteBusy((current) => current === sessionId ? undefined : current);
-    }
-  }
-
-  async function moveSessionFavorite(sessionId: string, title: string, beforeSessionId?: string) {
-    setFavoriteBusy(sessionId);
-    setError(undefined);
-    try {
-      const resolved = await library.moveFavoriteBefore(sessionId, scopeProfileId, beforeSessionId);
-      setFavoriteState(Object.freeze({ profileId: scopeProfileId, favorites: resolved }));
-      setAnnouncement(`${title} moved in favorites.`);
+      if (card instanceof HTMLElement && card.matches(".session-library-card")) {
+        requestAnimationFrame(() => { if (document.activeElement === document.body) card.focus(); });
+      }
+      setAnnouncement(`${title} ${move ? "moved in" : change ? "added to" : "removed from"} favorites.`);
       onChanged?.();
       setRefresh((value) => value + 1);
     } catch (caught) {
@@ -659,7 +653,11 @@ export function SessionsView({
 
   function moveSessionFavoriteDirection(sessionId: string, title: string, direction: -1 | 1) {
     const move = favoriteDirectionalMove(favoriteOrder, sessionId, direction);
-    if (move.changed) void moveSessionFavorite(sessionId, title, move.beforeSessionId);
+    if (!move.changed) return;
+    // The pressed arrow disables while saving and may stay disabled at an edge.
+    document.activeElement?.closest(".session-library-favorite-order")
+      ?.parentElement?.querySelector<HTMLElement>(".session-library-card")?.focus();
+    void updateFavorite(sessionId, title, { before: move.beforeSessionId });
   }
 
   const filterActive = Boolean(search || providerId || model || archivedOnly);
@@ -971,11 +969,10 @@ export function SessionsView({
               const chosen = checked?.has(item.id);
               const favoriteIndex = favoriteOrder.indexOf(item.id);
               return (
-                <>{index === groupedSessions.pinned.length && groupedSessions.pinned.length && groupedSessions.other.length ? <div class="session-library-group-label" role="presentation">All conversations</div> : null}
+                <Fragment key={item.id}>{index === groupedSessions.pinned.length && groupedSessions.pinned.length && groupedSessions.other.length ? <div class="session-library-group-label" role="presentation">All conversations</div> : null}
                 <div
                   class="session-library-row"
                   role="listitem"
-                  key={item.id}
                   data-session-id={item.id}
                   data-favorite={favorite ? "true" : "false"}
                   data-dragging={draggingFavoriteId === item.id ? "true" : undefined}
@@ -1000,7 +997,7 @@ export function SessionsView({
                     const source = ordered.find((candidate) => candidate.id === sourceId);
                     if (!source) return;
                     const move = favoriteDropMove(favoriteOrder, source.id, item.id);
-                    if (move.changed) void moveSessionFavorite(source.id, source.title, move.beforeSessionId);
+                    if (move.changed) void updateFavorite(source.id, source.title, { before: move.beforeSessionId });
                   }}
                 >
                   <button
@@ -1037,7 +1034,7 @@ export function SessionsView({
                       { label: "Inspect conversation", run: () => setSelectedId(item.id) },
                       ...(lineage?.navigable ? [{ label: "Inspect source conversation", run: () => setSelectedId(lineage.parentId) }] : []),
                       { label: "Select conversation", run: () => toggleChecked(item.id), disabled: blocked },
-                      { label: favorite ? "Unpin" : "Pin", run: () => setSessionFavorite(item.id, item.title, !favorite), disabled: blocked },
+                      { label: favorite ? "Unpin" : "Pin", run: () => updateFavorite(item.id, item.title, !favorite), disabled: blocked },
                       { label: item.archived ? "Restore" : "Archive", run: () => setSessionArchived(item.id, !item.archived), disabled: blocked },
                       { label: "Delete…", run: () => setDeleting([item]), danger: true, disabled: blocked },
                     ], item.id)}
@@ -1145,10 +1142,10 @@ export function SessionsView({
                     aria-pressed={favorite}
                     aria-label={`${favorite ? "Remove from favorites" : "Add to favorites"} ${item.title}`}
                     disabled={favoriteBusy === item.id}
-                    onClick={() => void setSessionFavorite(item.id, item.title, !favorite)}
+                    onClick={() => void updateFavorite(item.id, item.title, !favorite)}
                   >★</button>
                   </> : null}
-                </div></>
+                </div></Fragment>
               );
             })}
             {/*

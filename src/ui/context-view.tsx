@@ -865,7 +865,7 @@ function managedSearchStatusText(
   status: "idle" | "searching" | "cancelled" | "complete",
   result?: ClientContextSearchResult,
 ): string {
-  if (!query.trim()) return "The index stays ready while the shared query is empty.";
+  if (!query.trim()) return "";
   if (phase !== "ready") return "The query will run when the current workspace generation becomes searchable.";
   if (status === "searching") return "Searching the active in-memory generation with the query above…";
   if (status === "complete" && result) return `${resultCountText(result, "index result")} recorded at ${result.generationDigest}.`;

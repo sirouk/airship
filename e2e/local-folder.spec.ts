@@ -107,9 +107,9 @@ test("opens a folder on this device, reads it, has the agent edit it with approv
   await expectRenderedText(panel, "No copy");
   await expectRenderedText(panel, "Agent reads enter chat");
   await expectRenderedText(panel, "writes need approval");
-  await expectRenderedText(panel, "Terminal stays blocked");
+  await expectRenderedText(panel, "Terminal cannot access device folders");
   await expect(ask).toHaveAccessibleDescription(
-    /No folder open.*Files stay in place.*No copy.*Agent reads enter chat.*writes need approval.*Terminal stays blocked/u,
+    /No folder open.*Files stay in place.*No copy.*Agent reads enter chat.*writes need approval.*Terminal cannot access device folders/u,
   );
   await panel.getByRole("button", { name: "Folder access" }).click();
   await expectRenderedText(panel, "stores no copy of the folder");

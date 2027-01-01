@@ -17,8 +17,8 @@ test("hybrid and BM25 results link through the graph to the matching line in the
   await page.getByRole("searchbox", { name: "Search every memory surface" }).fill("quasarBeacon");
   const hit = page.locator('#memory-results .memory-hit[data-source-line="62"]').first();
   await expect(hit.locator("mark")).toHaveText("quasarBeacon");
-  await page.getByRole("button", { name: "BM25", exact: true }).click();
-  await expect(page.getByRole("button", { name: "BM25", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Keywords", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Keywords", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(hit).toContainText("/workspace/README.md");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const inspector = page.locator(".memory-detail");
@@ -47,4 +47,8 @@ test("hybrid and BM25 results link through the graph to the matching line in the
   await expect.poll(() => editor.evaluate((el: HTMLTextAreaElement) =>
     el.value.slice(el.selectionStart, el.selectionEnd))).toBe("quasarBeacon");
   expect(await editor.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await page.getByRole("tab", { name: /Source Control/u }).click();
+  await expect(page.getByText(/Unsaved edits preserved|Opened .* from Memory/u)).toHaveCount(0);
+  if (mobile) await page.getByRole("tab", { name: /^Editor/u }).tap();
+  await expect(editor).toHaveValue(draft);
 });

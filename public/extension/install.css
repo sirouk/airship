@@ -239,6 +239,9 @@ code { color: #d5b781; font: 11px/1.4 ui-monospace, monospace; }
 }
 
 .local-actions a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   color: #d9c4a7;
   font-size: 12px;
 }

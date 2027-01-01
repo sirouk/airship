@@ -252,7 +252,10 @@
 
 .provider-fabric__subheading {
   margin-bottom: 10px;
+  flex-wrap: wrap;
 }
+
+.provider-fabric__subheading button { min-height: var(--touch-target); font-size: var(--fs-caption); }
 
 .provider-fabric__subheading small {
   color: var(--ink-muted);
@@ -662,8 +665,7 @@
 }
 
 @media (max-width: 760px) {
-  .provider-fabric__heading,
-  .provider-fabric__subheading {
+  .provider-fabric__heading {
     align-items: flex-start;
   }
 

@@ -24,6 +24,8 @@ type SkillEditorTarget = import("./skill-editor").SkillEditorTarget;
 export type ProfileSwitchFailure = string | undefined;
 
 export type SkillsManagerViewProps = Readonly<{
+  draftState: { current: boolean };
+  confirmDiscard: () => boolean;
   catalog: ProfileCatalog;
   catalogDurability: ProfileCatalogStore["durability"];
   activeProfileId: string;
@@ -227,6 +229,8 @@ function clearSlicedBar(panel: Element, scroller: Element | undefined): void {
 
 /** The route-local Skills catalog, deferred until a person opens Skills. */
 export function SkillsManagerView({
+  draftState,
+  confirmDiscard,
   catalog,
   catalogDurability,
   activeProfileId,
@@ -262,6 +266,7 @@ export function SkillsManagerView({
   );
   const resolvedCount = decisions.filter((decision) => decision.enabled).length;
   const [editorTarget, setEditorTarget] = useState<SkillEditorTarget>();
+  const [removing, setRemoving] = useState(false);
   const [SkillEditorPanel, setSkillEditorPanel] = useState<SkillEditorComponent>();
   const [editorError, setEditorError] = useState<string>();
   const editorRef = useRef<HTMLDivElement>(null);
@@ -335,16 +340,27 @@ export function SkillsManagerView({
     return () => { current = false; };
   }, [editorTarget, SkillEditorPanel]);
 
+  function changeEditor(next?: SkillEditorTarget): boolean {
+    // Returning to the same editor just brings it back into focus.
+    const same = next?.mode === "new" ? editorTarget?.mode === "new"
+      : next && editorTarget?.mode === "edit" && editorTarget.source.skillId === next.source.skillId;
+    if (!same && !confirmDiscard()) return false;
+    setEditorTarget(next);
+    return true;
+  }
+
   async function removeSkill(skill: SkillRevision): Promise<void> {
+    if (editorTarget?.mode === "edit" && editorTarget.source.skillId === skill.skillId && !changeEditor()) return;
+    setRemoving(true);
     setStatus(undefined);
     setProfileSwitchFailure(undefined);
     try {
       await onDeleteSkill(skill.skillId);
-      // Removing skill A while editing B must not close B's unsaved draft.
-      setEditorTarget((current) => (current?.mode === "edit" && current.source.skillId === skill.skillId ? undefined : current));
       setStatus(`${skill.name} removed.`);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      setRemoving(false);
     }
   }
 
@@ -360,6 +376,8 @@ export function SkillsManagerView({
   }
 
   async function updateProfileSkill(skillId: string, mode: SkillMode): Promise<void> {
+    // Active profile changes open a new conversation after committing.
+    if (profile.profileId === activeProfileId && !changeEditor()) return;
     setStatus(undefined);
     setProfileSwitchFailure(undefined);
     try {
@@ -372,6 +390,7 @@ export function SkillsManagerView({
 
   /** The initiating route owns the exact profile-switch refusal. */
   async function applyProfile(): Promise<void> {
+    if (!changeEditor()) return;
     setProfileSwitchFailure(undefined);
     try {
       const failure = await onApply(profile.profileId);
@@ -382,6 +401,7 @@ export function SkillsManagerView({
   }
 
   async function startConversation(): Promise<void> {
+    if (!changeEditor()) return;
     setConversationStartFailure(undefined);
     try {
       const failure = await onStartConversation();
@@ -407,11 +427,11 @@ export function SkillsManagerView({
         title="Skills"
         eyebrow="Skills for new conversations"
         description={scope === "global" ? "Set defaults for all profiles. A profile can override each default. Existing chats keep their skills." : `Choose which skills ${profile.name} uses in new chats. Existing chats keep their skills.`}
-        actions={<button class="small-button" type="button" onClick={() => setEditorTarget({ mode: "new" })}>New skill</button>}
+        actions={<button class="small-button" type="button" onClick={() => changeEditor({ mode: "new" })}>New skill</button>}
       />
       <div class="skills-toolbar panel">
         {scope === "global" ? <div class="skill-select-field"><span>Preview profile</span><MenuSelect placement="down" ariaLabel="Preview profile resolution" value={profile.profileId} options={profiles.map((candidate) => ({ value: candidate.profileId, label: candidate.name }))} onChange={setSelectedProfileId} /></div> : <div><span>Profile</span><strong>{profile.name}</strong></div>}
-        <div><span>Enabled</span><strong>{resolvedCount} of {catalog.skills.length}</strong></div>
+        <div><span>Enabled for {profile.name}</span><strong>{resolvedCount} of {catalog.skills.length}</strong></div>
         {/* This is the one action that makes the resolved set live. */}
         {profile.profileId === activeProfileId
           ? <button
@@ -436,8 +456,9 @@ export function SkillsManagerView({
         <SkillEditorPanel
           key={`${editorTarget.mode}:${editorTarget.mode === "new" ? "" : editorTarget.source.skillId}`}
           target={editorTarget}
+          draftState={draftState}
           onSave={onSaveSkill}
-          onClose={() => setEditorTarget(undefined)}
+          onClose={() => changeEditor()}
         />
       ) : editorError ? <p class="skill-editor-status" role="status" aria-live="polite">{editorError}</p> : <p role="status" aria-live="polite">Loading the skill editor…</p>}</div> : null}
       <div class="skill-grid">
@@ -458,8 +479,8 @@ export function SkillsManagerView({
               </div>
               {authored ? (
                 <div class="skill-authoring">
-                  <button class="small-button" type="button" onClick={() => setEditorTarget({ mode: "edit", source: skill })}>Edit</button>
-                  <button class="small-button danger" type="button" disabled={referencing.length > 0} onClick={() => void removeSkill(skill)}>Remove</button>
+                  <button class="small-button" type="button" disabled={removing} onClick={() => changeEditor({ mode: "edit", source: skill })}>Edit</button>
+                  <button class="small-button danger" type="button" disabled={removing || referencing.length > 0} onClick={() => void removeSkill(skill)}>Remove</button>
                   {/* Disabled controls have no reliable tooltip, especially on touch. */}
                   {referencing.length > 0 ? <span class="skill-authoring-note">{referencing.join(", ")} set this skill explicitly. Return each to Inherit global first.</span> : null}
                 </div>

@@ -170,6 +170,8 @@
 .terminal-panel__bar .status-mark[data-state=failed]{color:var(--v-failed)}
 .terminal-panel__bar .status-mark[data-state=attention]{color:var(--v-caution)}
 .terminal-panel__bar button{min-height:36px;padding:4px 9px;background:transparent;border-color:transparent;color:#d9d3c7;font-size:var(--fs-micro)}
+.terminal-panel__bar .terminal-panel__new{border-color:#495054}
+.terminal-panel__bar .terminal-panel__close{color:#eba798;border-color:#654346}
 /* Every process control on the route, floored on the pointer.
    Measured with `(pointer:coarse)` true: "New here" 91x36 at 768x1024 and
    96.2x36 at 932x430, Restart 80.8/83.9, Close 65.5/68.5, and Interrupt — which

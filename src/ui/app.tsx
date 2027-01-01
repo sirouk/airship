@@ -166,7 +166,7 @@ import { contextActions } from "./context-actions";
 import { MobileNavigation } from "./mobile-navigation";
 import { CHUTES_ACTIVATION_NOTICE, ModelControl } from "./model-control";
 import { DeferredRunDetails } from "./chat/deferred-run-details";
-import { CANONICAL_DESTINATIONS, navigationHashForView, navigationViewFromHash, type NavigationView } from "./navigation-model";
+import { destinationLabel, navigationHashForView, navigationViewFromHash, type NavigationView } from "./navigation-model";
 import {
   PwaUpdateBanner,
   SHORTCUT_SHEET_CHORD,
@@ -385,6 +385,7 @@ type UiMessage = {
    */
   turnStartPoint?: Readonly<{ sequence: number; digest: string }>;
   history?: Readonly<{
+    pending?: boolean;
     turnStatus: "completed" | "failed" | "cancelled" | "incomplete";
     providerContext: "included" | "excluded";
   }>;
@@ -692,9 +693,6 @@ function deferredOverlayOpenerCandidate(active: Element | null): HTMLElement | u
       : undefined;
 }
 
-const APPROVAL_DOCK_LOAD_FAILURE =
-  "Approval controls did not load. Requests that require a person’s decision remain blocked; automatic reads and Full Access do not use this dialog.";
-
 /**
  * The return ledger, deferred — and remembered once it has arrived.
  *
@@ -726,19 +724,6 @@ function readyReturnLedger(): typeof import("./chat/return-ledger") | undefined 
  * that branch away and never carries the module, its endpoint or its keys.
  */
 const LOCAL_DEVICE_PARTITION = "airship-workspace-v1";
-
-/**
- * The rail owns the destination glyphs now (`navigation-model.ts`), so the
- * shell keeps only what it uses the destination table for: naming the route in
- * the document title and in the view error boundary.
- */
-function destinationLabel(view: View): string | undefined {
-  for (const item of CANONICAL_DESTINATIONS) {
-    if (item.id === view) return item.label;
-    for (const nested of item.nested) if (nested.id === view) return item.label;
-  }
-  return undefined;
-}
 
 /**
  * The seed that opens an empty conversation.
@@ -1337,6 +1322,7 @@ export function App() {
   const busy = sessionId !== undefined && busySessions.has(sessionId);
   const anyTurnRunning = busySessions.size > 0;
   const [runtimeStatus, setRuntimeLine] = useState(RUNTIME_STARTING_STATUS);
+  const statusRevision = useRef(0);
   const [bootFailure, setBootFailure] = useState<string>();
   /**
    * The turn's own spoken channel, and the shell line's stand-down.
@@ -1351,6 +1337,7 @@ export function App() {
   const turnNarration = useTurnNarration();
   const [runtimeAnnouncement, setRuntimeAnnouncement] = useState(RUNTIME_STARTING_STATUS);
   function setRuntimeStatus(next: string | ((current: string) => string)): void {
+    statusRevision.current++;
     setRuntimeLine(next);
     if (turnNarration.holdsChannel()) return;
     setRuntimeAnnouncement(next);
@@ -2112,7 +2099,7 @@ export function App() {
   const catalogAuthorityChanging = useRef(false);
   const vaultAdoptionBusy = useRef(false);
   const ephemeralAdoptionBusy = useRef(false);
-  const profileDraftDirty = useRef(false);
+  const editorDirty = useRef(false);
   const currentView = useRef<View>(view);
   currentView.current = view;
   const observeExtensionBridge = useCallback(async (): Promise<ExtensionBridgeObservation> => {
@@ -2506,7 +2493,8 @@ export function App() {
     Boolean(inferenceConnected && activeRemoteInference),
     Boolean(composerPlan && composerPlan.kind !== "chat"),
   );
-  const composerUsesDemo = !activeInferenceBinding && !inferenceConnected && (!composerPlan || composerPlan.kind === "chat");
+  const demoChat = !activeInferenceBinding && !inferenceConnected;
+  const composerUsesDemo = demoChat && (!composerPlan || composerPlan.kind === "chat");
   /** Attachments staged, nothing typed: the one disabled Send that needs a reason. */
   const attachmentsAwaitText = attachments.length > 0 && !input.trim();
   /*
@@ -2650,7 +2638,7 @@ export function App() {
       element.removeEventListener("scroll", markScroll);
       element.removeEventListener("input", fit);
     };
-  }, [input]);
+  }, [input, voice, view]);
 
   useEffect(() => setSlashSelection(Math.max(0, firstEnabledSlashIndex(slashCompletions))), [input, slashCompletions]);
   useEffect(() => observeConnectivity(window, navigator, setOnline), []);
@@ -3866,19 +3854,18 @@ export function App() {
     saveRailPreference(preference);
   }
 
-  function confirmProfileDraftDiscard(): boolean {
-    const allowed = !profileDraftDirty.current || window.confirm(PROFILE_DRAFT_DISCARD_PROMPT);
+  function confirmDraftDiscard(): boolean {
+    const allowed = !editorDirty.current || window.confirm(currentView.current === "skills"
+      ? "Discard unsaved skill edits?" : PROFILE_DRAFT_DISCARD_PROMPT);
     // The accepted transition unmounts or retargets the editor immediately.
     // Clear synchronously so hashchange/popstate cannot ask a second time
-    // before Preact runs the ProfileManagerView cleanup.
-    if (allowed) profileDraftDirty.current = false;
+    // before Preact unmounts the editor.
+    if (allowed) editorDirty.current = false;
     return allowed;
   }
 
-  function mayNavigateFromProfileDraft(next: View): boolean {
-    return currentView.current !== "profiles"
-      || next === "profiles"
-      || confirmProfileDraftDiscard();
+  function mayNavigateFromEditor(next: View): boolean {
+    return currentView.current === next || confirmDraftDiscard();
   }
 
   function openProfileManager(profileIdToOpen?: string): boolean {
@@ -3886,15 +3873,15 @@ export function App() {
       currentView.current === "profiles"
       && profileIdToOpen !== undefined
       && profileIdToOpen !== profileHubScope
-      && !confirmProfileDraftDiscard()
+      && !confirmDraftDiscard()
     ) return false;
+    if (!navigate("profiles")) return false;
     if (profileIdToOpen !== undefined) setProfileHubScope(profileIdToOpen);
-    navigate("profiles");
     return true;
   }
 
   function navigate(next: View, targetHash?: string): boolean {
-    if (!mayNavigateFromProfileDraft(next)) return false;
+    if (!mayNavigateFromEditor(next)) return false;
     const resolvedTargetHash = targetHash
       ?? (next === "chat"
         ? chatHash(localDeviceLocked ? chatRouteRequest : activeSessionIdentity.current ?? sessionId)
@@ -4371,7 +4358,7 @@ export function App() {
   useEffect(() => {
     const updateFromHistory = () => {
       const next = readViewHash();
-      if (!mayNavigateFromProfileDraft(next)) {
+      if (!mayNavigateFromEditor(next)) {
         const restoredHash = currentView.current === "chat"
           ? chatHash(activeSessionIdentity.current)
           : navigationHashForView(currentView.current);
@@ -4422,7 +4409,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const label = destinationLabel(view) ?? "Agent";
+    const label = destinationLabel(view);
     document.title = unreadTurnCount > 0 ? `(${String(unreadTurnCount)}) Airship — ${label}` : `Airship — ${label}`;
   }, [unreadTurnCount, view]);
 
@@ -5244,10 +5231,12 @@ export function App() {
     activeTurns.current.set(commandSessionId, controller);
     setSessionBusy(commandSessionId, true);
     setRuntimeStatus(`Reviewing local /${plan.command.name}`);
+    const reviewing = statusRevision.current;
+    const pending = { turnStatus: "incomplete", providerContext: "excluded", pending: true } as const;
     setMessages((current) => [
       ...withoutWelcome(current),
-      { id: userId, role: "user", content: source, history: { turnStatus: "incomplete", providerContext: "excluded" } },
-      { id: assistantId, role: "assistant", content: "", status: "Awaiting local tool policy", history: { turnStatus: "incomplete", providerContext: "excluded" } },
+      { id: userId, role: "user", content: source, history: pending },
+      { id: assistantId, role: "assistant", content: "", status: "Checking permissions", history: pending },
     ]);
     const append = async (drafts: Parameters<EventJournal["append"]>[1]) => {
       const events = await commandRuntime.journal.append(commandSessionId, drafts);
@@ -5305,16 +5294,19 @@ export function App() {
       if (decision !== "allow") {
         // One sentence for all three modes now, because it is true in all
         // three: no local command's parameters reach a model before it runs.
-        const denied = `Permission denied for local /${plan.command.name}. No tool effect ran, and nothing was sent to the model.`;
+        const reason = provenance?.source === "unattended" ? provenance.reason : `Permission denied for local /${plan.command.name}.`;
+        const denied = `${reason} No tool effect ran, and nothing was sent to the model.`;
         await append([{ type: "local.command.denied", turnId, operationId, payload: { content: denied, toolName: plan.toolName, approval: provenance ?? null } }]);
         settleTurn("completed", (message) => ({
           ...message,
           content: denied,
-          status: undefined,
+          status: "Not run · excluded from model context",
           error: true,
           history: { turnStatus: "completed", providerContext: "excluded" },
         }));
-        narrateTurn(localCommandAnnouncement(plan.command.name, "denied", "No tool effect ran, and nothing was sent to the model."));
+        narrateTurn(denied);
+        // A deferred decision may belong to a different chat, even for the same tool.
+        if (statusRevision.current === reviewing) setRuntimeStatus(reason);
         return;
       }
       await append([{ type: "local.command.approved", turnId, operationId, payload: { toolName: plan.toolName, approval: provenance ?? null } }]);
@@ -5494,7 +5486,7 @@ export function App() {
        running in this one keeps writing to its own head and is not disturbed by
        it. Only a conversation transition already in flight still refuses. */
     if (sessionNavigationChanging.current || !message.sourcePoint) {
-      setComposerNotice("This message does not expose a recorded historical boundary yet. Resume the conversation and try again.");
+      setComposerNotice("No saved fork point yet. Resume this chat and retry.");
       return;
     }
     // Retry regenerates the turn, so it forks *before* the request. Fail closed
@@ -6023,8 +6015,8 @@ export function App() {
     if (outgoingAttachments.length > 0 && imageInputCapability !== "supported") {
       setComposerNotice(inferenceConnected
         ? imageInputCapability === "unknown"
-          ? "Airship cannot verify image support from this model's catalog record. Choose a model with explicit image input."
-          : `${turnRuntime.model} is text-only. Choose a vision-capable model; the image remains in this page.`
+          ? "Image support unverified. Choose a model listing image input."
+          : `${turnRuntime.model} is text-only. Choose a vision model. Image stays in this tab.`
         : "Connect a vision-capable model; the image remains in this page.");
       requestAnimationFrame(() => textarea.current?.focus());
       return false;
@@ -6800,9 +6792,8 @@ export function App() {
         setRuntimeStatus(`That Memory source is no longer in the workspace: ${target.path}. No document was opened.`);
         return;
       }
-      setRuntimeStatus(target.kind === "file"
-        ? `Opened ${target.path} from Memory`
-        : "Opened the active profile memory record in the editor");
+      // The workbench reports the actual line (or a failed match) on arrival.
+      if (target.kind === "memory") setRuntimeStatus("Opened the active profile memory record in the editor");
     } catch (error) {
       setRuntimeStatus(error instanceof Error ? error.message : "The Memory source could not be opened.");
     }
@@ -8421,7 +8412,7 @@ export function App() {
       || inferenceRouteChanging.current
       || sessionNavigationChanging.current
     )) {
-      throw new Error("Stop the active turn and wait for model or storage changes before changing this Profile's skill policy.");
+      throw new Error("Stop active turns and finish model or storage changes before editing skills.");
     }
     if (editingActiveProfile) sessionNavigationChanging.current = true;
     // Function scope, not try scope: the catch reads both to tell the default
@@ -8496,12 +8487,12 @@ export function App() {
     const revision = await createSkillRevision(draft);
     const editing = catalog?.skills.some((skill) => skill.skillId === revision.skillId) ?? false;
     await mutateProfileCatalog((current) => upsertAuthoredSkill(current, revision));
-    setRuntimeStatus(`${revision.name} ${editing ? "revised" : "created"} in ${profileCatalogAuthorityLabel()} · conversations already running keep the instruction text they pinned`);
+    setRuntimeStatus(`${revision.name} ${editing ? "revised" : "created"} in ${profileCatalogAuthorityLabel()} · existing chats keep their instructions`);
   }
 
   async function deleteSkillRevision(skillId: string): Promise<void> {
     await mutateProfileCatalog((current) => removeAuthoredSkill(current, skillId));
-    setRuntimeStatus(`Skill removed from ${profileCatalogAuthorityLabel()} · conversations already running keep the instruction text they pinned`);
+    setRuntimeStatus(`Skill removed from ${profileCatalogAuthorityLabel()} · existing chats keep their instructions`);
   }
 
   async function loadAuditedSessionSnapshot(
@@ -9197,7 +9188,7 @@ export function App() {
             are, which is what the rail's selected row says too — so it is
             marked `aria-hidden` rather than read out a third time.
           */}
-          <span class="topbar-destination" aria-hidden="true">{destinationLabel(view) ?? "Airship"}</span>
+          <span class="topbar-destination" aria-hidden="true">{destinationLabel(view)}</span>
           <div class="topbar-runtime-state" role="group" aria-label="Runtime state">
           <DeferredTabPresenceNote />
           </div>
@@ -9288,7 +9279,7 @@ export function App() {
         onInteractionError={setRuntimeStatus}
       />
 
-      <ViewErrorBoundary key={view} name={destinationLabel(view) ?? "Airship"} onRecover={() => navigate("chat")}>
+      <ViewErrorBoundary key={view} name={destinationLabel(view)} onRecover={() => navigate("chat")}>
       <main
         ref={mainRegion}
         tabIndex={-1}
@@ -9479,8 +9470,13 @@ export function App() {
                   <TranscriptIntro
                     onWorkspace={() => navigate("workspace")}
                     onTerminal={() => navigate("terminal")}
+                    onHelp={!input && !attachments.length && !composerTransitionPending ? () => {
+                      invalidatePendingResend();
+                      setInput("/help ");
+                      textarea.current?.focus();
+                    } : undefined}
                     note={transcriptIntroNote(messages[0]?.content, TRANSCRIPT_SEED_BODY)}
-                    demo={composerUsesDemo}
+                    demo={demoChat}
                     // The one fact that decides whether anything typed below
                     // survives, read from the same derivation the session chip
                     // and the Vault route read.
@@ -10091,7 +10087,7 @@ export function App() {
           */}
         {view === "skills" ? (
           <div class="profile-hub-scope">
-            <span id="skill-scope-label">Applies to</span>
+            <span id="skill-scope-label">Edit settings for</span>
             <MenuSelect
               placement="down"
               ariaLabel="Skill scope"
@@ -10122,7 +10118,7 @@ export function App() {
             onSave={saveProfileRevision}
             onFork={forkProfile}
             onDelete={deleteProfile}
-            draftState={profileDraftDirty}
+            draftState={editorDirty}
             selectedProfileId={profileHubScope === "global" ? undefined : profileHubScope}
             preferences={preferences}
           />
@@ -10132,6 +10128,8 @@ export function App() {
         ) : capabilitiesViewError ? <DeferredRouteFailure title="Capabilities" message={capabilitiesViewError} onRetry={retryDeferredChunk} /> : <RouteSkeleton label="Inspecting browser capabilities" /> : null}
         {view === "skills" ? SkillsScreen ? (
           <SkillsScreen
+            draftState={editorDirty}
+            confirmDiscard={confirmDraftDiscard}
             catalog={catalog}
             catalogDurability={runtime.current?.profiles.durability ?? "ephemeral"}
             activeProfileId={profileId}
@@ -10314,7 +10312,7 @@ export function App() {
         >
           <span>
             <strong>Approval controls are loading</strong>
-            <small>{`${approvalDockWaitingRequests === 1 ? "One capability request is" : `${approvalDockWaitingRequests} capability requests are`} waiting. No effect has run. You can deny ${approvalDockWaitingRequests === 1 ? "it" : "them"} now or wait for the controls.`}</small>
+            <small>{`${approvalDockWaitingRequests === 1 ? "One capability request is" : `${approvalDockWaitingRequests} requests are`} waiting. No effect has run. Deny now or wait.`}</small>
           </span>
           <button type="button" onClick={() => {
             // The one caller that is a person. This is the only place the
@@ -10341,11 +10339,11 @@ export function App() {
               ? "Approval unavailable · effect blocked"
               : "Approval controls unavailable"}</strong>
             <small>{approvalDockBlockedRequests > 0
-              ? `${approvalDockBlockedRequests === 1 ? "The pending capability request was" : `${approvalDockBlockedRequests} pending capability requests were`} denied because approval controls did not load. ${approvalDockBlockedRequests === 1 ? "Its effect" : "Their effects"} did not run; workspace and conversation state were kept. Retry the controls, then run the action again.`
-              : `${APPROVAL_DOCK_LOAD_FAILURE} Retry the controls before running the action again.`}</small>
+              ? `${approvalDockBlockedRequests === 1 ? "The pending capability request was denied. Its effect" : `${approvalDockBlockedRequests} requests denied. Their effects`} did not run. Work preserved. Retry controls, then repeat the action.`
+              : "Requests that require a person’s decision remain blocked. Other actions follow your policy."}</small>
             {approvalDockRetryStarted ? <small>{approvalDockLoading
-              ? "Retrying approval controls now. Reload Airship if this notice does not clear."
-              : "Approval controls still did not load. Reload Airship to fetch the current application."}</small> : null}
+              ? "Retrying…"
+              : "Retry failed. Save your work before reloading."}</small> : null}
           </span>
           {approvalDockRetryStarted ? (
             <button type="button" onClick={() => window.location.reload()}>Reload Airship</button>
@@ -10416,7 +10414,7 @@ export function App() {
             <span class="pulse-dot" aria-hidden="true" />
             <div>
               <strong>Opening {profileCockpitTransition.name}</strong>
-              <small>Binding this Profile&rsquo;s conversation, workspace, terminal sessions, memory, skills, and provider route.</small>
+              <small>Switching chat, workspace, terminals, memory, skills and provider.</small>
             </div>
           </section>
         </div>
@@ -11776,7 +11774,7 @@ function MessageCard({
           || (!turnRunning && disposition.turnStatus !== "completed")
           || disposition.providerContext === "excluded") ? (
           <div class="message-history" role="group" aria-label="Durable turn disposition">
-            <span class={disposition.turnStatus}>{disposition.turnStatus} turn</span>
+            <span class={disposition.turnStatus}>{disposition.pending ? "In progress" : `${disposition.turnStatus} turn`}</span>
             <span class={disposition.providerContext}>
               {disposition.providerContext === "included" ? "In provider context" : "Excluded from provider context"}
             </span>

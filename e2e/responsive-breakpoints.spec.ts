@@ -5,7 +5,7 @@ import { waitForShellSettled } from "./support/settled";
 const routes = [
   ["chat", /.+/], ["sessions", /^All conversations$/i], ["workspace", /^Workspace$/i],
   ["editor", /^Editor$/i], ["terminal", /^Terminal$/i], ["memory", /^Memory$/i],
-  ["context", /^Memory$/i], ["profiles", /^Profiles$/i],
+  ["context", /^Memory · Index$/i], ["profiles", /^Profiles$/i],
   ["capabilities", /^Capabilities$/i], ["skills", /^Skills$/i], ["vault", /^Vault$/i],
   // Providers currently begins with the provider-fabric section heading.
   ["connection", /^Cloud and local models$/iu],

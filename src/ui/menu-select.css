@@ -18,7 +18,7 @@
 /* A label in a menu of choices may wrap; it may not be cut. "Auto …" and
    "Full …" named nothing the user could choose between, and the truncated
    remainder had no other carrier — an option label is not a `title`. */
-.menu-select-option strong { overflow:hidden; }
+.menu-select-option strong { overflow-wrap:anywhere; }
 /* A menu whose scope is a fact ("this conversation only") states it in the
    menu. Both are `aria-hidden` presentational text: the listbox already
    carries the scope in its accessible name, and the note is additionally the

@@ -29,7 +29,8 @@ describe("notices anchored to the bottom edge", () => {
   });
 
   it("offsets the deferred capability bar the same way", () => {
-    const rules = DOCK_CSS.split("\n").filter((line) => line.includes("bottom:"));
+    // The margin-bottom reserved in Workspace is not the fixed bar's inset.
+    const rules = DOCK_CSS.split("\n").filter((line) => /(?:^|[;{])\s*bottom\s*:/u.test(line));
     expect(rules.length).toBeGreaterThan(0);
     for (const rule of rules) expect(rule).toContain("--approval-deferred-floor");
   });

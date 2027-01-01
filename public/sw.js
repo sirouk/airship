@@ -185,34 +185,24 @@ self.addEventListener("fetch", (event) => {
     || request.headers.has("range")
     || hasNonStaticRequestHeader(request.headers);
 
-  // Wrap every controlled same-origin navigation, including no-store reloads.
   if (request.mode === "navigate") {
-    if (bypassCache) {
-      event.respondWith(
-        fetch(event.request)
-          .then(isolatedNavigationResponse)
-          .catch(() => Response.error()),
-      );
-      return;
-    }
-    event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-          // Never let a different page replace the offline root.
-          if (
-            requestUrl.pathname === BASE_PATH
-            && response.ok
-            && response.type === "basic"
-            && !response.headers.has("set-cookie")
-          ) {
-            event.waitUntil(caches.open(CACHE_VERSION).then((cache) => cache.put(BASE_PATH, response.clone())));
-          }
-          return isolatedNavigationResponse(response);
-        })
-        .catch(() => caches.match(BASE_PATH).then((cached) =>
-          cached ? isolatedNavigationResponse(cached) : Response.error()
-        )),
-    );
+    const path = requestUrl.pathname;
+    event.respondWith(fetch(event.request).then((response) => {
+      if (!bypassCache && path === BASE_PATH && response.ok && response.type === "basic" && !response.headers.has("set-cookie")) {
+        event.waitUntil(caches.open(CACHE_VERSION).then((cache) => cache.put(BASE_PATH, response.clone())));
+      }
+      return isolatedNavigationResponse(response);
+    }, async () => {
+      if (bypassCache) return Response.error();
+      if (path === BASE_PATH || path === scopedPath("index.html")) {
+        const cached = await caches.match(BASE_PATH);
+        return cached ? isolatedNavigationResponse(cached) : Response.error();
+      }
+      return isolatedNavigationResponse(new Response(
+        '<!doctype html><html lang=en><meta name=viewport content="width=device-width,initial-scale=1"><title>Offline</title><h1>Page unavailable</h1>Check your connection. <a style="display:block;padding:1em 0" href="">Retry</a>',
+        { status: 503, headers: { "Content-Type": "text/html", "Cache-Control": "no-store" } },
+      ));
+    }));
     return;
   }
 

@@ -72,16 +72,15 @@ describe("every route states its location to assistive tech, including the five 
 
   it("names every destination, including the one with no sheet entry of its own", () => {
     // `context` is absent from MOBILE_MORE_ENTRIES, so a lookup that only read
-    // that table would leave the #context route unnamed. It is named through
-    // the canonical fallback instead, and asserted beside four views that do
-    // have sheet rows so a regression in either branch reddens this.
+    // that table would leave #context unnamed. The shared destination lookup
+    // names it alongside the four views with their own sheet rows.
     const named = (["memory", "context", "profiles", "capabilities", "skills"] as const)
       .map((view) => [view, mobilePrimaryControlForView(view), currentDestinationLabel(view)] as const);
     expect(named).toEqual([
       // Memory owns a band control now, so its own tab is what highlights —
       // and #context, which has no control of its own, highlights Memory's.
       ["memory", "memory", "Memory"],
-      ["context", "memory", "Memory"],
+      ["context", "memory", "Memory · Index"],
       ["profiles", "more", "Profiles"],
       ["capabilities", "more", "Capabilities"],
       ["skills", "more", "Skills"],

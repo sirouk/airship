@@ -302,8 +302,11 @@ test("the intro tier button keeps its touch floor at 320px", async ({ page }, te
   await page.setViewportSize({ width: 320, height: 812 });
   await page.goto("/#chat");
 
-  // Measure the capability tier at Balanced; Minimal does not render it.
-  await setProfilePresentationDensity(page, "Balanced");
+  // Routine chats don't start with telemetry. Instrumented keeps the
+  // diagnostic entry point and its full touch target.
+  await expect(page.locator(".transcript-intro")).toBeVisible();
+  await expect(page.locator("button.transcript-intro__tier")).toHaveCount(0);
+  await setProfilePresentationDensity(page, "Instrumented");
   await page.setViewportSize({ width: 320, height: 812 });
   await page.goto("/#chat");
 
@@ -312,6 +315,8 @@ test("the intro tier button keeps its touch floor at 320px", async ({ page }, te
   const box = (await tier.boundingBox())!;
   expect(box.width, "tier button width").toBeGreaterThanOrEqual(44);
   expect(box.height, "tier button height").toBeGreaterThanOrEqual(44);
+  await tier.tap();
+  await expect(page).toHaveURL(/#capabilities$/u);
 });
 
 test("a short 320px phone keeps Send, approval and More usable", async ({ page }, testInfo) => {

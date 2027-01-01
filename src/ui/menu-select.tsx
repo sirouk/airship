@@ -92,6 +92,7 @@ export function menuSelectIsSheet(input: Readonly<{
 export type MenuSelectOption = Readonly<{
   value: string;
   label: string;
+  shortLabel?: string;
   description?: string;
   disabled?: boolean;
   actions?(): readonly ContextAction[];
@@ -432,6 +433,7 @@ export function MenuSelect({
               type="button"
               class="menu-select-option"
               role="option"
+              title={option.shortLabel && option.label}
               aria-selected={option.value === value}
               disabled={option.disabled}
               aria-describedby={option.description ? `${listboxId}-${index}-description` : undefined}
@@ -476,7 +478,8 @@ export function MenuSelect({
               */}
               {leading ? leading(option) : null}
               <span class="menu-select-option-copy">
-                <strong>{option.label}</strong>
+                {option.shortLabel && <strong aria-hidden="true">{option.shortLabel}</strong>}
+                <strong class={option.shortLabel ? "sr-only" : undefined}>{option.label}</strong>
                 {/*
                   `aria-hidden` keeps the sentence out of the option's NAME
                   while `aria-describedby` above still reads it: a referenced

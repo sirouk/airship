@@ -18,7 +18,7 @@ import { Icon } from "../icons";
  */
 
 export const TRANSCRIPT_INTRO_CAPABILITY_LINE = "Use the editor and Git without a model.";
-export const TRANSCRIPT_INTRO_DEMO_LINE = "Demo replies only. Connect a model for live chat.";
+export const TRANSCRIPT_INTRO_DEMO_LINE = "Demo replies until you connect a model.";
 
 /**
  * What Airship is, before a person types anything.
@@ -81,7 +81,7 @@ export function transcriptIntroNote(
  * decision, it was simply only ever reachable after the loss.
  */
 export const TRANSCRIPT_INTRO_UNSAVED_LINE =
-  "This chat clears on reload.";
+  "Chat clears on reload.";
 
 export type TranscriptIntroProps = Readonly<{
   /**
@@ -90,7 +90,7 @@ export type TranscriptIntroProps = Readonly<{
    * verbatim. It is the one part of a seed message that is not boilerplate.
    */
   note?: string;
-  /** True only while the composer really is answering from the local demo. */
+  /** Chat replies use the demo; local commands have their own runtime. */
   demo: boolean;
   /** True while this conversation's journal is page memory only. */
   unsaved?: boolean;
@@ -98,6 +98,7 @@ export type TranscriptIntroProps = Readonly<{
   onKeepConversations?(): void;
   onWorkspace(): void;
   onTerminal(): void;
+  onHelp: (() => void) | undefined;
   tier?: CapabilityTier;
   onOpenCapabilities(): void;
 }>;
@@ -109,6 +110,7 @@ export function TranscriptIntro({
   onKeepConversations,
   onWorkspace,
   onTerminal,
+  onHelp,
   tier,
   onOpenCapabilities,
 }: TranscriptIntroProps) {
@@ -126,7 +128,7 @@ export function TranscriptIntro({
     <section class="transcript-intro" aria-label="About this conversation">
       <div class="transcript-intro__copy">
         <div class="launch-mark" aria-hidden="true"><Icon name="airship" size={50} /></div>
-        <h2>What are we building?</h2>
+        <h2>Start building</h2>
         {/* First, because it is the question a newcomer asks first. Held to the
             same two states that already decide whether this component says
             anything at minimal density: nothing kept yet, or no provider yet.
@@ -140,8 +142,9 @@ export function TranscriptIntro({
           <p class="transcript-intro__lead">{TRANSCRIPT_INTRO_DEMO_LINE}</p>
         ) : full ? <p class="transcript-intro__lead">{TRANSCRIPT_INTRO_CAPABILITY_LINE}</p> : null}
         <div class="launch-tools">
-          <button type="button" class="primary" title={TRANSCRIPT_INTRO_CAPABILITY_LINE} onClick={onWorkspace}><Icon name="workspace" />Open workspace</button>
-          <button type="button" onClick={onTerminal}><Icon name="terminal" />Terminal</button>
+          <button type="button" class="primary" title={TRANSCRIPT_INTRO_CAPABILITY_LINE} onClick={onWorkspace}>Open workspace</button>
+          <button type="button" onClick={onTerminal}>Terminal</button>
+          {demo ? <button type="button" disabled={!onHelp} aria-label="Insert /help for local commands" onClick={onHelp}>/help</button> : null}
         </div>
         {unsaved ? (
           <p class="transcript-intro__unsaved">
@@ -154,7 +157,7 @@ export function TranscriptIntro({
           </p>
         ) : null}
       </div>
-      {full && tier ? (
+      {density === "instrumented" && tier ? (
         <button
           class={`message-capability-tier transcript-intro__tier ${tier}`}
           type="button"

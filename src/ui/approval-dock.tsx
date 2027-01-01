@@ -333,6 +333,15 @@ export function ApprovalDock(props: ApprovalDockProps) {
     .filter(Boolean)
     .join(" ");
 
+  function defer() {
+    if (!current || panel.current?.querySelector(".approval-actions[aria-busy=true], .approval-more [aria-expanded=true]")) return;
+    if (broker.defer(current.id)) {
+      // One announcement, whether deferred by touch or Escape.
+      spokenFor.current.add(current.id);
+      announce.current(approvalDeferralNotice(current, Date.now(), conversationName(current.sessionId)));
+    }
+  }
+
   // A fragment, not a wrapper: `.app-shell` is a two-track grid, and an element
   // between it and these overlays would be auto-placed into an implicit row.
   return (
@@ -395,18 +404,7 @@ export function ApprovalDock(props: ApprovalDockProps) {
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.preventDefault();
-              if (panel.current?.querySelector(".approval-actions[aria-busy=true], .approval-more [aria-expanded=true]")) return;
-              // Escape filed a denial, so the same keystroke that dismisses the
-              // slash menu one line above destroyed the command it dismissed.
-              // It now decides nothing: the request stays live on its own clock
-              // and stops being modal, so the person can go and read the file
-              // they are being asked to overwrite before answering.
-              if (broker.defer(current.id)) {
-                // Spoken for by the sentence below, so the arrival
-                // announcement on the waiting bar does not repeat it.
-                spokenFor.current.add(current.id);
-                announce.current(approvalDeferralNotice(current, Date.now(), conversationName(current.sessionId)));
-              }
+              defer();
             } else if (event.key === "Tab") {
               trapFocus(event, panel.current);
             }
@@ -441,7 +439,9 @@ export function ApprovalDock(props: ApprovalDockProps) {
                 assertive region above as it runs out; this is the sighted
                 reading of the same fact. */}
             <p class="approval-expiry">
-              <span class="approval-escape-hint">Esc defers this request.</span>
+              <button type="button" class="small-button approval-escape-hint" onClick={defer}>
+                Review later <kbd aria-hidden="true">Esc</kbd>
+              </button>
               <span>Expires in <strong>{remainingApprovalTime(current.expiresAt, clock)}</strong></span>
             </p>
 

@@ -564,16 +564,14 @@ test("Memory unifies federated search, graph, and the legacy Context index deep 
   await expect(page.getByRole("status", { name: "Shared Memory query in the workspace index" })).toContainText("Following “workspace”");
 
   await page.goto("/#context");
-  await expect(page.getByRole("heading", { name: "Memory", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Memory · Index", level: 1, exact: true })).toBeVisible();
+  await expect(page).toHaveTitle("Airship — Memory · Index");
   const deepLinkedIndex = page.locator("#memory-index");
   await expect.poll(() => deepLinkedIndex.evaluate((element: HTMLDetailsElement) => element.open)).toBe(true);
   await expect(page.getByLabel("Context index status")).toBeVisible();
-  // A deep link opens Index but keeps the route heading in view. The arrival
-  // row states the destination without jumping the whole page below its title.
+  // Index comes first, without jumping the whole page below its title.
+  await expect(deepLinkedIndex.locator("summary").first()).toBeInViewport();
   await expect.poll(() => page.locator("main").evaluate((element) => element.scrollTop)).toBe(0);
-  await expect(page.locator(".memory-index-arrival")).toContainText(
-    "Opened from the Memory index destination",
-  );
 });
 
 test("Memory workspace results open the exact file in the editor", async ({ page }, testInfo) => {
@@ -677,7 +675,7 @@ test("an open Index shares one search authority with Recall", async ({ page }, t
   });
   const index = page.locator("#memory-index");
   await expect.poll(() => index.evaluate((element: HTMLDetailsElement) => element.open)).toBe(true);
-  await expect(page.getByRole("status", { name: "Shared Memory query in the workspace index" })).toBeVisible();
+  await expect(page.getByRole("status", { name: "Shared Memory query in the workspace index" })).toBeEmpty();
   await expect(page.getByLabel("Context index status")).toContainText("Searchable");
   await page.getByRole("searchbox", { name: "Search every memory surface" }).fill("workspace slow");
   await expect(page.locator("#memory-results").getByText("Searching this scope…").first()).toBeVisible();

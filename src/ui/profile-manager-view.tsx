@@ -71,6 +71,7 @@ export function ProfileManagerView({
   applyThemeWithPreferences(theme: ThemeManifest, preferences: PreferenceOverrides): void;
 }) {
   const profiles = useMemo(() => managedProfileRevisions(catalog), [catalog]);
+  const active = profiles.find((profile) => profile.profileId === activeProfileId);
   // The parent keys this screen by scope. Catalog refreshes must not reselect
   // the initial profile over a card the user is already editing.
   const [selectedId, setSelectedId] = useState(selectedProfileId ?? activeProfileId);
@@ -115,7 +116,7 @@ export function ProfileManagerView({
   previewRestore.current = {
     previewing: Boolean(previewThemeId),
     theme: catalog.themes.find((theme) => theme.themeId === (
-      profiles.find((profile) => profile.profileId === activeProfileId)?.theme.themeId ?? selected.theme.themeId
+      active?.theme.themeId ?? selected.theme.themeId
     )),
     preferences,
   };
@@ -246,7 +247,11 @@ export function ProfileManagerView({
           </div>
         </div>
         <div class="profile-editor panel">
-          <div class="panel-heading"><strong>Editing {selected.name}</strong><small>{dirty ? "Unsaved changes" : catalogDurability === "encrypted-vault" ? "Encrypted Vault" : "Page memory"}</small></div>
+          <div class="panel-heading">
+            <strong title={selected.name}>Editing {selected.name}</strong>
+            {active ? <small title={active.name}>{active === selected ? "Active profile" : `Active: ${active.name}`}</small> : null}
+            <small>{dirty ? "Unsaved changes" : catalogDurability === "encrypted-vault" ? "Encrypted Vault" : "Page memory"}</small>
+          </div>
           <div class="profile-form">
             <div class="profile-form-row">
               <label><span>Name</span><input value={draft.name} maxLength={120} onInput={(event) => setDraft({ ...draft, name: event.currentTarget.value })} /></label>
@@ -321,8 +326,8 @@ export function ProfileManagerView({
                   { value: "full-access", label: "Full Access", description: approvalModeDescription("full-access") },
                 ]} onChange={(approvalMode) => setDraft({ ...draft, approvalMode: approvalMode as ProfileEditorDraft["approvalMode"] })} /></label>
                 <label><span>Web requests</span><MenuSelect ariaLabel="Profile web egress" value={draft.webEgress} options={[
-                  { value: "node-first", label: "Client Node first", description: "Use the shipped Node http/https relay, then browser-direct as fallback" },
-                  { value: "browser-only", label: "Browser only", description: "Opt out of Node egress; cross-origin reads remain subject to CORS" },
+                  { value: "node-first", label: "Client Node first", description: "Try the Node HTTP(S) relay, then the browser" },
+                  { value: "browser-only", label: "Browser only", description: "Skip Node. Browser CORS rules apply" },
                 ]} onChange={(webEgress) => setDraft({ ...draft, webEgress: webEgress as ProfileEditorDraft["webEgress"] })} /></label>
                 {/*
                   What a fetch is allowed to bring back. Wide open is the
@@ -331,8 +336,8 @@ export function ProfileManagerView({
                   profile that wants nothing but text crossing the boundary.
                 */}
                 <label><span>Web responses</span><MenuSelect ariaLabel="Profile web bodies" value={draft.webBodies} options={[
-                  { value: "any", label: "Any format", description: "Text arrives as text; anything else is saved to the workspace for the agent to handle" },
-                  { value: "text-only", label: "Text only", description: "Refuse a response whose bytes are not text, and never save a download" },
+                  { value: "any", label: "Any format", description: "Read text; save other formats to the workspace" },
+                  { value: "text-only", label: "Text only", description: "Reject non-text responses. No downloads saved" },
                 ]} onChange={(webBodies) => setDraft({ ...draft, webBodies: webBodies as ProfileEditorDraft["webBodies"] })} /></label>
                 {/*
                   The Profile's presentation density: how much chatter the app
@@ -345,9 +350,9 @@ export function ProfileManagerView({
                   the global Preferences.
                 */}
                 <label><span>Presentation</span><MenuSelect ariaLabel="Profile presentation density" value={draft.density} options={[
-                  { value: "minimal", label: "Minimal", description: "The work and the answer; everything else one action away" },
-                  { value: "balanced", label: "Balanced", description: "Run metadata, counters, and suggestions where they are relevant" },
-                  { value: "instrumented", label: "Instrumented", description: "Every digest, receipt, and diagnostic on the surface" },
+                  { value: "minimal", label: "Minimal", description: "Show work and answers" },
+                  { value: "balanced", label: "Balanced", description: "Add counters, metadata and suggestions" },
+                  { value: "instrumented", label: "Instrumented", description: "Show digests, receipts and diagnostics" },
                 ]} onChange={(density) => setDraft({ ...draft, density: density as ProfileEditorDraft["density"] })} /></label>
                 {/*
                   Display-only, like every entry in this row's class: the choice
@@ -356,8 +361,8 @@ export function ProfileManagerView({
                   audit sees.
                 */}
                 <label><span>Reasoning</span><MenuSelect ariaLabel="Profile reasoning display" value={draft.reasoningVisibility} options={[
-                  { value: "collapsed", label: "Summary", description: "A headline line; the full reasoning opens on demand" },
-                  { value: "expanded", label: "Show by default", description: "The full provider-exposed reasoning starts open" },
+                  { value: "collapsed", label: "Summary", description: "Expand to read reasoning" },
+                  { value: "expanded", label: "Show by default", description: "Open provider reasoning" },
                 ]} onChange={(reasoningVisibility) => setDraft({ ...draft, reasoningVisibility: reasoningVisibility as ProfileEditorDraft["reasoningVisibility"] })} /></label>
 
                 {draft.workspaceBinding === "workspace-id" ? <label><span>Workspace ID</span><input value={draft.workspaceId} maxLength={512} placeholder="vault+gdrive://…" onInput={(event) => setDraft({ ...draft, workspaceId: event.currentTarget.value })} /></label> : null}
@@ -409,7 +414,7 @@ export function ProfileManagerView({
           </div>
         </div>
       </div>
-      <details class="callout compact-callout"><summary><Icon name="cloud" /><strong>{catalogDurability === "encrypted-vault" ? "Storage status · encrypted Vault" : "Storage status · page memory"}</strong></summary><p>{catalogDurability === "encrypted-vault" ? "Profile, theme, and skill revisions use the same encrypted conditional-write authority as this active Vault." : "Profile changes last for this page lifetime. Manifests are content-addressed; this view does not claim they are synced."}</p></details>
+      <details class="callout compact-callout"><summary><Icon name="cloud" /><strong>{catalogDurability === "encrypted-vault" ? "Storage status · encrypted Vault" : "Storage status · page memory"}</strong></summary><p>{catalogDurability === "encrypted-vault" ? "Profile, theme and skill changes save to your encrypted Vault." : "Profile changes stay in this tab until reload. No sync."}</p></details>
     </section>
   );
 }

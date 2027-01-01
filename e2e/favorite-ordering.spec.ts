@@ -72,6 +72,28 @@ test("mobile exposes explicit favorite move controls in All Conversations", asyn
   await moveUp.click();
   await expect.poll(() => favoriteTitles(ledger, ".session-library-row")).toEqual(["Mobile Favorite Beta", "Mobile Favorite Alpha"]);
   await expect(ledger.getByRole("button", { name: "Move favorite Mobile Favorite Beta up" })).toBeDisabled();
+  const beta = ledger.locator(".session-library-card", { hasText: "Mobile Favorite Beta" });
+  await ledger.getByRole("button", { name: "Move favorite Mobile Favorite Beta down" }).press("Enter");
+  await expect.poll(() => favoriteTitles(ledger, ".session-library-row")).toEqual(["Mobile Favorite Alpha", "Mobile Favorite Beta"]);
+  await expect(beta).toBeFocused();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect.poll(() => favoriteTitles(ledger, ".session-library-row")).toEqual(["Mobile Favorite Beta", "Mobile Favorite Alpha"]);
+  await expect(beta).toBeFocused();
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect.poll(() => favoriteTitles(ledger, ".session-library-row")).toEqual(["Mobile Favorite Alpha", "Mobile Favorite Beta"]);
+  await expect(beta).toBeFocused();
+});
+
+test("switcher keeps both ends of long names and exposes the full title", async ({ page }, testInfo) => {
+  const title = "Orbit " + "orbiter".repeat(6) + "-Beta";
+  await page.goto("/#chat");
+  await renameConversation(page, title, testInfo.project.name === "mobile-chromium");
+  await page.getByRole("button", { name: "Switch conversation" }).click();
+  const row = page.getByRole("option", { name: title, exact: true });
+  await expect(row).toHaveAttribute("title", title);
+  const short = row.locator("strong[aria-hidden=true]");
+  await expect(short).toHaveText(/^Orbit .*….*-Beta$/);
+  expect(await short.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
 /*

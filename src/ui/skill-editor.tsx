@@ -5,6 +5,7 @@ import {
   type SkillRevisionDraft,
 } from "../profiles/domain";
 import "./skill-editor.css";
+import { useBeforeUnloadGuard } from "./platform-shell";
 
 /**
  * Which skill this panel is authoring.
@@ -20,6 +21,7 @@ export type SkillEditorTarget = Readonly<
 
 export type SkillEditorProps = Readonly<{
   target: SkillEditorTarget;
+  draftState: { current: boolean };
   /**
    * Mints and commits the revision. Rejections are rendered verbatim: every
    * refusal a draft can produce is written by `domain.ts` or `catalog.ts` and
@@ -100,7 +102,7 @@ type RefusedField = Extract<keyof Fields, "promptOrder">;
  */
 type SkillEditorRefusal = Readonly<{ message: string; field?: RefusedField }>;
 
-export function SkillEditor({ target, onSave, onClose }: SkillEditorProps) {
+export function SkillEditor({ target, onSave, onClose, draftState }: SkillEditorProps) {
   /*
    * Mount-time initializer. The caller MUST give this component a key derived
    * from the target — pressing Edit on a second skill while the first is open
@@ -111,6 +113,11 @@ export function SkillEditor({ target, onSave, onClose }: SkillEditorProps) {
   const [fields, setFields] = useState<Fields>(() => initialFields(target));
   const [refusal, setRefusal] = useState<SkillEditorRefusal>();
   const [saving, setSaving] = useState(false);
+  const panel = useRef<HTMLElement>(null);
+  const original = useRef(fields).current;
+  const dirty = (Object.keys(fields) as (keyof Fields)[]).some((key) => fields[key] !== original[key]);
+  draftState.current = dirty;
+  useBeforeUnloadGuard(dirty || saving);
   const statusRef = useRef<HTMLParagraphElement>(null);
   /**
    * The inputs a refusal can name. One entry today, written as a map because
@@ -212,6 +219,9 @@ export function SkillEditor({ target, onSave, onClose }: SkillEditorProps) {
        * by the same commit through `setRuntimeStatus` — is what the person
        * actually reads, and it names the storage authority this went to.
        */
+      // A late save must not clear a different editor’s navigation guard.
+      if (!panel.current) return;
+      draftState.current = false;
       onClose();
     } catch (error) {
       // The field travels on the error rather than in a second `setState`
@@ -228,7 +238,7 @@ export function SkillEditor({ target, onSave, onClose }: SkillEditorProps) {
   }
 
   return (
-    <section class="skill-editor panel" aria-label={creating ? "New skill" : `Edit ${target.source.name}`}>
+    <section ref={panel} class="skill-editor panel" aria-label={creating ? "New skill" : `Edit ${target.source.name}`}>
       <header>
         <div>
           <span class="eyebrow">{creating ? "New skill" : "Edit skill"}</span>
@@ -236,7 +246,7 @@ export function SkillEditor({ target, onSave, onClose }: SkillEditorProps) {
         </div>
         <code>{skillId}</code>
       </header>
-      <div class="skill-editor-fields">
+      <div class="skill-editor-fields" inert={saving}>
         <label>
           <span class="eyebrow">Name</span>
           <input

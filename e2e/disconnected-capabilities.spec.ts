@@ -9,9 +9,8 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("disconnected Chat keeps local commands live and offers one clear inference handoff", async ({ page }) => {
-  /* Balanced is its measured perch: the capability tier, the local-command
-     provenance and the transcript-intro lines all retire at minimal, and
-     this is the journey that reads them. */
+  // Balanced shows the producing runtime on the result, not a prediction
+  // before the first request.
   await setProfilePresentationDensity(page, "Balanced");
   await page.goto("/#chat");
   const guidance = page.locator(".transcript-intro");
@@ -19,7 +18,9 @@ test("disconnected Chat keeps local commands live and offers one clear inference
   await expect(guidance.getByRole("button", { name: "Terminal" })).toBeVisible();
   await expect(guidance).toContainText(/demo.*connect a model/iu);
 
-  await page.getByRole("combobox", { name: "Message Airship" }).fill("/help");
+  await expect(guidance.locator(".transcript-intro__tier")).toHaveCount(0);
+  await guidance.getByRole("button", { name: /Insert \/help/u }).click();
+  await expect(page.getByRole("combobox", { name: "Message Airship" })).toHaveValue("/help ");
   await page.getByRole("button", { name: "Send message" }).click();
   await expect(page.getByText("Local command · excluded from model context").last()).toBeVisible();
   const localResult = page.getByRole("article", { name: "Airship message" }).last();

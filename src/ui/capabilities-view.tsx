@@ -117,6 +117,16 @@ export function CapabilitiesView({ inspect, inspectBrowser, inspectExtension, su
       </div>
       {error ? <div class="capability-error" role="alert"><Icon name="warning" />{error}</div> : null}
 
+      <section class="capability-extension panel">
+        <div><h2>Tools and Skills</h2><p>Local slash commands work without a model. Enabling a skill does not activate a runtime.</p></div>
+        <div><button type="button" onClick={() => onCommand("/help ")}><Icon name="terminal" /> Browse slash tools</button><button type="button" onClick={onOpenSkills}><Icon name="skills" /> Manage Skills</button></div>
+      </section>
+
+      <div class="capability-section-heading"><h2>Language runtimes</h2></div>
+      <div class="capability-grid" role="group" aria-label="Browser execution runtimes">
+        {runtimes.map((runtime) => <RuntimeCard key={runtime.id} runtime={runtime} onCommand={onCommand} />)}
+      </div>
+
       {load ? <RuntimeLoadPanel report={load} /> : null}
 
       {/* The re-probe a device card offers is this route's own Refresh verb,
@@ -144,16 +154,6 @@ export function CapabilitiesView({ inspect, inspectBrowser, inspectExtension, su
           </>}
         </DeviceCard>
       </section> : null}
-
-      <div class="capability-section-heading"><h2>Language runtimes</h2></div>
-      <div class="capability-grid" role="group" aria-label="Browser execution runtimes">
-        {runtimes.map((runtime) => <RuntimeCard key={runtime.id} runtime={runtime} onCommand={onCommand} />)}
-      </div>
-
-      <section class="capability-extension panel">
-        <div><h2>Tools and Skills</h2><p>Local slash commands work without a model. Enabling a skill does not activate a runtime.</p></div>
-        <div><button type="button" onClick={() => onCommand("/help ")}><Icon name="terminal" /> Browse slash tools</button><button type="button" onClick={onOpenSkills}><Icon name="skills" /> Manage Skills</button></div>
-      </section>
     </section>
   );
 }

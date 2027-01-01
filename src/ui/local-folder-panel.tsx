@@ -203,7 +203,7 @@ export function LocalFolderPanel({ profileId, onFolderChanged }: LocalFolderPane
     ? localFolderAttachedSummary(state.name, state.mountPath)
     : state.kind === "blocked"
       ? state.reason
-      : "Files stay in place. No copy. Agent reads enter chat; writes need approval. Terminal stays blocked.";
+      : "Files stay in place. No copy. Agent reads enter chat; writes need approval. Terminal cannot access device folders.";
 
   return <section class="local-folder" aria-labelledby={headingId}>
     <div class="local-folder__head">

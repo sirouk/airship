@@ -63,7 +63,7 @@ export function ContextView(props: ContextViewProps) {
       {!props.embedded ? <RouteHeader
         routeId="context"
         density="tool"
-        title="Context"
+        title="Memory · Index"
         headingId="context-route-title"
         eyebrow="On-device retrieval"
         description="Preparing the isolated workspace indexing engine in this browser."
