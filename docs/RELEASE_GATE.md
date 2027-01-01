@@ -131,9 +131,19 @@ and ChatGPT Plan. The Local Device Vault row includes shared passkey and
 Drive workspace code. Voice, the profile
 editor and context menus load independently on demand. Each must appear
 once, count against deferred capabilities and stay out of HTML preloads.
-The raw startup limits fell from 381 to 380 KiB for entry JavaScript
-and from 500 to 499 KiB for the baseline. Their gzip limits stayed at
-120 and 165 KiB respectively. Conversation actions, recovery
+The six reviewed builds peak at 388,297 B of entry JavaScript and 510,677 B
+of baseline scripts, retaining the 380 and 499 KiB raw ceilings. After the
+keyboard, approval and offline navigation fixes, a 165 KiB gzip baseline
+would have left 281 B over 168,679 B, below the 512 B compressor margin.
+The next step is 166 KiB. The entry stays at 120 KiB gzip.
+
+The corresponding first-party and installed script gzip readings (795,070 B
+and 992,543 B) would leave 32,322 B and 32,481 B at the old limits, below
+the required 32,768 B. Each takes one more KiB. Retaining focus on moved
+favorites brings Sessions to 22,351 B gzip: a 25 KiB ceiling would leave
+3,249 B against a 3,353 B reserve, so its gzip ceiling is now 26 KiB.
+
+Conversation actions, recovery
 controls and the mobile terminal added 8 KiB to the first-party and 12 KiB
 to the installed raw script ceilings to preserve both 32 KiB reserves.
 Deferred controls required 1 KiB more gzip allowance. Chutes verification
@@ -156,11 +166,11 @@ These families must remain absent from the HTML's module preloads.
 | Class | Tier | Raw ceiling | Gzip ceiling |
 | --- | ---: | ---: | ---: |
 | HTML-referenced entry JavaScript | 1 | 380 KiB | 120 KiB |
-| Baseline JavaScript/workers, including pre-render chunks | 1 | 499 KiB | 165 KiB |
+| Baseline JavaScript/workers, including pre-render chunks | 1 | 499 KiB | 166 KiB |
 | Deferred advanced capability bundle | 2 | 292 KiB | 92 KiB |
-| First-party and other non-vendor JS/workers | 2 | 2438 KiB | 808 KiB |
+| First-party and other non-vendor JS/workers | 2 | 2438 KiB | 809 KiB |
 | Browser Git + Terminal vendor runtime aggregate | 2 | 749 KiB | 248 KiB |
-| Absolute installed JavaScript/worker backstop | 2 | 3129 KiB | 1001 KiB |
+| Absolute installed JavaScript/worker backstop | 2 | 3129 KiB | 1002 KiB |
 | Service worker | 1 | 12 KiB | 5 KiB |
 | Companion install-hub script | 2 | 8 KiB | 6 KiB |
 | Optional execution broker | 2 | 6 KiB | 5 KiB |
@@ -186,7 +196,7 @@ These families must remain absent from the HTML's module preloads.
 | Optional Source Control | 2 | 59 KiB | 20 KiB |
 | Optional source selection store | 2 | 2 KiB | 1 KiB |
 | Optional browser Git engine | 2 | 326 KiB | 103 KiB |
-| Optional Sessions route | 2 | 84 KiB | 25 KiB |
+| Optional Sessions route | 2 | 84 KiB | 26 KiB |
 | Optional post-paint session metadata | 2 | 10 KiB | 7 KiB |
 | Optional favorite ordering | 2 | 5 KiB | 5 KiB |
 | Optional session fork | 2 | 18 KiB | 9 KiB |
